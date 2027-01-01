@@ -12,14 +12,13 @@ jobs:
   compile-and-test:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
-    env:
-      RUNNER_ENVIRONMENT: ${{ runner.environment }}
     steps:
       - name: Require a standard GitHub-hosted runner
         run: |
           set -eu
-          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "${{ runner.environment }}" = github-hosted
           echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+          echo "HQ_HOST=github-hosted" >> "$GITHUB_ENV"
           echo "$JAVA_HOME_21_X64/bin" >> "$GITHUB_PATH"
           echo "GRADLE_USER_HOME=$RUNNER_TEMP/autopilot-development/gradle" >> "$GITHUB_ENV"
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683

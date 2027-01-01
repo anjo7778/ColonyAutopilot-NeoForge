@@ -1,7 +1,7 @@
 import groovy.json.JsonSlurper
 import java.security.MessageDigest
 
-if (System.getenv('GITHUB_ACTIONS') != 'true' || System.getenv('RUNNER_ENVIRONMENT') != 'github-hosted') {
+if (System.getenv('GITHUB_ACTIONS') != 'true' || System.getenv('HQ_HOST') != 'github-hosted') {
     throw new GradleException('This verification is for GitHub-hosted Actions only.')
 }
 gradle.projectsEvaluated {
