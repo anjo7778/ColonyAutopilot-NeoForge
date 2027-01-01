@@ -82,6 +82,7 @@ jobs:
             "-PgameTestScratch=$base" "-PgameTestRun=food-$AUTOPILOT_FOOD_CASE" \
             -PgameTestNamespaces=colonyautopilot_food_recovery verifyColonyMods compileGameTestJava runGameTestServer \
             >"$base/$AUTOPILOT_FOOD_CASE.log" 2>&1 || status=$?
+          grep -F 'FOOD_PLAN t=' "$base/$AUTOPILOT_FOOD_CASE.log" | cut -c1-1250 || true
           grep -Ei 'CAP_FOOD_JSON|Synthetic shortage stopped|ERROR|Exception|EULA|BUILD FAILED|What went wrong|^> ' "$base/$AUTOPILOT_FOOD_CASE.log" | tail -80 | cut -c1-600 || true
           python3 ../ci/food/collect_food.py "$status"
 

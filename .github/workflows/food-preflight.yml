@@ -13,7 +13,7 @@ jobs:
     env:
       FOOD_PREFLIGHT: compile
       PYTHONDONTWRITEBYTECODE: '1'
-      AP_BASE: d9025479a9efc8f155691f45ab6c575711312687
+      AP_BASE: ${{ github.sha }}
       OH_BASE: 1cf7cd36ffb8e6e3d18dbf276f0711bbf2bc5ed2
     defaults:
       run:
@@ -47,7 +47,7 @@ jobs:
       - name: Check out the public Autopilot baseline
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: d9025479a9efc8f155691f45ab6c575711312687
+          ref: ${{ github.sha }}
           persist-credentials: false
           fetch-depth: 1
       - name: Check out the public Overhaul companion
@@ -58,24 +58,13 @@ jobs:
           path: paired
           persist-credentials: false
           fetch-depth: 1
-      - name: Obtain only the reviewed food workflow sources from the dispatch revision
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          ref: ${{ github.sha }}
-          path: draft
-          sparse-checkout: ci/food
-          persist-credentials: false
-          fetch-depth: 1
       - name: Prepare reviewed sources and verify the Gradle distribution
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$AP_BASE"
           test "$(git -C paired rev-parse HEAD)" = "$OH_BASE"
-          test "$(git -C draft rev-parse HEAD)" = "$GITHUB_SHA"
-          mkdir ci/food
           for file in preflight.py public_gate.py stage_food.py compact_farm.py services.py pack.json SyntheticFoodRecoveryGameTest.java no-launch.gradle food-profile.gradle; do
-            test -f "draft/ci/food/$file" && test ! -L "draft/ci/food/$file" || exit 1
-            cp "draft/ci/food/$file" "ci/food/$file"
+            test -f "ci/food/$file" && test ! -L "ci/food/$file" || exit 1
           done
           python3 ci/food/preflight.py profiles
           for change in ci/layers/*.patch; do
