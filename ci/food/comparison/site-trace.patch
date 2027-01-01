@@ -1,0 +1,47 @@
+diff --git a/ci/food/SyntheticFoodRecoveryGameTest.java b/ci/food/SyntheticFoodRecoveryGameTest.java
+--- a/ci/food/SyntheticFoodRecoveryGameTest.java
++++ b/ci/food/SyntheticFoodRecoveryGameTest.java
+@@ -521,6 +521,40 @@
+                 if(!done.contains(goal))return goal;
+             return "sustained";
+         }
++        // Read the actual published site hold independently of the truncated
++        // governor text. No second survey, receipt, route or placement request.
++        String lastSurvey="";
++        int changes;
++        void traceSite() throws Exception {
++            if(child || done.contains("off_grid") || changes>=32 || elapsed%20!=0)return;
++            var field=Class.forName("com.backwards.colonyautopilot.CoordinatedSites").getDeclaredField("LAST");
++            field.setAccessible(true);
++            Object report=((Map<?,?>)field.get(null)).get(colony);
++            String reason=report instanceof String s?s:"no coordinated result";
++            reason=reason.substring(0,Math.min(220,reason.length())).replaceAll("[\\r\\n]"," ");
++            var root=rack.getPersistentData().getCompound("colonyautopilot:food_surveys");
++            var phases=new ArrayList<String>();
++            for(String key:List.of("farm0","farm1","fisher0","fisher1")){
++                if(!root.contains(key))continue;
++                var lane=root.getCompound(key);
++                var id=lane.getCompound("id");
++                boolean ours=PACK.equals(id.getString("pack")) && DESIGN.equals(id.getString("blueprint"));
++                phases.add(key+" compact="+ours+" phase="+Math.floorMod(lane.getInt("next")-5,16)
++                    +" rows="+lane.getCompound("rows").size());
++            }
++            String sample=phases+" last="+reason;
++            if(sample.equals(lastSurvey))return;
++            lastSurvey=sample;
++            changes++;
++            LogUtils.getLogger().info("FOOD_PLAN t={} siteTrace={} hallFarm={} eligible={} {}",
++                elapsed,changes,count(rack.getInventory(),ModBlocks.blockHutFarmer.asItem()),done.contains("eligibility"),sample);
++        }
++
+         void tick() {
+             guarded(()->{
+                 elapsed=level.getGameTime()-start;
+@@ -531,6 +565,7 @@
+                 stage=child?"restricted":missing();
+                 if(!child && !done.contains("eligibility") && elapsed%20==0)staffing();
+                 inspectFarm();
++                traceSite();
+                 if(!child && (elapsed==200 || elapsed%12000==0)){
+                     var lines=com.backwards.colonyautopilot.GrowthDirector.planningStatus(colony);
+                     String plan=String.join(" | ",lines);

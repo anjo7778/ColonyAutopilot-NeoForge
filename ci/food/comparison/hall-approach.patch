@@ -1,0 +1,31 @@
+diff --git a/ci/food/SyntheticFoodRecoveryGameTest.java b/ci/food/SyntheticFoodRecoveryGameTest.java
+--- a/ci/food/SyntheticFoodRecoveryGameTest.java
++++ b/ci/food/SyntheticFoodRecoveryGameTest.java
+@@ -225,6 +225,7 @@
+         }
+         void checkBorder() {
+             checkBiome();
++            if(hall!=null)require(level.getBlockState(center.north()).is(Blocks.OAK_FENCE_GATE),"Hall entrance removed");
+             for(var p:protectedEdge)require(level.getBlockState(p).is(Blocks.STONE_BRICKS),"Masonry border damaged");
+         }
+         IBuilding existing(Block block,int x,int z,String path,int tier) {
+@@ -302,6 +303,20 @@
+             terrain();
+             stage="household";
+             hall=existing(ModBlocks.blockHutTownHall,0,0,"fundamentals/townhall",1);
++            // The 3x3 service marker had no door or gate. Give the existing
++            // Hall a permanent exterior entrance before creating the household.
++            // No inventory, route reservation, paid hut or field is created.
++            var apron=method("CoordinatedSites","townHallApron",IColony.class,ServerLevel.class);
++            require(apron.invoke(null,colony,level)==null,"Expected a bare service marker");
++            var entry=center.north();
++            require(level.isEmptyBlock(entry),"Occupied Hall threshold");
++            var gate=Blocks.OAK_FENCE_GATE.defaultBlockState()
++                .setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.HORIZONTAL_FACING,net.minecraft.core.Direction.NORTH)
++                .setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.OPEN,true);
++            require(level.setBlockAndUpdate(entry,gate),"Missing existing Hall entrance");
++            require(center.north(3).equals(apron.invoke(null,colony,level)),"No claimed walkable Hall approach");
++            LogUtils.getLogger().info("FOOD_PLAN t=0 hallApproach=verified previous=absent");
+             builder=existing(ModBlocks.blockHutBuilder,-10,0,"fundamentals/builder",1);
+             var lab=existing(ModBlocks.blockHutUniversity,0,-12,"education/university",1);
+             var guard=existing(ModBlocks.blockHutGuardTower,12,-10,"military/guardtower",1);

@@ -1,0 +1,72 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/CoordinatedSites.java b/phase6/src/main/java/com/backwards/colonyautopilot/CoordinatedSites.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/CoordinatedSites.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/CoordinatedSites.java
+@@ -69,6 +69,21 @@
+         private FoodSiteHistory history;
+         private String verifiedPath;
+         private boolean automaticFood;
++        private int supportScreens;
++
++        // Do not spend a full joint review on each facing of a plot that
++        // demonstrably fails ground(). No new evidence is carried to another tick.
++        boolean blockedFarmSupport(SiteSelector.Result fit, Map<Long,Integer> heights) {
++            if (!automaticFood || verifiedPath == null || supportScreens >= 192
++                || !TickBudget.optional() || DashboardSiteSettings.preferred(colony,hut) != null) return false;
++            var placement = options.get(fit.facing());
++            if (placement == null) return false;
++            supportScreens++;
++            TickBudget.spend(1);
++            if (!SiteSelector.unsupportedCore(level, fit.anchor(), placement, heights)) return false;
++            groundFailed = true;
++            if (reviews == 0) reason = "Farm footprint has non-natural surface support, checking alternatives";
++            return true;
++        }
+ 
+         // Called only with the relative path verified by PlacementDesign for level one.
+         void foodDesign(String path){verifiedPath=path;}
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/SiteSelector.java b/phase6/src/main/java/com/backwards/colonyautopilot/SiteSelector.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/SiteSelector.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/SiteSelector.java
+@@ -557,6 +557,12 @@
+                         if (jointInRing >= 6 || jointReviewed >= 24 || !TickBudget.optional()) { break; }
+                         if(confirmationCost>0 && joint!=null && TickBudget.optionalLeft()<=2*confirmationCost)return joint;
+                         if (approachCost instanceof CoordinatedSites.Search search && search.defer(fit)) { continue; }
++                        if (farm && !fisher && joint == null && nearHomeDemand == null
++                            && approachCost instanceof CoordinatedSites.Search survey)
++                        {
++                            if (survey.blockedFarmSupport(fit, heights)) { continue; }
++                            if (!TickBudget.optional()) { return joint; }
++                        }
+                         jointInRing++;
+                         jointReviewed++;
+                         int before=(farm || fisher)?TickBudget.optionalLeft():0;
+@@ -1070,4 +1076,29 @@
+         return h;
+     }
+ 
++    // A bounded negative test only, after the ordinary loaded-claim, clearance,
++    // height and anchor checks. A positive placement still requires the entire
++    // rotated plot, its entrance, a route and fresh confirmation. On flat ground
++    // this is the very same support cell tested by CoordinatedSites.ground.
++    static boolean unsupportedCore(ServerLevel level, BlockPos anchor, Placement p, Map<Long,Integer> heights)
++    {
++        int width = Math.min(4, p.sizeX()), depth = Math.min(4, p.sizeZ());
++        int left = anchor.getX() - p.offsetX() + (p.sizeX() - width) / 2;
++        int north = anchor.getZ() - p.offsetZ() + (p.sizeZ() - depth) / 2;
++        var at = new BlockPos.MutableBlockPos();
++        for (int x = left; x < left + width; x++)
++        {
++            for (int z = north; z < north + depth; z++)
++            {
++                at.set(x, anchor.getY() - 1, z);
++                if (!level.isLoaded(at) || level.isOutsideBuildHeight(at)) return false;
++                var support = level.getBlockState(at);
++                if (!CoordinatedSites.natural(support) && support.getFluidState().isEmpty()
++                    && support.isFaceSturdy(level, at, Direction.UP)
++                    && groundHeight(level, x, z, heights) == anchor.getY()) return true;
++            }
++        }
++        return false;
++    }
++
+     static final int SKY_PROBE_DEPTH = 8;

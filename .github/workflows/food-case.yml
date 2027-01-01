@@ -2,6 +2,9 @@ name: Fresh paired GameTest
 on:
   workflow_call:
     inputs:
+      comparison:
+        type: string
+        default: base
       population:
         type: string
         required: true
@@ -16,6 +19,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     env:
+      COMPARISON: ${{ inputs.comparison }}
       AUTOPILOT_FOOD_CASE: ${{ inputs.population }}
       AUTOPILOT_FOOD_BIOME: ${{ inputs.climate }}
       OH_BASE: 1cf7cd36ffb8e6e3d18dbf276f0711bbf2bc5ed2
@@ -57,6 +61,19 @@ jobs:
           test "$(git -C paired rev-parse HEAD)" = "$OH_BASE"
           PYTHONPATH=ci/food python3 -c 'from public_gate import *; public_profiles(Path.cwd())'
           for patch in ci/layers/*.patch; do git apply --whitespace=nowarn --recount "$patch"; done
+          case "$COMPARISON" in
+            base) ;;
+            hall|support)
+              for patch in site-trace hall-approach; do
+                git apply --recount "ci/food/comparison/$patch.patch"
+              done
+              if [ "$COMPARISON" = support ]; then
+                git apply --recount ci/food/comparison/farm-support-after-14.patch
+                git apply --recount ci/food/comparison/farm-support-regression.patch
+              fi ;;
+            *) exit 1 ;;
+          esac
+          echo "Farm comparison $COMPARISON" >> "$GITHUB_STEP_SUMMARY"
           cd "$RUNNER_TEMP"
           curl --proto '=https' --proto-redir '=https' -fsSL --retry 2 https://services.gradle.org/distributions/gradle-9.2.1-bin.zip -o gradle.zip
           echo '72f44c9f8ebcb1af43838f45ee5c4aa9c5444898b3468ab3f4af7b6076c5bc3f  gradle.zip' | sha256sum -c -

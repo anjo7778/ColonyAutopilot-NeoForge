@@ -1,0 +1,47 @@
+diff --git a/ci/food/SyntheticFoodRecoveryGameTest.java b/ci/food/SyntheticFoodRecoveryGameTest.java
+--- a/ci/food/SyntheticFoodRecoveryGameTest.java
++++ b/ci/food/SyntheticFoodRecoveryGameTest.java
+@@ -220,9 +220,48 @@
+                 require(level.getBlockState(p.below()).is(Blocks.GRASS_BLOCK),"Pad not natural");
+                 for(int h=0;h<4;h++)require(level.isEmptyBlock(p.above(h)),"Pad obstructed");
+             }
++            if(!child)compareFarmSupports();
+             checkBorder();
+             mark("terrain");
+         }
++        // Probe the synthetic terrain before residents, supplies and autonomous
++        // planning. Never call findSite, prime survey history or bind a site.
++        void compareFarmSupports() throws Exception {
++            String base="com.backwards.colonyautopilot.SiteSelector$";
++            var result=Class.forName(base+"Result");
++            var placement=Class.forName(base+"Placement");
++            var box=Class.forName(base+"Footprint");
++            var facing=net.minecraft.core.Direction.SOUTH;
++            var pose=result.getDeclaredConstructor(BlockPos.class,net.minecraft.core.Direction.class);
++            var shape=placement.getDeclaredConstructor(int.class,int.class,int.class,int.class,int.class,int.class,Integer.class);
++            var bounds=box.getDeclaredConstructor(int.class,int.class,int.class,int.class);
++            pose.setAccessible(true);shape.setAccessible(true);bounds.setAccessible(true);
++            var bp=design.join();
++            var actual=shape.newInstance(bp.getSizeX(),bp.getSizeZ(),3,2,0,0,0);
++            var screen=method("SiteSelector","unsupportedCore",ServerLevel.class,BlockPos.class,placement,Map.class);
++            var ground=method("CoordinatedSites","ground",ServerLevel.class,IColony.class,result,BlockPos.class,box,Blueprint.class);
++            for(var at:List.of(center.offset(18,0,2),center.offset(18,0,6),pad)){
++                int x=at.getX(),z=at.getZ();
++                var plot=bounds.newInstance(x-3,z-2,x+3,z+2);
++                boolean blocked=(boolean)screen.invoke(null,level,at,actual,new HashMap<Long,Integer>());
++                var nativeGround=ground.invoke(null,level,colony,pose.newInstance(at,facing),at,plot,bp);
++                var why=nativeGround.getClass().getDeclaredMethod("reason");
++                why.setAccessible(true);
++                var reason=(String)why.invoke(nativeGround);
++                LogUtils.getLogger().info("FOOD_PLAN t=0 supportProbe={} blocked={} native={}",
++                    at.equals(pad)?"natural":"masonry",blocked,reason==null?"clear":reason);
++                if(at.equals(pad))require(!blocked && reason==null,"Natural plot must survive both ground checks");
++                else require(blocked && reason!=null && reason.contains("unsafe support"),
++                    "A rejected support must be the same live native veto");
++            }
++            require(hall==null && colony.getWorkManager().getWorkOrders().isEmpty(),
++                "Support probes must precede Hall survey memory and all construction");
++        }
+         void checkBorder() {
+             checkBiome();
+             if(hall!=null)require(level.getBlockState(center.north()).is(Blocks.OAK_FENCE_GATE),"Hall entrance removed");
