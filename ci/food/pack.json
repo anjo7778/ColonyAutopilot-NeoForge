@@ -1,5 +1,6 @@
 {
   "name": "autopilot_synthetic",
+  "icon": "farm.png",
   "authors": ["Autopilot GameTest"],
   "desc": "Synthetic service markers and field shelter for disposable food scenarios",
   "mods": ["minecolonies", "structurize"],

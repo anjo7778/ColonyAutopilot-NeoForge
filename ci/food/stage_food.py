@@ -57,6 +57,7 @@ def stage(case):
             raise SystemExit("Expected a fresh job without overrides")
     pack.mkdir(parents=True)
     shutil.copyfile(src / "pack.json", pack / "pack.json")
+    shutil.copyfile(project / "src/main/resources/assets/colonyautopilot/textures/item/zone_marker.png", pack / "farm.png")
     design = pack / RELATIVE
     design.parent.mkdir(parents=True)
     with design.open("xb") as out:
