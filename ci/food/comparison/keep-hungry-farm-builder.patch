@@ -21,10 +21,10 @@ diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.jav
          return order!=null && order.getWorkOrderType()==com.minecolonies.api.colony.workorders.WorkOrderType.BUILD
              && order.getTargetLevel()==1 && hut.getID().equals(order.getClaimedBy())
 @@ -538,6 +542,7 @@
-                       && !e.isPassenger()
-                       && e.getTarget() == null
-                       && !nativeResting(e)
-+                      && !fieldWalk(e,now)
-                       && !HutRecipeProcurement.onDelivery(e)
-                       && !FoundingTimber.carrying(e)
-                       && !FoundingTimber.dryCargoReturnPending(e)
+                      && !e.isPassenger()
+                      && e.getTarget() == null
+                      && !nativeResting(e)
++                     && !fieldWalk(e,now)
+                      && !HutRecipeProcurement.onDelivery(e)
+                      && !FoundingTimber.carrying(e)
+                      && !FoundingTimber.dryCargoReturnPending(e)
