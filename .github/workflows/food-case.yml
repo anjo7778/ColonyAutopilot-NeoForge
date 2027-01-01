@@ -63,7 +63,7 @@ jobs:
           for patch in ci/layers/*.patch; do git apply --whitespace=nowarn --recount "$patch"; done
           case "$COMPARISON" in
             base) ;;
-            hall|support|seeds|builder)
+            hall|support|seeds|builder|custody)
               for patch in site-trace hall-approach; do
                 git apply --recount "ci/food/comparison/$patch.patch"
               done
@@ -71,13 +71,17 @@ jobs:
                 git apply --recount ci/food/comparison/farm-support-after-14.patch
                 git apply --recount ci/food/comparison/farm-support-regression.patch
               fi
-              if [[ "$COMPARISON" == seeds || "$COMPARISON" == builder ]]; then
+              if [[ "$COMPARISON" == seeds || "$COMPARISON" == builder || "$COMPARISON" == custody ]]; then
                 git apply --recount ci/food/comparison/paid-hall-seeds.patch
                 git apply --recount ci/food/comparison/hall-seed-observer.patch
               fi
-              if [ "$COMPARISON" = builder ]; then
+              if [[ "$COMPARISON" == builder || "$COMPARISON" == custody ]]; then
                 git apply --recount ci/food/comparison/farm-builder-meal.patch
                 git apply --recount ci/food/comparison/builder-meal-observer.patch
+              fi
+              if [ "$COMPARISON" = custody ]; then
+                git apply --recount ci/food/comparison/builder-planting-stock.patch
+                git apply --recount ci/food/comparison/field-custody-observer.patch
               fi ;;
             *) exit 1 ;;
           esac
@@ -103,7 +107,7 @@ jobs:
           base="$RUNNER_TEMP/autopilot-food"
           status=0
           host_args=()
-          if [[ "$COMPARISON" == seeds || "$COMPARISON" == builder ]]; then
+          if [[ "$COMPARISON" == seeds || "$COMPARISON" == builder || "$COMPARISON" == custody ]]; then
             host_args+=("-Pneo_version=21.1.265")
             echo 'Paired GameTest host and companion both target NeoForge 21.1.265' >> "$GITHUB_STEP_SUMMARY"
           fi

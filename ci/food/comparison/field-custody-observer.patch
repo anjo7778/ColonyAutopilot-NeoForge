@@ -1,0 +1,41 @@
+diff --git a/ci/food/SyntheticFoodRecoveryGameTest.java b/ci/food/SyntheticFoodRecoveryGameTest.java
+--- a/ci/food/SyntheticFoodRecoveryGameTest.java
++++ b/ci/food/SyntheticFoodRecoveryGameTest.java
+@@ -466,6 +466,25 @@
+             require(fifth.getWorkBuilding()==farm && fifth.getJob()!=null && !fifth.isChild()
+                 && farm.getAllAssignedCitizen().contains(fifth),"Unexpected Farm staff");
+             mark("staffed");
++            if(elapsed%1200==0 && !done.contains("harvest")){
++                var farmer=fifth.getEntity().orElseThrow();
++                var store=(TileEntityRack)level.getBlockEntity(farm.getID());
++                var flags=store.getPersistentData();
++                var kit=ModBlocks.blockScarecrow.asItem();
++                var ext=farm.getModule(BuildingExtensionsModule.class);
++                boolean placed=flags.contains("colonyautopilot:paid_field");
++                var fieldPos=placed?BlockPos.of(flags.getLong("colonyautopilot:paid_field")):farm.getID();
++                var status=method("FoundingFarmField","status",IColony.class,ServerLevel.class).invoke(null,colony,level);
++                LogUtils.getLogger().info("FOOD_PLAN t={} fieldTrace hall={} bag={} farm={} total={} placed={} configured={} owned={} manual={} food={} seedBag={} hoe={} distance={} detail={}",
++                    elapsed,count(rack.getInventory(),kit),count(fifth.getInventory(),kit),count(store.getInventory(),kit),
++                    available(kit),placed && level.isLoaded(fieldPos) && level.getBlockState(fieldPos).is(ModBlocks.blockScarecrow),
++                    flags.getBoolean("colonyautopilot:paid_field_configured"),ext==null?-1:ext.getOwnedExtensions().size(),
++                    ext!=null && ext.assignManually(),fifth.getSaturation(),count(fifth.getInventory(),Items.WHEAT_SEEDS),
++                    count(fifth.getInventory(),Items.WOODEN_HOE),farmer.blockPosition().distManhattan(fieldPos),status);
++            }
+             if(!done.contains("field")) {
+                 if(elapsed%20!=0)return;
+                 var fields=(List<?>)method("FoodCommissioning","configuredFields",ServerLevel.class,BuildingFarmer.class)
+@@ -649,6 +667,15 @@
+                     int occupied=0;
+                     var bag=worker.getInventory();
+                     for(int i=0;i<bag.getSlots();i++)if(!bag.getStackInSlot(i).isEmpty())occupied++;
++                    if(occupied>0){
++                        int crops=count(bag,Items.WHEAT_SEEDS)+count(bag,Items.WHEAT)+count(bag,Items.WOODEN_HOE);
++                        boolean waiting=Boolean.TRUE.equals(method("FoundingFood","waitingFarmBuilder",ICitizenData.class).invoke(null,worker));
++                        LogUtils.getLogger().info("FOOD_PLAN t={} builderStock waiting={} seed={} wheat={} hoe={} carriedBread={} eligible={}",
++                            elapsed,waiting,count(bag,Items.WHEAT_SEEDS),count(bag,Items.WHEAT),count(bag,Items.WOODEN_HOE),count(bag,Items.BREAD),allowed);
++                        if(waiting && crops>0 && count(bag,Items.BREAD)>0)
++                            require(!Boolean.TRUE.equals(allowed),"Planting supplies masked carried bread");
++                    }
+                     LogUtils.getLogger().info("FOOD_PLAN t={} builderMeal eligible={} walking={} offered={} food={} previous={} hall={} lastDiner={} slots={} distance={} native={}",
+                         elapsed,allowed,walking,offer>0,current,previousFood,stock,
+                         rack.getPersistentData().getInt("colonyautopilot:last_hall_loaf")==worker.getId(),occupied,

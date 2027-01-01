@@ -1,0 +1,36 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -299,16 +299,20 @@
+     static boolean canCollectRation(ICitizenData c) {
+         if(c.getJob()==null || c.getInventory().getSlots()>128)return false;
+         boolean research=c.getJob() instanceof com.minecolonies.core.colony.jobs.JobResearch
+             && c.getWorkBuilding() instanceof com.minecolonies.core.colony.buildings.workerbuildings.BuildingUniversity;
++        boolean builder=waitingFarmBuilder(c);
+         for(int i=0;i<c.getInventory().getSlots();i++){
+             var held=c.getInventory().getStackInSlot(i);
++            // Founding grain work can leave planting supplies in the bag.
++            // Never consume or move these. The delivery and live task gates still apply.
++            if(builder && (held.is(Items.WHEAT_SEEDS) || held.is(Items.WHEAT) || held.is(Items.WOODEN_HOE))
++                && !FoodUtils.EDIBLE.test(held))continue;
+             if(!held.isEmpty() && (!research || FoodUtils.EDIBLE.test(held)
+                 && FoodUtils.canEat(held,c.getHomeBuilding(),c.getWorkBuilding())))return false;
+         }
+         // Items rejected by native dining rules stay untouched. A courier
+         // must still have no cargo, pending delivery or legacy custody marker.
+-        if(research || waitingFarmBuilder(c))return true;
++        if(research || builder)return true;
+         if(!(c.getJob() instanceof com.minecolonies.core.colony.jobs.JobDeliveryman courier)
+             || !(courier instanceof CourierMealCustody.NativeJob access) || !courier.getTaskQueue().isEmpty())return false;
+         var state=access.colonyautopilot$mealCustody();
+@@ -355,6 +360,10 @@
+         boolean prepare=earlyField(colony,level,hall);
+         long now=level.getGameTime();
+         var actor=mealCandidates(colony,level,hall,prepare,now)
++            // Do not replace a live ration walk with a new foraging turn.
++            .filter(e->e.goalSelector.getAvailableGoals().stream().noneMatch(g->
++                g.getGoal() instanceof ForageTrip trip && trip.reserveWork!=null && trip.mealTrip
++                && hall.getID().equals(trip.bush) && now<=trip.expires && trip.canUse()))
+             .min(java.util.Comparator.<AbstractEntityCitizen>comparingInt(e->mealPriority(e.getCitizenData().getSaturation(),e.getPersistentData().getLong("colonyautopilot:last_forage_turn"),now))
+                 .thenComparingLong(e->lastTurn(e.getPersistentData().getLong("colonyautopilot:last_forage_turn"),now))
+                 .thenComparingDouble(e->e.getCitizenData().getSaturation())).orElse(null);
