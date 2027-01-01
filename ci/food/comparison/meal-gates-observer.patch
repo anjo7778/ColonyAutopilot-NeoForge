@@ -1,0 +1,54 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -345,6 +345,37 @@
+         return state!=null && state.legacyCount()==0 && state.ongoing()!=null && state.ongoing().isEmpty();
+     }
+ 
++    // Synthetic world observer only. No worker identities or map positions.
++    public static String mealAudit(IColony colony,ServerLevel level,IBuilding hall,ICitizenData c){
++        var e=c.getEntity().orElseThrow();
++        var w=c.getWorkBuilding();
++        var n=e.getPersistentData();
++        var why=new java.util.ArrayList<String>();
++        if(c.getCitizenDiseaseHandler().isSick())why.add("sick");
++        if(e.getHealth()<e.getMaxHealth()*.8F)why.add("injured");
++        if(c.isPaused() || c.isChild() || !e.isAlive() || e.isPassenger() || e.getTarget()!=null)why.add("unavailable");
++        if(c.isAsleep() || nativeResting(e))why.add("rest");
++        if(c.getSaturation()>=6)why.add("fed");
++        if(CareerDirector.training(c) || WorkforceDirector.protectedEmployment(colony,c))why.add("role");
++        if(w!=null && (w.getColony()!=colony || !level.isLoaded(w.getID()) || w.isDeconstructed()
++            || DashboardSiteSettings.protectedBuilding(colony,w.getID())))why.add("workplace");
++        if(HutRecipeProcurement.onDelivery(e) || FoundingTimber.dryCargoReturnPending(e)
++            || FoundingTimber.carrying(e))why.add("cargo");
++        if(n.contains("colonyautopilot:food_storage_transfer") || n.contains("colonyautopilot:pre_order_raw")
++            || n.contains("colonyautopilot:raw_storage_transfer"))why.add("transfer");
++        if(!canCollectRation(c))why.add("noWalk");
++        if(!FoodUtils.canEat(new ItemStack(Items.BREAD),c.getHomeBuilding(),w))why.add("diet");
++        if(ProviderMilitary.changeHold(c,MilitaryApi.CitizenOperation.ECONOMIC_WORK,null,hall.getID())!=null)why.add("military");
++        if(!colony.getPermissions().hasPermission(colony.getPermissions().getRankOwner(),Action.OPEN_CONTAINER)
++            || !NativeFarmerDump.allowed(colony,level,e.blockPosition()))why.add("access");
++        if(!PickupStock.current(colony,level,e))why.add("stockHold");
++        if(!HutRecipeProcurement.inReach(level,e,hall.getID()))why.add("away");
++        if(rationEligible(colony,level,hall,e))why.add("eligible");
++        return why.toString();
++    }
++
+     private static boolean rationEligible(IColony colony,ServerLevel level,IBuilding hall,AbstractEntityCitizen actor){
+         var c=actor.getCitizenData();
+         var work=c.getWorkBuilding();
+diff --git a/ci/food/SyntheticFoodRecoveryGameTest.java b/ci/food/SyntheticFoodRecoveryGameTest.java
+--- a/ci/food/SyntheticFoodRecoveryGameTest.java
++++ b/ci/food/SyntheticFoodRecoveryGameTest.java
+@@ -664,6 +664,11 @@
+                     count(rack.getInventory(),ModBlocks.blockScarecrow.asItem()),
+                     residents.stream().map(c->(int)c.getSaturation()).toList());
+             }
++            if(!child && (elapsed==200 || elapsed%12000==2400)){
++                LogUtils.getLogger().info("FOOD_PLAN t={} mealGates courier,builder,research,guard,grower={} bread={}",
++                    elapsed,residents.stream().map(c->com.backwards.colonyautopilot.FoundingFood.mealAudit(colony,level,hall,c)).toList(),
++                    count(rack.getInventory(),Items.BREAD));
++            }
+             if(!child && elapsed%20==0 && !done.contains("built")){
+                 var worker=residents.get(1);
+                 var actor=worker.getEntity().orElseThrow();

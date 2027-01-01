@@ -63,7 +63,7 @@ jobs:
           for patch in ci/layers/*.patch; do git apply --whitespace=nowarn --recount "$patch"; done
           case "$COMPARISON" in
             base) ;;
-            hall|support|seeds|builder|custody|arrival|wheat|placement|bill|grower|farmer)
+            hall|support|seeds|builder|custody|arrival|wheat|placement|bill|grower|farmer|gates)
               for patch in site-trace hall-approach; do
                 git apply --recount "ci/food/comparison/$patch.patch"
               done
@@ -71,42 +71,45 @@ jobs:
                 git apply --recount ci/food/comparison/farm-support-after-14.patch
                 git apply --recount ci/food/comparison/farm-support-regression.patch
               fi
-              if [[ "$COMPARISON" == seeds || "$COMPARISON" == builder || "$COMPARISON" == custody || "$COMPARISON" == arrival || "$COMPARISON" == wheat || "$COMPARISON" == placement || "$COMPARISON" == bill || "$COMPARISON" == grower || "$COMPARISON" == farmer ]]; then
+              if [[ "$COMPARISON" == seeds || "$COMPARISON" == builder || "$COMPARISON" == custody || "$COMPARISON" == arrival || "$COMPARISON" == wheat || "$COMPARISON" == placement || "$COMPARISON" == bill || "$COMPARISON" == grower || "$COMPARISON" == farmer || "$COMPARISON" == gates ]]; then
                 git apply --recount ci/food/comparison/paid-hall-seeds.patch
                 git apply --recount ci/food/comparison/hall-seed-observer.patch
               fi
-              if [[ "$COMPARISON" == builder || "$COMPARISON" == custody || "$COMPARISON" == arrival || "$COMPARISON" == wheat || "$COMPARISON" == placement || "$COMPARISON" == bill || "$COMPARISON" == grower || "$COMPARISON" == farmer ]]; then
+              if [[ "$COMPARISON" == builder || "$COMPARISON" == custody || "$COMPARISON" == arrival || "$COMPARISON" == wheat || "$COMPARISON" == placement || "$COMPARISON" == bill || "$COMPARISON" == grower || "$COMPARISON" == farmer || "$COMPARISON" == gates ]]; then
                 git apply --recount ci/food/comparison/farm-builder-meal.patch
                 git apply --recount ci/food/comparison/builder-meal-observer.patch
               fi
-              if [[ "$COMPARISON" == custody || "$COMPARISON" == arrival || "$COMPARISON" == wheat || "$COMPARISON" == placement || "$COMPARISON" == bill || "$COMPARISON" == grower || "$COMPARISON" == farmer ]]; then
+              if [[ "$COMPARISON" == custody || "$COMPARISON" == arrival || "$COMPARISON" == wheat || "$COMPARISON" == placement || "$COMPARISON" == bill || "$COMPARISON" == grower || "$COMPARISON" == farmer || "$COMPARISON" == gates ]]; then
                 git apply --recount ci/food/comparison/builder-planting-stock.patch
                 git apply --recount ci/food/comparison/field-custody-observer.patch
               fi
-              if [[ "$COMPARISON" == arrival || "$COMPARISON" == wheat || "$COMPARISON" == placement || "$COMPARISON" == bill || "$COMPARISON" == grower || "$COMPARISON" == farmer ]]; then
+              if [[ "$COMPARISON" == arrival || "$COMPARISON" == wheat || "$COMPARISON" == placement || "$COMPARISON" == bill || "$COMPARISON" == grower || "$COMPARISON" == farmer || "$COMPARISON" == gates ]]; then
                 git apply --recount ci/food/comparison/paid-field-arrival.patch
                 git apply --recount ci/food/comparison/field-receipt-regression.patch
               fi
-              if [[ "$COMPARISON" == wheat || "$COMPARISON" == placement || "$COMPARISON" == bill || "$COMPARISON" == grower || "$COMPARISON" == farmer ]]; then
+              if [[ "$COMPARISON" == wheat || "$COMPARISON" == placement || "$COMPARISON" == bill || "$COMPARISON" == grower || "$COMPARISON" == farmer || "$COMPARISON" == gates ]]; then
                 git apply --recount ci/food/comparison/return-builder-wheat.patch
                 # Synthetic arm only. Never included in a production build.
                 git apply --recount ci/food/comparison/return-receipt-regression.patch
               fi
-              if [[ "$COMPARISON" == placement || "$COMPARISON" == bill || "$COMPARISON" == grower || "$COMPARISON" == farmer ]]; then
+              if [[ "$COMPARISON" == placement || "$COMPARISON" == bill || "$COMPARISON" == grower || "$COMPARISON" == farmer || "$COMPARISON" == gates ]]; then
                 test "$AUTOPILOT_FOOD_CASE/$AUTOPILOT_FOOD_BIOME" = adults/plains
                 git apply --recount ci/food/comparison/native-placement-observer.patch
               fi
-              if [[ "$COMPARISON" == bill || "$COMPARISON" == grower || "$COMPARISON" == farmer ]]; then
+              if [[ "$COMPARISON" == bill || "$COMPARISON" == grower || "$COMPARISON" == farmer || "$COMPARISON" == gates ]]; then
                 git apply --recount ci/food/comparison/keep-hungry-farm-builder.patch
                 git apply --recount ci/food/comparison/bill-meal-observer.patch
               fi
-              if [[ "$COMPARISON" == grower || "$COMPARISON" == farmer ]]; then
+              if [[ "$COMPARISON" == grower || "$COMPARISON" == farmer || "$COMPARISON" == gates ]]; then
                 git apply --recount ci/food/comparison/grower-return-meal.patch
                 git apply --recount ci/food/comparison/grower-payment-regression.patch
               fi
-              if [ "$COMPARISON" = farmer ]; then
+              if [[ "$COMPARISON" == farmer || "$COMPARISON" == gates ]]; then
                 git apply --recount ci/food/comparison/farmer-paid-meal.patch
                 git apply --recount ci/food/comparison/grower-eligibility-observer.patch
+              fi
+              if [ "$COMPARISON" = gates ]; then
+                git apply --recount ci/food/comparison/meal-gates-observer.patch
               fi ;;
             *) exit 1 ;;
           esac
@@ -132,7 +135,7 @@ jobs:
           base="$RUNNER_TEMP/autopilot-food"
           status=0
           host_args=()
-          if [[ "$COMPARISON" == seeds || "$COMPARISON" == builder || "$COMPARISON" == custody || "$COMPARISON" == arrival || "$COMPARISON" == wheat || "$COMPARISON" == placement || "$COMPARISON" == bill || "$COMPARISON" == grower || "$COMPARISON" == farmer ]]; then
+          if [[ "$COMPARISON" == seeds || "$COMPARISON" == builder || "$COMPARISON" == custody || "$COMPARISON" == arrival || "$COMPARISON" == wheat || "$COMPARISON" == placement || "$COMPARISON" == bill || "$COMPARISON" == grower || "$COMPARISON" == farmer || "$COMPARISON" == gates ]]; then
             host_args+=("-Pneo_version=21.1.265")
             echo 'Paired GameTest host and companion both target NeoForge 21.1.265' >> "$GITHUB_STEP_SUMMARY"
           fi
