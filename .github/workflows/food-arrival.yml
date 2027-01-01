@@ -1,0 +1,20 @@
+name: Verify paid Farm field pickup on arrival
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: paired-food
+  cancel-in-progress: false
+jobs:
+  plains:
+    strategy:
+      fail-fast: false
+      matrix:
+        change: [arrival]
+        population: [adults, child]
+    uses: ./.github/workflows/food-case.yml
+    with:
+      population: ${{ matrix.population }}
+      climate: plains
+      comparison: ${{ matrix.change }}

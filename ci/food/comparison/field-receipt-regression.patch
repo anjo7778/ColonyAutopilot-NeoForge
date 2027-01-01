@@ -1,0 +1,34 @@
+diff --git a/ci/food/SyntheticFoodRecoveryGameTest.java b/ci/food/SyntheticFoodRecoveryGameTest.java
+--- a/ci/food/SyntheticFoodRecoveryGameTest.java
++++ b/ci/food/SyntheticFoodRecoveryGameTest.java
+@@ -466,6 +466,22 @@
+             require(fifth.getWorkBuilding()==farm && fifth.getJob()!=null && !fifth.isChild()
+                 && farm.getAllAssignedCitizen().contains(fifth),"Unexpected Farm staff");
+             mark("staffed");
++            if(!done.contains("field")){
++                var token=ModBlocks.blockScarecrow.asItem();
++                var memory=((TileEntityRack)level.getBlockEntity(farm.getID())).getPersistentData();
++                boolean installed=memory.contains("colonyautopilot:paid_field");
++                if(installed){
++                    var loc=BlockPos.of(memory.getLong("colonyautopilot:paid_field"));
++                    require(level.isLoaded(loc) && level.getBlockState(loc).is(ModBlocks.blockScarecrow),"Missing paid scarecrow");
++                }
++                int carried=count(fifth.getInventory(),token),stored=count(rack.getInventory(),token);
++                require(available(token)+(installed?1:0)==1,"Field token lost or duplicated");
++                if(carried==1 && !fieldReceived){
++                    require(stored==0 && !installed,"Scarecrow still present at source");
++                    fieldReceived=true;
++                    LogUtils.getLogger().info("FOOD_PLAN t={} fieldReceipt hall=0 bag=1 total=1",elapsed);
++                }
++            }
+             if(elapsed%1200==0 && !done.contains("harvest")){
+                 var farmer=fifth.getEntity().orElseThrow();
+                 var store=(TileEntityRack)level.getBlockEntity(farm.getID());
+@@ -661,6 +677,7 @@
+         }
+ 
+         int builderEvents;
++        boolean fieldReceived;
+         double previousFood;
+         boolean onTrip;
+         long lastOffer;
