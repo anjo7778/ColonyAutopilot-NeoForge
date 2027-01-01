@@ -1,0 +1,80 @@
+name: Minecraft integration and endurance
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: native-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  native:
+    name: ${{ matrix.tier }} / ${{ matrix.scenario }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 165
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - tier: medium
+            scenario: controls
+            namespaces: colonyautopilot_gametest,colonyautopilot_emergency
+          - tier: heavy
+            scenario: founding
+            namespaces: colonyautopilot_founding
+    steps:
+      - name: Select suite on a standard GitHub runner
+        env:
+          HOST: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$HOST" = github-hosted
+          test "$GITHUB_REPOSITORY" = anjo7778/ColonyAutopilot-NeoForge
+          test "$GITHUB_REF" = refs/heads/main
+          echo "HQ_HOST=$HOST" >> "$GITHUB_ENV"
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_21_X64/bin" >> "$GITHUB_PATH"
+          echo "GRADLE_USER_HOME=$RUNNER_TEMP/native-gradle" >> "$GITHUB_ENV"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Prepare the source and Gradle
+        run: |
+          set -euo pipefail
+          for patch in ci/layers/*.patch; do git apply --whitespace=nowarn --recount "$patch"; done
+          cd "$RUNNER_TEMP"
+          mkdir native-suite
+          curl --proto '=https' --proto-redir '=https' -fsSL --retry 2 https://services.gradle.org/distributions/gradle-9.2.1-bin.zip -o gradle.zip
+          echo '72f44c9f8ebcb1af43838f45ee5c4aa9c5444898b3468ab3f4af7b6076c5bc3f  gradle.zip' | sha256sum -c -
+          unzip -q gradle.zip
+      - name: Verify required mods and run native GameTests
+        working-directory: phase6
+        env:
+          SCENARIO: ${{ matrix.scenario }}
+          NAMESPACES: ${{ matrix.namespaces }}
+        run: |
+          set -euo pipefail
+          echo "$GITHUB_SHA · $SCENARIO · $NAMESPACES" >> "$GITHUB_STEP_SUMMARY"
+          test ! -e build/headless-gametest/eula.txt
+          "$RUNNER_TEMP/gradle-9.2.1/bin/gradle" --no-daemon --no-configuration-cache --no-parallel --max-workers=2 \
+            -I ci/hosted.gradle "-PgameTestScratch=$RUNNER_TEMP/native-suite" "-PgameTestRun=$SCENARIO" \
+            "-PgameTestNamespaces=$NAMESPACES" -PgameTestReplayDays=20 verifyColonyMods compileGameTestJava runGameTestServer
+      - name: Require a fresh native report
+        if: always()
+        working-directory: phase6
+        env:
+          SCENARIO: ${{ matrix.scenario }}
+        run: |
+          python3 - <<'PY'
+          import os, pathlib, xml.etree.ElementTree as ET
+          path = pathlib.Path("build/reports/gametest") / (os.environ["SCENARIO"] + ".xml")
+          if not path.is_file(): raise SystemExit("Missing Minecraft report. No gameplay pass.")
+          root = ET.parse(path)
+          cases = list(root.iter("testcase"))
+          failures = [case for case in cases if any(e.tag in ("failure","error","skipped") for e in case.iter())]
+          with open(os.environ["GITHUB_STEP_SUMMARY"],"a") as out:
+              print(f"{len(cases)} cases, {len(failures)} failed or skipped",file=out)
+          for case in failures[:20]: print(case.get("name"), ET.tostring(case, encoding="unicode")[:550])
+          if not cases or failures or any(e.tag in ("failure","error","skipped") for e in root.iter()): raise SystemExit(1)
+          PY
+
