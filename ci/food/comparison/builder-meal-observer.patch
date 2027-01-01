@@ -1,0 +1,40 @@
+diff --git a/ci/food/SyntheticFoodRecoveryGameTest.java b/ci/food/SyntheticFoodRecoveryGameTest.java
+--- a/ci/food/SyntheticFoodRecoveryGameTest.java
++++ b/ci/food/SyntheticFoodRecoveryGameTest.java
+@@ -627,6 +627,35 @@
+                     count(rack.getInventory(),ModBlocks.blockScarecrow.asItem()),
+                     residents.stream().map(c->(int)c.getSaturation()).toList());
+             }
++            if(!child && elapsed%20==0 && !done.contains("built")){
++                var worker=residents.get(1);
++                var actor=worker.getEntity().orElseThrow();
++                var data=actor.getPersistentData();
++                double current=worker.getSaturation();
++                boolean walking=com.backwards.colonyautopilot.FoundingFood.ownsMealMovement(actor);
++                long offer=data.getLong("colonyautopilot:last_ration_walk");
++                int stock=count(rack.getInventory(),Items.BREAD);
++                if(elapsed%12000==0 || builderEvents<24 && (current>previousFood || walking!=onTrip || offer!=lastOffer)){
++                    builderEvents++;
++                    var allowed=method("FoundingFood","canCollectRation",ICitizenData.class).invoke(null,worker);
++                    int occupied=0;
++                    var bag=worker.getInventory();
++                    for(int i=0;i<bag.getSlots();i++)if(!bag.getStackInSlot(i).isEmpty())occupied++;
++                    LogUtils.getLogger().info("FOOD_PLAN t={} builderMeal eligible={} walking={} offered={} food={} previous={} hall={} lastDiner={} slots={} distance={} native={}",
++                        elapsed,allowed,walking,offer>0,current,previousFood,stock,
++                        rack.getPersistentData().getInt("colonyautopilot:last_hall_loaf")==worker.getId(),occupied,
++                        actor.blockPosition().distManhattan(center),
++                        actor instanceof com.minecolonies.core.entity.citizen.EntityCitizen citizen?citizen.getCitizenAI().getState():"unknown");
++                }
++                previousFood=current;
++                onTrip=walking;
++                lastOffer=offer;
++            }
+         }
++
++        int builderEvents;
++        double previousFood;
++        boolean onTrip;
++        long lastOffer;
+ 
+         void observeFood() {
+             bread=available(Items.BREAD);

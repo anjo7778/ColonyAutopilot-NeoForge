@@ -63,7 +63,7 @@ jobs:
           for patch in ci/layers/*.patch; do git apply --whitespace=nowarn --recount "$patch"; done
           case "$COMPARISON" in
             base) ;;
-            hall|support|seeds)
+            hall|support|seeds|builder)
               for patch in site-trace hall-approach; do
                 git apply --recount "ci/food/comparison/$patch.patch"
               done
@@ -71,9 +71,13 @@ jobs:
                 git apply --recount ci/food/comparison/farm-support-after-14.patch
                 git apply --recount ci/food/comparison/farm-support-regression.patch
               fi
-              if [ "$COMPARISON" = seeds ]; then
+              if [[ "$COMPARISON" == seeds || "$COMPARISON" == builder ]]; then
                 git apply --recount ci/food/comparison/paid-hall-seeds.patch
                 git apply --recount ci/food/comparison/hall-seed-observer.patch
+              fi
+              if [ "$COMPARISON" = builder ]; then
+                git apply --recount ci/food/comparison/farm-builder-meal.patch
+                git apply --recount ci/food/comparison/builder-meal-observer.patch
               fi ;;
             *) exit 1 ;;
           esac
@@ -99,7 +103,7 @@ jobs:
           base="$RUNNER_TEMP/autopilot-food"
           status=0
           host_args=()
-          if [ "$COMPARISON" = seeds ]; then
+          if [[ "$COMPARISON" == seeds || "$COMPARISON" == builder ]]; then
             host_args+=("-Pneo_version=21.1.265")
             echo 'Paired GameTest host and companion both target NeoForge 21.1.265' >> "$GITHUB_STEP_SUMMARY"
           fi
