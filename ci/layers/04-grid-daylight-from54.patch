@@ -1,0 +1,90 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/CoordinatedSites.java b/phase6/src/main/java/com/backwards/colonyautopilot/CoordinatedSites.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/CoordinatedSites.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/CoordinatedSites.java
+@@ -56,6 +56,13 @@ final class CoordinatedSites
+     {
+         private final RejectedSites<Pose> rejected;
+         private int skipped;
++        private static final Map<IColony,Map<ResourceLocation,Integer>> nextGrid=new WeakHashMap<>();
++        int foodGrid(){
++            var cursors=nextGrid.computeIfAbsent(colony,k->new HashMap<>());
++            int phase=cursors.getOrDefault(hut,0);
++            cursors.put(hut,(phase+5)%16);
++            return phase;
++        }
+         private boolean groundFailed;
+ 
+         int retryDelay() {
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -210,8 +210,13 @@ public final class FoundingFood {
+                     || hasSupplyErrand(person,now) || hasHerdErrand(person,now)
+                     || FoundingFarmField.carryingFieldTask(level,person) || FoundingTimber.carrying(person)
+                     || CitizenWoodConversion.carrying(person) || CarpenterPrerequisite.carrying(person)) continue;
++            boolean beside=HutRecipeProcurement.inReach(level,person,hall.getID());
++            if (!beside && level.getGameRules().getBoolean(net.minecraft.world.level.GameRules.RULE_DAYLIGHT)
++                    && !MealFinish.fitsDay(level.getDayTime(),person.blockPosition().distManhattan(hall.getID()))) {
++                continue;
++            }
+             person.getPersistentData().putLong(last,now);
+-            if(HutRecipeProcurement.inReach(level,person,hall.getID()))return takeRation(colony,level,hall,person);
++            if(beside)return takeRation(colony,level,hall,person);
+             walkForMeal(level,person,hall.getID(),hall.getID(),false,false);
+             for(var g:person.goalSelector.getAvailableGoals()){
+                 if(g.getGoal() instanceof ForageTrip trip && trip.mealTrip && hall.getID().equals(trip.bush)){
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/MealFinish.java b/phase6/src/main/java/com/backwards/colonyautopilot/MealFinish.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/MealFinish.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/MealFinish.java
+@@ -3,6 +3,12 @@ package com.backwards.colonyautopilot;
+ 
+ // Only a verified, moving final approach may retain the single Hall loaf.
+ final class MealFinish {
++    // MineColonies WorldUtil considers ticks after 12600 night. Do not send
++    // a distant diner out when even a normal trip would cross the boundary.
++    static boolean fitsDay(long dayTime,int distance) {
++        return Math.floorMod(dayTime,24000L)+Math.min(1520L,40L+9L*distance)<=12600L;
++    }
++
+     private final long limit;
+     private int previous;
+     private long sampled = Long.MIN_VALUE;
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/SiteSelector.java b/phase6/src/main/java/com/backwards/colonyautopilot/SiteSelector.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/SiteSelector.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/SiteSelector.java
+@@ -460,4 +460,6 @@ public final class SiteSelector
+         Result joint = null;
+         long jointCost = Long.MAX_VALUE;
+         int jointReviewed = 0;
++        int grid=(farm || fisher) && approachCost instanceof CoordinatedSites.Search survey && nearHomeDemand==null
++            ? survey.foodGrid() : 0;
+         for (int radius = MIN_RADIUS; radius <= maxRadius; radius += 4)
+@@ -474,8 +476,10 @@ public final class SiteSelector
+             }
+             for (final int[] xz : squareRing(radius))
+             {
+-                final int x = searchCenter.getX() + xz[0];
+-                final int z = searchCenter.getZ() + xz[1];
++                final int x = searchCenter.getX() + xz[0]+grid%4;
++                final int z = searchCenter.getZ() + xz[1]+grid/4;
++                int distance=Math.max(Math.abs(x-searchCenter.getX()),Math.abs(z-searchCenter.getZ()));
++                if (grid!=0 && (distance<MIN_RADIUS || distance>maxRadius)) continue;
+                 if (rejectedColumns.contains(ChunkPos.asLong(x, z))) { continue; }
+                 if (nearHomeDemand != null && Math.max(Math.abs(x - center.getX()), Math.abs(z - center.getZ())) > searchRadius)
+                 {
+diff --git a/phase6/src/test/java/com/backwards/colonyautopilot/MealRouteTest.java b/phase6/src/test/java/com/backwards/colonyautopilot/MealRouteTest.java
+--- a/phase6/src/test/java/com/backwards/colonyautopilot/MealRouteTest.java
++++ b/phase6/src/test/java/com/backwards/colonyautopilot/MealRouteTest.java
+@@ -4,6 +4,12 @@ import org.junit.jupiter.api.Test;
+ import static org.junit.jupiter.api.Assertions.*;
+ 
+ class MealRouteTest {
++    @Test void noLongTripWhenTheHallCannotBeReachedBeforeRest() {
++        assertFalse(MealFinish.fitsDay(584627-92699,165));
++        assertTrue(MealFinish.fitsDay(527827-92699,167));
++        assertTrue(MealFinish.fitsDay(11928,6));
++        assertFalse(MealFinish.fitsDay(13500,2));
++    }
+     @Test void anIncidentalEggNearThePathWouldInvalidateAnEmptyCourier() {
+         assertTrue(WorkstationWalk.pickupRisk(0,0,0));
+         assertTrue(WorkstationWalk.pickupRisk(-2,1,2));

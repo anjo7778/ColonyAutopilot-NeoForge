@@ -1,0 +1,409 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/CoordinatedSites.java b/phase6/src/main/java/com/backwards/colonyautopilot/CoordinatedSites.java
+index 5560e04..0fc0be0 100644
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/CoordinatedSites.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/CoordinatedSites.java
+@@ -56,6 +56,11 @@ final class CoordinatedSites
+     {
+         private final RejectedSites<Pose> rejected;
+         private int skipped;
++        private boolean groundFailed;
++
++        int retryDelay() {
++            return RejectedSites.retryDelay(groundFailed, skipped);
++        }
+ 
+         private Pose pose(SiteSelector.Result site) {
+             return new Pose(hut,pack,blueprint.getFileName(),site,lift,
+@@ -138,6 +143,7 @@ final class CoordinatedSites
+             final var ground = ground(level, colony, candidate, actual, plot, blueprint);
+             if (ground.reason() != null)
+             {
++                groundFailed = true;
+                 reason = ground.reason();
+                 // Only a failed ground survey is cached. Budget interruptions are retried.
+                 rejected.failed(pose(candidate),level.getGameTime());
+@@ -182,6 +188,14 @@ final class CoordinatedSites
+ 
+         SpatialCommitments.Plan plan(final SiteSelector.Result candidate) { return ready.get(candidate); }
+ 
++        void pondRejected(boolean crest) {
++            groundFailed=true;
++            if (reviews==0 && skipped==0) {
++                reason=crest ? "the fishing plot slopes away on opposite sides"
++                    : "no safe pond fits beside the fishing plot";
++            }
++        }
++
+         String reason() { return reason; }
+ 
+         String preparingAccess(final PublicWorks works)
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+index 7a02181..3d12a0c 100644
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -192,7 +192,7 @@ public final class FoundingFood {
+         String last="colonyautopilot:last_ration_walk";
+         for(var person:people.stream().sorted(Comparator.comparingLong(e->e.getPersistentData().getLong(last))).toList()){
+             long since=now-person.getPersistentData().getLong(last);
+-            if(person.getPersistentData().contains(last) && since>=0 && since<2400 || person.blockPosition().distSqr(hall.getID())>128*128
++            if(person.getPersistentData().contains(last) && since>=0 && since<2400 || !WorkstationWalk.inInteractionRange(person.blockPosition().distSqr(hall.getID()),true)
+                     || !rationEligible(colony,level,hall,person) || ownsMovement(person)
+                     || hasWoolErrand(person,now) || hasProspectingErrand(person,now) || hasHarvestErrand(person,now)
+                     || hasSupplyErrand(person,now) || hasHerdErrand(person,now)
+@@ -206,6 +206,7 @@ public final class FoundingFood {
+                     trip.reserveWork=person.getCitizenData().getWorkBuilding();
+                     trip.nextReserveCheck=now+40;
+                     trip.expires=Math.min(trip.expires,now+1200);
++                    trip.finish=new MealFinish(trip.expires);
+                     if(level.getBlockEntity(hall.getID()) instanceof TileEntityRack source){
+                         source.getPersistentData().putLong(OFFERED,now);
+                         source.setChanged();
+@@ -1064,6 +1065,7 @@ public final class FoundingFood {
+       private boolean mealTrip;
+       private IBuilding reserveWork;
+       private long nextReserveCheck;
++      private MealFinish finish;
+       private boolean bakeForHall;
+       private boolean herdTrip;
+       private Cow leadingCow;
+@@ -1195,6 +1197,10 @@ public final class FoundingFood {
+                                     return false;
+                                  }
+                                  this.nextReserveCheck=level.getGameTime()+40;
++                                 if(this.finish!=null){
++                                    this.expires=this.finish.review(level.getGameTime(),this.expires,
++                                        WorkstationWalk.remainingMealSteps(this.actor,this.bush));
++                                 }
+                               }
+                            }
+                            return colony != null
+@@ -1380,7 +1386,9 @@ public final class FoundingFood {
+                                  if (this.prospectingArrivalUntil > 0L) {
+                                     return;
+                                  }
+-                              } else if (!WorkstationWalk.approach(level, this.actor, this.bush, this.exact, this.raw == FoundingTimber.Raw.TIMBER)) {
++                              } else if (this.reserveWork != null
++                                    ? !WorkstationWalk.approachRation(level, this.actor, this.bush)
++                                    : !WorkstationWalk.approach(level, this.actor, this.bush, this.exact, this.raw == FoundingTimber.Raw.TIMBER)) {
+                                  return;
+                               }
+ 
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/GrowthDirector.java b/phase6/src/main/java/com/backwards/colonyautopilot/GrowthDirector.java
+index 35f0bdc..cb9ca43 100644
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/GrowthDirector.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/GrowthDirector.java
+@@ -3593,7 +3593,7 @@ public class GrowthDirector {
+                            CoordinatedSites.report(colony, step.name() + " · " + hold);
+                         }
+ 
+-                        this.plotBlockedUntil.computeIfAbsent(key, ignored -> new HashMap<>()).put(hutBlock, level.getGameTime() + 200L);
++                        this.plotBlockedUntil.computeIfAbsent(key, ignored -> new HashMap<>()).put(hutBlock, level.getGameTime() + (coordinated == null ? 200L : coordinated.retryDelay()));
+                      } else {
+                         SiteSelector.Result site = null;
+                         Map<Block, SiteSelector.Result> readyAnchors = this.terraformAnchors.get(key);
+@@ -3749,7 +3749,7 @@ public class GrowthDirector {
+                               CoordinatedSites.report(
+                                  colony, step.name() + " · " + (constraint == null ? coordinated.preparingAccess(this.publicWorks) : coordinated.reason())
+                               );
+-                              this.plotBlockedUntil.computeIfAbsent(key, ignored -> new HashMap<>()).put(hutBlock, level.getGameTime() + 200L);
++                              this.plotBlockedUntil.computeIfAbsent(key, ignored -> new HashMap<>()).put(hutBlock, level.getGameTime() + coordinated.retryDelay());
+                            } else {
+                               int strikeCount = this.plotFailStrikes.computeIfAbsent(key, k -> new HashMap<>()).merge(hutBlock, 1, Integer::sum);
+                               Long rescueRefused = this.rescueRefusedAt.get(key);
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/MealFinish.java b/phase6/src/main/java/com/backwards/colonyautopilot/MealFinish.java
+new file mode 100644
+index 0000000..c786baf
+--- /dev/null
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/MealFinish.java
+@@ -0,0 +1,22 @@
++// GPL-3.0
++package com.backwards.colonyautopilot;
++
++// Only a verified, moving final approach may retain the single Hall loaf.
++final class MealFinish {
++    private final long limit;
++    private int previous;
++    private long sampled = Long.MIN_VALUE;
++
++    MealFinish(long expiry) { limit=expiry+320; }
++
++    long review(long now, long expiry, int steps) {
++        boolean advancing=steps>0 && steps<=32 && steps<previous
++            && sampled>=now-80 && sampled<now;
++        previous=steps;
++        sampled=now;
++        if (advancing && expiry>=now && expiry-now<=80 && expiry<limit) {
++            return Math.min(limit,expiry+40);
++        }
++        return expiry;
++    }
++}
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/RejectedSites.java b/phase6/src/main/java/com/backwards/colonyautopilot/RejectedSites.java
+index 379595c..490ce0a 100644
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/RejectedSites.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/RejectedSites.java
+@@ -6,6 +6,12 @@ import java.util.LinkedHashMap;
+ /** Negative hints only. Successful placement always goes through fresh checks. */
+ final class RejectedSites<K> {
+     private static final int FIRST=1200, MAX=9600, FORGET=24000;
++    // Let a fallback blueprint finish loading before retrying rejected ground.
++    // Budget interruptions without terrain evidence still get the short retry.
++    static int retryDelay(boolean groundFailed, int skipped) {
++        return groundFailed || skipped > 0 ? FIRST : 200;
++    }
++
+     private record Hold(long tick,int delay) {}
+     private final LinkedHashMap<K, Hold> observed = new LinkedHashMap<>();
+ 
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/SiteSelector.java b/phase6/src/main/java/com/backwards/colonyautopilot/SiteSelector.java
+index 9e9a3c2..c4e9879 100644
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/SiteSelector.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/SiteSelector.java
+@@ -542,7 +542,8 @@ public final class SiteSelector
+                         continue;
+                     }
+ 
+-                    if (fisher && !pondFits(level, colony, candidate, placement, facing, surface, clearance, roadBand, null, heights))
++                    if (fisher && !pondFits(level, colony, candidate, placement, facing, surface, clearance, roadBand, null, heights,
++                          approachCost instanceof CoordinatedSites.Search search ? search : null))
+                     {
+                         continue;
+                     }
+@@ -1338,17 +1339,27 @@ public final class SiteSelector
+ 
+     private static boolean pondFits(final ServerLevel level, final IColony colony, final BlockPos candidate, final Placement placement, final Direction facing,
+       final int surface, final List<Footprint> obstacles, final Set<Long> roadBand, final Footprint pad, final Map<Long, Integer> heights)
++    {
++        return pondFits(level,colony,candidate,placement,facing,surface,obstacles,roadBand,pad,heights,null);
++    }
++
++    private static boolean pondFits(final ServerLevel level, final IColony colony, final BlockPos candidate, final Placement placement, final Direction facing,
++      final int surface, final List<Footprint> obstacles, final Set<Long> roadBand, final Footprint pad, final Map<Long, Integer> heights,
++      final CoordinatedSites.Search search)
+     {
+         final int minX = candidate.getX() - placement.offsetX(), minZ = candidate.getZ() - placement.offsetZ();
+         final Footprint plot = new Footprint(minX, minZ, minX + placement.sizeX() - 1, minZ + placement.sizeZ() - 1);
+         final int groundY = surface - 1;
+         if (FishingPond.onCrest(level, plot, groundY, (x, z) -> groundHeight(level, x, z, heights) - 1))
+         {
++            if (search != null) search.pondRejected(true);
+             return false;
+         }
+-        return !AutopilotConfig.get(colony, AutopilotConfig.TERRAFORM_ENABLED)
++        boolean fits = !AutopilotConfig.get(colony, AutopilotConfig.TERRAFORM_ENABLED)
+                  || FishingPond.hasRoom(level, colony, new BlockPos(candidate.getX(), surface, candidate.getZ()), plot, facing, obstacles, roadBand,
+                       (x, z) -> gradedTop(level, x, z, plot, groundY, pad, heights));
++        if (!fits && search != null) search.pondRejected(false);
++        return fits;
+     }
+ 
+     private static boolean fieldReady(final ServerLevel level, final IColony colony, final Result fit, final Placement placement,
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/WorkstationWalk.java b/phase6/src/main/java/com/backwards/colonyautopilot/WorkstationWalk.java
+index 658df9a..e251fd6 100644
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/WorkstationWalk.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/WorkstationWalk.java
+@@ -343,14 +343,51 @@ final class WorkstationWalk {
+     }
+ 
+     static boolean approach(ServerLevel level,AbstractEntityCitizen worker,BlockPos target,boolean exact,boolean timber){
+-        return approach(level,worker,target,exact,timber,timber);
++        return approach(level,worker,target,exact,timber,timber,false);
+     }
+ 
+     static boolean approachProspectingWork(ServerLevel level,AbstractEntityCitizen worker,BlockPos target){
+-        return approach(level,worker,target,true,false,true);
++        return approach(level,worker,target,true,false,true,false);
+     }
+ 
+-   private static boolean approach(ServerLevel level, AbstractEntityCitizen worker, BlockPos target, boolean exact, boolean timber, boolean activeWork) {
++    static boolean approachRation(ServerLevel level,AbstractEntityCitizen worker,BlockPos hall){
++        // Incidental pickups invalidate courier custody even when the delivery
++        // queue is empty. Recheck the next few cells for newly dropped items.
++        Route route=routes.get(worker);
++        if (route!=null && hall.equals(route.target()) && !route.steps().isEmpty()
++                && worker.tickCount%20==0) {
++            var clear=clearOfDrops(level,worker);
++            if (route.steps().stream().limit(8).anyMatch(at->!clear.test(at))) routes.remove(worker);
++        }
++        return approach(level,worker,hall,false,false,false,true);
++    }
++
++    static boolean pickupRisk(int dx,int dy,int dz) {
++        return Math.abs(dx)<=2 && Math.abs(dz)<=2 && dy>=-1 && dy<=2;
++    }
++
++    private static Predicate<BlockPos> clearOfDrops(ServerLevel level, AbstractEntityCitizen worker) {
++        var items=level.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class,
++            worker.getBoundingBox().inflate(14,6,14),e->e.isAlive() && !e.getItem().isEmpty())
++            .stream().map(e->e.blockPosition().immutable()).distinct().limit(64).toList();
++        if (items.isEmpty()) return at->true;
++        var start=standingCell(level,worker);
++        return at->{
++            if (start.equals(at)) return true;
++            for (var item:items) {
++                if (pickupRisk(item.getX()-at.getX(),item.getY()-at.getY(),item.getZ()-at.getZ())) return false;
++            }
++            return true;
++        };
++    }
++
++    // An accepted Hall pickup must be inside the search from the first tick.
++    // Keep the normal work radius and the shared node cap unchanged.
++    static boolean inInteractionRange(double distanceSquared, boolean ration){
++        return distanceSquared <= (ration ? 128*128 : 96*96);
++    }
++
++   private static boolean approach(ServerLevel level, AbstractEntityCitizen worker, BlockPos target, boolean exact, boolean timber, boolean activeWork, boolean ration) {
+       if (activeWork) {
+          worker.getNavigation().stop();
+          if (!entityActive(level, worker.blockPosition()) || !entityActive(level, target)) {
+@@ -365,7 +402,6 @@ final class WorkstationWalk {
+          : HutRecipeProcurement.inReach(level, worker, target) || timber && FoundingTimber.visibleLogFace(level, worker.getEyePosition(), target);
+       if (!arrived || activeWork && !activeDryFooting(level, worker)) {
+          WorkstationWalk.Route route = routes.get(worker);
+-         Predicate<BlockPos> traversable = at -> !activeWork || entityActive(level, at);
+          if (route == null
+             || route.exact() != exact
+             || route.timber() != timber
+@@ -379,6 +415,7 @@ final class WorkstationWalk {
+                return false;
+             }
+ 
++            Predicate<BlockPos> traversable = ration ? clearOfDrops(level,worker) : at -> !activeWork || entityActive(level, at);
+             BlockPos start = standingCell(level, worker);
+             ArrayDeque<BlockPos> path = route(
+                level,
+@@ -409,7 +446,7 @@ final class WorkstationWalk {
+                   )
+                   .<BlockPos>map(BlockPos::immutable)
+                   .toList();
+-               path = interactionRoute(level, start, target, goals, traversable);
++               path = interactionRoute(level, start, target, goals, traversable, ration);
+             }
+ 
+             route = new WorkstationWalk.Route(
+@@ -554,6 +591,13 @@ final class WorkstationWalk {
+       return route != null && route.target().equals(target) && route.steps().isEmpty();
+    }
+ 
++   static int remainingMealSteps(AbstractEntityCitizen worker, BlockPos hall) {
++      Route path=routes.get(worker);
++      if (path==null || !path.target().equals(hall) || path.exact() || path.timber()
++            || path.activeWork() || worker.blockPosition().distSqr(hall)>36*36) return 0;
++      return path.steps().size();
++   }
++
+    static BlockPos standingCell(ServerLevel level, AbstractEntityCitizen worker) {
+       BlockPos cell = worker.blockPosition();
+       BlockState floor = level.getBlockState(cell);
+@@ -632,11 +676,17 @@ final class WorkstationWalk {
+ 
+    private static ArrayDeque<BlockPos> interactionRoute(
+       ServerLevel level, BlockPos start, BlockPos table, List<BlockPos> goals, Predicate<BlockPos> traversable
++   ) {
++      return interactionRoute(level,start,table,goals,traversable,false);
++   }
++
++   private static ArrayDeque<BlockPos> interactionRoute(
++      ServerLevel level, BlockPos start, BlockPos table, List<BlockPos> goals, Predicate<BlockPos> traversable, boolean ration
+    ) {
+       ArrayDeque<BlockPos> steps = new ArrayDeque<>();
+-      if (!goals.isEmpty() && !(start.distSqr(table) > 9216.0) && traversable.test(start)) {
++      if (!goals.isEmpty() && inInteractionRange(start.distSqr(table), ration) && traversable.test(start)) {
+          PriorityQueue<WorkstationWalk.ApproachNode> frontier = new PriorityQueue<>(
+-            Comparator.<WorkstationWalk.ApproachNode>comparingInt(nodex -> nodex.distance() + nodex.remaining())
++            Comparator.<WorkstationWalk.ApproachNode>comparingInt(nodex -> approachPriority(nodex.distance(), nodex.remaining(), ration))
+                .thenComparingInt(WorkstationWalk.ApproachNode::remaining)
+                .thenComparing(WorkstationWalk.ApproachNode::pos)
+          );
+@@ -668,7 +718,7 @@ final class WorkstationWalk {
+                for (Direction dir : Plane.HORIZONTAL) {
+                   for (int dy = 1; dy >= -1; dy--) {
+                      BlockPos next = node.pos().relative(dir).above(dy);
+-                     if (!(next.distSqr(table) > 9216.0)
++                     if (inInteractionRange(next.distSqr(table), ration)
+                         && distance.getOrDefault(next, Integer.MAX_VALUE) > node.distance() + 1
+                         && traversable.test(next)
+                         && (next.equals(start) || standable(level, next))
+@@ -695,6 +745,12 @@ final class WorkstationWalk {
+         return steps;
+     }
+ 
++    // Bias long meal searches toward the citizen rather than expanding a broad
++    // equal-cost front. Every edge and stand still passes the same checks.
++    static int approachPriority(int distance,int remaining,boolean ration) {
++        return distance + remaining + (ration ? remaining / 4 : 0);
++    }
++
+     private static int approachDistance(BlockPos at,BlockPos goal){
+         // A horizontal step can also change height by one block.
+         return Math.max(Math.abs(at.getX()-goal.getX())+Math.abs(at.getZ()-goal.getZ()),Math.abs(at.getY()-goal.getY()));
+diff --git a/phase6/src/test/java/com/backwards/colonyautopilot/MealRouteTest.java b/phase6/src/test/java/com/backwards/colonyautopilot/MealRouteTest.java
+new file mode 100644
+index 0000000..1100686
+--- /dev/null
++++ b/phase6/src/test/java/com/backwards/colonyautopilot/MealRouteTest.java
+@@ -0,0 +1,45 @@
++// GPL-3.0
++package com.backwards.colonyautopilot;
++import org.junit.jupiter.api.Test;
++import static org.junit.jupiter.api.Assertions.*;
++
++class MealRouteTest {
++    @Test void anIncidentalEggNearThePathWouldInvalidateAnEmptyCourier() {
++        assertTrue(WorkstationWalk.pickupRisk(0,0,0));
++        assertTrue(WorkstationWalk.pickupRisk(-2,1,2));
++        assertFalse(WorkstationWalk.pickupRisk(3,0,0));
++        assertFalse(WorkstationWalk.pickupRisk(0,4,0));
++    }
++    @Test void aMovingFinalApproachCanFinishButNeverOwnsTheLoafIndefinitely() {
++        var walk=new MealFinish(1200);
++        long until=1200;
++        for(int i=0;i<=12;i++) until=walk.review(1080+40*i,until,33-i);
++        assertEquals(1520,until);
++        assertEquals(1200,new MealFinish(1200).review(1160,1200,5));
++    }
++    @Test void noExtraTimeForMissingStaleDistantOrStalledRoutes() {
++        for(int steps:new int[]{0,33,34,55}){
++            var walk=new MealFinish(1200);
++            walk.review(1120,1200,34);
++            assertEquals(1200,walk.review(1160,1200,steps));
++        }
++        var walk=new MealFinish(1200);
++        walk.review(960,1200,17);
++        assertEquals(1200,walk.review(1120,1200,15));
++        assertEquals(1200,walk.review(1160,1200,15));
++        assertEquals(1200,walk.review(1201,1200,14));
++    }
++    @Test void mealSearchPrefersAUsefulDetourWithinTheSameNodeBudget() {
++        assertTrue(WorkstationWalk.approachPriority(42,120,true)
++                 < WorkstationWalk.approachPriority(0,160,true));
++        assertEquals(162,WorkstationWalk.approachPriority(42,120,false));
++        assertEquals(160,WorkstationWalk.approachPriority(0,160,false));
++    }
++    @Test void acceptedGreyhavenDistanceGetsTheSameSearchRadius() {
++        assertTrue(WorkstationWalk.inInteractionRange(13534.0,true));
++        assertFalse(WorkstationWalk.inInteractionRange(13534.0,false));
++        assertTrue(WorkstationWalk.inInteractionRange(96*96,false));
++        assertTrue(WorkstationWalk.inInteractionRange(128*128,true));
++        assertFalse(WorkstationWalk.inInteractionRange(128*128+1,true));
++    }
++}
+diff --git a/phase6/src/test/java/com/backwards/colonyautopilot/RejectedSitesTest.java b/phase6/src/test/java/com/backwards/colonyautopilot/RejectedSitesTest.java
+index 60083ac..3f550e5 100644
+--- a/phase6/src/test/java/com/backwards/colonyautopilot/RejectedSitesTest.java
++++ b/phase6/src/test/java/com/backwards/colonyautopilot/RejectedSitesTest.java
+@@ -4,6 +4,13 @@ import org.junit.jupiter.api.Test;
+ import static org.junit.jupiter.api.Assertions.*;
+ 
+ class RejectedSitesTest {
++    @Test void fisherCallbackStillHasItsTurnAfterFailedFarmSurvey() {
++        long farmFailed=516182L, fisherLoaded=516612L;
++        assertTrue(farmFailed+RejectedSites.retryDelay(true,0)>fisherLoaded);
++        assertTrue(farmFailed+RejectedSites.retryDelay(false,3)>fisherLoaded);
++        assertEquals(1200,RejectedSites.retryDelay(true,3));
++        assertEquals(200,RejectedSites.retryDelay(false,0));
++    }
+     @Test void repeatedGreyhavenGroundFailuresBackOffButNeverBecomePermanent() {
+         var sites=new RejectedSites<Integer>();
+         int now=0;

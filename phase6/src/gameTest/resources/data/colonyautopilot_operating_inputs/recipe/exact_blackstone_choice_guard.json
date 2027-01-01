@@ -1,0 +1,6 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "misc",
+  "ingredients": [{"item": "minecraft:blackstone"}],
+  "result": {"id": "minecraft:echo_shard", "count": 1}
+}

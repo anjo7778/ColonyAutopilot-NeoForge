@@ -1,0 +1,7 @@
+{
+  "branch": "minecolonies:technology",
+  "costs": [{"count": 2, "item": "minecraft:bread"}],
+  "effects": [{"id": "minecolonies:effects/walkingmultiplier", "level": 1}],
+  "icon": "minecraft:bread",
+  "researchLevel": 1
+}

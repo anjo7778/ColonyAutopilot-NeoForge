@@ -1,0 +1,14 @@
+.gradle/
+build/
+*.jar
+*.zip
+logs/
+*.log
+run*/
+mods/
+saves/
+world/
+.env*
+*.key
+*.pem
+.idea/

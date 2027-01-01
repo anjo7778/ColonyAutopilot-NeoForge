@@ -1,0 +1,5 @@
+{
+  "type": "minecraft:stonecutting",
+  "ingredient": {"item": "minecraft:acacia_log"},
+  "result": {"id": "minecraft:oak_log", "count": 1}
+}

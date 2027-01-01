@@ -1,0 +1,881 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoodSiteHistory.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoodSiteHistory.java
+new file mode 100644
+--- /dev/null
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoodSiteHistory.java
+@@ -0,0 +1,142 @@
++// GPL-3.0
++package com.backwards.colonyautopilot;
++
++import net.minecraft.nbt.CompoundTag;
++import net.minecraft.nbt.Tag;
++import java.util.List;
++import java.util.Objects;
++
++/**
++ * A Hall-local survey cursor and negative observations. Never stores a positive
++ * decision, a route, a placement cost, an actor, or a ticket to load a chunk.
++ * The caller must verify the negative witness against the live world.
++ */
++final class FoodSiteHistory {
++    static final String KEY="colonyautopilot:food_surveys";
++    static final int ROWS=24, FORGET=24000;
++    private static final int FORMAT=1;
++    enum Cause { CREST, SLOPE, OBSTRUCTION }
++    record Evidence(Cause cause,long point,String state) {}
++    record Plan(boolean fisher,int colony,long center,String dimension,String hut,String pack,
++                String path,String geometry,int layout) {
++        CompoundTag identity(){
++            var out=new CompoundTag();
++            out.putInt("colony",colony); out.putLong("center",center);
++            out.putString("dimension",dimension); out.putString("hut",hut);
++            out.putString("pack",pack); out.putString("blueprint",path); out.putInt("level",1);
++            out.putString("geometry",geometry); out.putInt("layout",layout);
++            return out;
++        }
++        boolean supported(){
++            return colony>0 && bounded(dimension,192) && bounded(hut,192) && bounded(pack,128)
++                && bounded(path,384) && path.endsWith("1.blueprint") && bounded(geometry,2048);
++        }
++    }
++
++    private final CompoundTag rows;
++    private final Runnable dirty;
++    private final int grid;
++    private final long now;
++
++    private FoodSiteHistory(CompoundTag rows,Runnable dirty,int grid,long now){
++        this.rows=rows; this.dirty=dirty; this.grid=grid; this.now=now;
++    }
++    private static boolean bounded(String value,int max){
++        return value!=null && !value.isBlank() && value.length()<=max;
++    }
++    private static boolean validTime(CompoundTag data,long now){
++        if(!data.contains("tick",Tag.TAG_LONG))return false;
++        long then=data.getLong("tick");
++        return then>=0 && now>=then && now-then<FORGET;
++    }
++
++    // Two independently rotating designs per hut type. A fallback design must
++    // not reset the preferred design or consume half its grid residues.
++    static FoodSiteHistory open(CompoundTag hall,Plan plan,long now,Runnable dirty){
++        if(now<0 || !plan.supported())return null;
++        var root=hall.getCompound(KEY);
++        if(!root.isEmpty() && root.getInt("format")!=FORMAT)return null;
++        if(root.size()>5)return null;
++        root.putInt("format",FORMAT);
++        var id=plan.identity();
++        String prefix=plan.fisher()?"fisher":"farm";
++        String chosen=null;
++        long oldest=Long.MAX_VALUE;
++        for(String slot:List.of(prefix+"0",prefix+"1")){
++            var lane=root.getCompound(slot);
++            if(!validTime(lane,now) || lane.getCompound("rows").size()>ROWS
++                || !lane.contains("next",Tag.TAG_INT) || lane.getInt("next")<0 || lane.getInt("next")>=16){
++                root.remove(slot);
++                chosen=slot;oldest=-1;
++                continue;
++            }
++            var prior=lane.getCompound("id");
++            if(id.equals(prior)){chosen=slot;break;}
++            if(plan.path().equals(prior.getString("blueprint")) && plan.pack().equals(prior.getString("pack"))){
++                // Same file, different colony, layout, policy or geometry.
++                root.remove(slot);chosen=slot;break;
++            }
++            if(lane.getLong("tick")<oldest){oldest=lane.getLong("tick");chosen=slot;}
++        }
++        var lane=root.getCompound(Objects.requireNonNull(chosen));
++        if(!id.equals(lane.get("id")))lane=new CompoundTag();
++        int phase=lane.getInt("next");
++        var rows=lane.getCompound("rows");
++        for(String key:List.copyOf(rows.getAllKeys()))
++            if(!validTime(rows.getCompound(key),now))rows.remove(key);
++        lane.put("id",id);lane.put("rows",rows);lane.putLong("tick",now);
++        lane.putInt("next",(phase+5)%16);
++        root.put(chosen,lane);hall.put(KEY,root);dirty.run();
++        return new FoodSiteHistory(rows,dirty,phase,now);
++    }
++
++    int grid(){return grid;}
++    int size(){return rows.size();}
++    private static String key(long anchor,String facing){return anchor+"/"+facing;}
++    private static boolean horizontal(String facing){
++        return "north".equals(facing)||"south".equals(facing)||"east".equals(facing)||"west".equals(facing);
++    }
++    private static Evidence read(CompoundTag row,long anchor,String facing){
++        if(!row.contains("anchor",Tag.TAG_LONG) || row.getLong("anchor")!=anchor || !horizontal(facing)
++            || !row.getString("facing").equals(facing) || !row.contains("point",Tag.TAG_LONG)
++            || !bounded(row.getString("state"),256))return null;
++        int delay=row.getInt("delay");
++        if(delay!=1200 && delay!=2400 && delay!=4800 && delay!=9600)return null;
++        try {
++            return new Evidence(Cause.valueOf(row.getString("reason")),row.getLong("point"),row.getString("state"));
++        }catch(IllegalArgumentException bad){return null;}
++    }
++    Evidence recent(long anchor,String facing){
++        var row=rows.getCompound(key(anchor,facing));
++        if(!validTime(row,now) || now==row.getLong("tick") || now-row.getLong("tick")>=row.getInt("delay"))return null;
++        return read(row,anchor,facing);
++    }
++    void forget(long anchor,String facing){
++        String key=key(anchor,facing);
++        if(rows.contains(key)){rows.remove(key);dirty.run();}
++    }
++    void clearedCrest(long anchor,String facing){
++        if("CREST".equals(rows.getCompound(key(anchor,facing)).getString("reason")))forget(anchor,facing);
++    }
++    void failed(long anchor,String facing,Evidence evidence){
++        if(!horizontal(facing) || evidence==null || evidence.cause()==null || !bounded(evidence.state(),256))return;
++        String key=key(anchor,facing);
++        var prior=rows.getCompound(key);
++        int delay=1200;
++        if(validTime(prior,now) && evidence.equals(read(prior,anchor,facing))){
++            if(now-prior.getLong("tick")<prior.getInt("delay"))return;
++            delay=Math.min(9600,prior.getInt("delay")*2);
++        }
++        if(!rows.contains(key) && rows.size()>=ROWS){
++            String first=rows.getAllKeys().stream().min(java.util.Comparator
++                .<String>comparingLong(k->rows.getCompound(k).getLong("tick")).thenComparing(k->k)).orElseThrow();
++            rows.remove(first);
++        }
++        var row=new CompoundTag();
++        row.putLong("anchor",anchor);row.putString("facing",facing);
++        row.putLong("tick",now);row.putInt("delay",delay);
++        row.putString("reason",evidence.cause().name());row.putLong("point",evidence.point());
++        row.putString("state",evidence.state());
++        rows.put(key,row);dirty.run();
++    }
++}
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/CoordinatedSites.java b/phase6/src/main/java/com/backwards/colonyautopilot/CoordinatedSites.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/CoordinatedSites.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/CoordinatedSites.java
+@@ -42,3 +42,5 @@
+-    private record Ground(int cut, int fill, String reason) {}
++    private record Ground(int cut,int fill,String reason,FoodSiteHistory.Evidence evidence) {
++        Ground(int cut,int fill,String reason){this(cut,fill,reason,null);}
++    }
+     private record Target(Map<Long, Integer> positions, boolean road) {}
+     private record CrossingChoice(PublicWorks.Crossing crossing, int score) {}
+@@ -57,10 +59,98 @@
+         private final RejectedSites<Pose> rejected;
+         private int skipped;
+         private static final Map<IColony,Map<ResourceLocation,Integer>> nextGrid=new WeakHashMap<>();
+-        int foodGrid(){
++        private int sessionGrid(){
+             var cursors=nextGrid.computeIfAbsent(colony,k->new HashMap<>());
+             int phase=cursors.getOrDefault(hut,0);
+             cursors.put(hut,(phase+5)%16);
+             return phase;
++        }
++        private FoodSiteHistory history;
++        private String verifiedPath;
++        private boolean automaticFood;
++
++        // Called only with the relative path verified by PlacementDesign for level one.
++        void foodDesign(String path){verifiedPath=path;}
++
++        int foodGrid(boolean fisher,java.util.Set<Long> roads,List<SiteSelector.Footprint> clearance){
++            automaticFood=true;
++            if(history!=null)return history.grid();
++            if(!TickBudget.optional() || !enabled(colony) || DashboardSiteSettings.preferred(colony,hut)!=null)return 0;
++            if(verifiedPath==null || roads.size()>4096 || shields.size()>512 || clearance.size()>512)return sessionGrid();
++            var hall=colony.getServerBuildingManager().getTownHall();
++            if(hall==null || !level.isLoaded(hall.getID())
++                || !(level.getBlockEntity(hall.getID()) instanceof com.minecolonies.core.tileentities.TileEntityRack rack))return sessionGrid();
++            var geometry=new StringBuilder().append(lift).append('/').append(doorOffset)
++                .append('/').append(blueprint.getSizeY()).append('/').append(blueprint.getPrimaryBlockOffset().getY());
++            for(var side:Direction.Plane.HORIZONTAL){
++                var rotation=rotations.get(side);
++                if(rotation==null && options.containsKey(side))return 0;
++                geometry.append('|').append(side.getName()).append(options.get(side)).append(future.get(side));
++                if(rotation!=null)geometry.append(rotation.rotation().name()).append(rotation.mirror().name());
++            }
++            // This fingerprint can discard hints. It never authorizes or rejects a pose.
++            int layout=java.util.Objects.hash(clearance,shields,roads,DashboardSiteSettings.rejectedColumns(colony),
++                AutopilotConfig.get(colony,AutopilotConfig.COORDINATED_TERRAIN),
++                AutopilotConfig.get(colony,AutopilotConfig.COORDINATED_SITE_CUT),
++                AutopilotConfig.get(colony,AutopilotConfig.COORDINATED_SITE_FILL),
++                AutopilotConfig.get(colony,AutopilotConfig.MAX_SURFACE_VARIANCE),
++                AutopilotConfig.get(colony,AutopilotConfig.MAX_ELEVATION_DELTA),
++                AutopilotConfig.get(colony,AutopilotConfig.SITE_PADDING_BLOCKS),
++                AutopilotConfig.get(colony,AutopilotConfig.SEARCH_RADIUS_BLOCKS),
++                AutopilotConfig.get(colony,AutopilotConfig.TERRAFORM_ENABLED));
++            var plan=new FoodSiteHistory.Plan(fisher,colony.getID(),colony.getCenter().asLong(),
++                level.dimension().location().toString(),hut.toString(),pack,verifiedPath,geometry.toString(),layout);
++            history=FoodSiteHistory.open(rack.getPersistentData(),plan,level.getGameTime(),rack::setChanged);
++            return history==null?sessionGrid():history.grid();
++        }
++
++        boolean westFirst(SiteSelector.Result fit){
++            if(history==null)return false;
++            var hint=history.recent(fit.anchor().asLong(),fit.facing().getName());
++            return hint!=null && hint.cause()==FoodSiteHistory.Cause.CREST && "west".equals(hint.state());
++        }
++        void crest(SiteSelector.Result fit,SiteSelector.Footprint plot,Direction axis){
++            if(history==null)return;
++            long at=fit.anchor().asLong();
++            String face=fit.facing().getName();
++            if(axis==null){history.clearedCrest(at,face);return;}
++            // The native probe extends GAP + POND_SIZE beyond each face. A partial
++            // boundary can still reject now, but must never seed persistent evidence.
++            if(!TickBudget.optional() || !UpgradeFootprints.insideClaim(level,colony,fit.anchor(),
++                    FishingPond.crestBounds(plot))){history.forget(at,face);return;}
++            history.failed(at,face,new FoodSiteHistory.Evidence(FoodSiteHistory.Cause.CREST,at,axis.getName()));
++        }
++
++        private boolean verifiedFailure(SiteSelector.Result fit){
++            if(history==null || !TickBudget.optional())return false;
++            long at=fit.anchor().asLong();
++            String side=fit.facing().getName();
++            var evidence=history.recent(at,side);
++            // The full native pond check has its own fresh survey-local heights.
++            if(evidence==null || evidence.cause()==FoodSiteHistory.Cause.CREST)return false;
++            var placement=options.get(fit.facing());
++            if(placement==null)return false;
++            var plot=footprint(fit,placement);
++            var box=envelope(fit,plot,future.get(fit.facing()));
++            var pos=BlockPos.of(evidence.point());
++            int x=pos.getX(), z=pos.getZ();
++            if(plot.intersects(x,z,x,z) && !level.isOutsideBuildHeight(pos.getY())
++                && UpgradeFootprints.insideClaim(level,colony,fit.anchor().above(lift),box)
++                && !overlaps(shields,box)){
++                TickBudget.spend(1);
++                int surface=SiteSelector.groundHeight(level,x,z)-1;
++                int floor=fit.anchor().getY()-1;
++                int bottom=fit.anchor().getY()+lift-blueprint.getPrimaryBlockOffset().getY();
++                int top=bottom+blueprint.getSizeY()-1;
++                var state=level.getBlockState(pos);
++                if(evidence.state().equals(state.toString()) && TickBudget.optional()){
++                    if(evidence.cause()==FoodSiteHistory.Cause.SLOPE && surface==pos.getY()
++                        && Math.abs(surface-floor)>3)return true;
++                    if(evidence.cause()==FoodSiteHistory.Cause.OBSTRUCTION && pos.getY()>=Math.min(bottom,floor)
++                        && pos.getY()<=Math.max(surface,top) && obstruction(state))return true;
++                }
++            }
++            history.forget(at,side);
++            return false;
+         }
+         private boolean groundFailed;
+@@ -80,5 +170,6 @@
+         boolean defer(SiteSelector.Result candidate) {
+-            if (skipped>=96 || !rejected.recent(pose(candidate),level.getGameTime())) return false;
++            if (skipped>=96 || !(automaticFood ? verifiedFailure(candidate)
++                    : rejected.recent(pose(candidate),level.getGameTime()))) return false;
+             skipped++;
+             if(reviews==0) reason="recent plots failed ground checks, checking alternatives";
+             return true;
+@@ -148,9 +239,17 @@
+             if (ground.reason() != null)
+             {
+-                groundFailed = true;
+                 reason = ground.reason();
+-                // Only a failed ground survey is cached. Budget interruptions are retried.
+-                rejected.failed(pose(candidate),level.getGameTime());
++                if(automaticFood){
++                    boolean completed=TickBudget.optional() && GroundBudget.volume(blueprint.getSizeX(),
++                        blueprint.getSizeY(),blueprint.getSizeZ())!=0;
++                    groundFailed |= completed;
++                    if(completed && history!=null && ground.evidence()!=null)
++                        history.failed(candidate.anchor().asLong(),candidate.facing().getName(),ground.evidence());
++                }else if(verifiedPath==null){
++                    groundFailed=true;
++                    rejected.failed(pose(candidate),level.getGameTime());
++                }
+                 return REJECTED;
+             }
++            if(history!=null)history.forget(candidate.anchor().asLong(),candidate.facing().getName());
+             final BlockPos landing = landing(candidate, placement, plot, candidate.anchor().getY() + doorOffset);
+@@ -450,5 +549,8 @@
+                 if (Math.abs(surface - floor) > 3)
+                 {
+-                    return new Ground(cut, fill, "terrain differs by more than three blocks within the native plot");
++                    var point=new BlockPos(x,surface,z);
++                    return new Ground(cut,fill,"terrain differs by more than three blocks within the native plot",
++                        level.isOutsideBuildHeight(surface)?null:new FoodSiteHistory.Evidence(FoodSiteHistory.Cause.SLOPE,
++                            point.asLong(),level.getBlockState(point).toString()));
+                 }
+                 final var support = level.getBlockState(pos.set(x, Math.min(surface, floor), z));
+@@ -465,7 +567,7 @@
+                     final var existing = level.getBlockState(pos);
+-                    if (existing.hasBlockEntity() || road(existing) || !existing.getFluidState().isEmpty()
+-                          || !existing.isAir() && !natural(existing) && !existing.is(Blocks.SHORT_GRASS) && !existing.is(Blocks.TALL_GRASS))
++                    if (obstruction(existing))
+                     {
+-                        return new Ground(cut, fill, "native plot contains an existing structure, road, tree or fluid");
++                        return new Ground(cut,fill,"native plot contains an existing structure, road, tree or fluid",
++                            new FoodSiteHistory.Evidence(FoodSiteHistory.Cause.OBSTRUCTION,pos.asLong(),existing.toString()));
+                     }
+                     final int layer = y - blueprintBottom;
+@@ -486,5 +588,10 @@
+         return new Ground(cut, fill, null);
+     }
+ 
++    private static boolean obstruction(BlockState state){
++        return state.hasBlockEntity() || road(state) || !state.getFluidState().isEmpty()
++            || !state.isAir() && !natural(state) && !state.is(Blocks.SHORT_GRASS) && !state.is(Blocks.TALL_GRASS);
++    }
++
+     static boolean natural(final BlockState state)
+     {
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FishingPond.java b/phase6/src/main/java/com/backwards/colonyautopilot/FishingPond.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FishingPond.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FishingPond.java
+@@ -799,7 +799,22 @@
+     static boolean onCrest(final ServerLevel level, final SiteSelector.Footprint footprint, final int groundY, final IntBinaryOperator top)
+     {
+-        return fallsAway(level, footprint, Direction.NORTH, groundY, top) && fallsAway(level, footprint, Direction.SOUTH, groundY, top)
+-                 || fallsAway(level, footprint, Direction.WEST, groundY, top) && fallsAway(level, footprint, Direction.EAST, groundY, top);
++        return crestAxis(level,footprint,groundY,top,false)!=null;
++    }
++
++    static SiteSelector.Footprint crestBounds(SiteSelector.Footprint plot){
++        int margin=GAP+POND_SIZE;
++        return new SiteSelector.Footprint(plot.minX()-margin,plot.minZ()-margin,
++            plot.maxX()+margin,plot.maxZ()+margin);
++    }
++
++    // A hint may change probe order only. Either opposite pair still vetoes the plot.
++    static Direction crestAxis(ServerLevel level,SiteSelector.Footprint plot,int groundY,
++                               IntBinaryOperator top,boolean westFirst){
++        Direction first=westFirst?Direction.WEST:Direction.NORTH;
++        Direction other=westFirst?Direction.NORTH:Direction.WEST;
++        if(fallsAway(level,plot,first,groundY,top) && fallsAway(level,plot,first.getOpposite(),groundY,top))return first;
++        if(fallsAway(level,plot,other,groundY,top) && fallsAway(level,plot,other.getOpposite(),groundY,top))return other;
++        return null;
+     }
+ 
+     private static boolean fallsAway(final ServerLevel level, final SiteSelector.Footprint footprint, final Direction side, final int groundY,
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/SiteSelector.java b/phase6/src/main/java/com/backwards/colonyautopilot/SiteSelector.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/SiteSelector.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/SiteSelector.java
+@@ -462,6 +462,7 @@
+         int jointReviewed = 0;
+         int grid=(farm || fisher) && approachCost instanceof CoordinatedSites.Search survey && nearHomeDemand==null
+-            ? survey.foodGrid() : 0;
++            ? survey.foodGrid(fisher,roadBand,clearance) : 0;
++        int confirmationCost=0;
+         for (int radius = MIN_RADIUS; radius <= maxRadius; radius += 4)
+         {
+             int jointInRing = 0;
+@@ -556,8 +557,11 @@
+                         if (jointInRing >= 6 || jointReviewed >= 24 || !TickBudget.optional()) { break; }
++                        if(confirmationCost>0 && joint!=null && TickBudget.optionalLeft()<=2*confirmationCost)return joint;
+                         if (approachCost instanceof CoordinatedSites.Search search && search.defer(fit)) { continue; }
+                         jointInRing++;
+                         jointReviewed++;
++                        int before=(farm || fisher)?TickBudget.optionalLeft():0;
+                         final int cost = approachCost.applyAsInt(fit);
+                         if (cost != CoordinatedSites.REJECTED)
+                         {
++                            if(before>0)confirmationCost=Math.max(confirmationCost,before-TickBudget.optionalLeft());
+                             final long preference = wooded ? treeScore(trunkGrid, candidate)
+@@ -1342,6 +1346,33 @@
+         return best;
+     }
+ 
++    // Confirm just the chosen automatic pose, using a new height map, current
++    // clearance and a new joint search. No hint or previously ready plan applies.
++    static boolean confirmFood(ServerLevel level,IColony colony,Result fit,Placement placement,
++        Footprint future,Collection<Footprint> reserved,Collection<Footprint> doors,
++        boolean fisher,Set<Long> roads,CoordinatedSites.Search fresh){
++        var at=fit.anchor();
++        if(!TickBudget.optional() || !level.isLoaded(at) || placement==null
++            || DashboardSiteSettings.rejectedPlot(colony,at)
++            || !DistrictPlanning.claimedAnchor(colony,level,at))return false;
++        var heights=new HashMap<Long,Integer>();
++        var candidate=new BlockPos(at.getX(),groundHeight(level,at.getX(),at.getZ(),heights),at.getZ());
++        var prep=prep(colony,reserved);
++        var clearance=new ArrayList<>(prep.occupied());
++        clearance.addAll(doors);
++        clearance.addAll(DashboardSiteSettings.pinnedRoadFootprints(colony));
++        int variance=AutopilotConfig.get(colony,AutopilotConfig.MAX_SURFACE_VARIANCE);
++        int padding=AutopilotConfig.get(colony,AutopilotConfig.SITE_PADDING_BLOCKS);
++        if(!futureFootprintClear(level,colony,candidate,future,clearance)
++            || !isAcceptable(level,colony,candidate,placement,fit.facing(),padding,variance,
++                prep.staffedBuilders(),clearance,false,heights))return false;
++        int y=plotSurface(level,candidate,placement,heights);
++        if(y!=at.getY() || Math.abs(y-candidate.getY())>variance || !placement.acceptsAnchor(level,at)
++            || localProminence(level,candidate,placement,y,heights)>MAX_PROMINENCE)return false;
++        if(fisher && !pondFits(level,colony,candidate,placement,fit.facing(),y,clearance,roads,null,heights))return false;
++        return fresh.score(fit)!=CoordinatedSites.REJECTED && fresh.plan(fit)!=null;
++    }
++
+     private static boolean pondFits(final ServerLevel level, final IColony colony, final BlockPos candidate, final Placement placement, final Direction facing,
+       final int surface, final List<Footprint> obstacles, final Set<Long> roadBand, final Footprint pad, final Map<Long, Integer> heights)
+     {
+@@ -1358,6 +1389,10 @@
+         final Footprint plot = new Footprint(minX, minZ, minX + placement.sizeX() - 1, minZ + placement.sizeZ() - 1);
+         final int groundY = surface - 1;
+-        if (FishingPond.onCrest(level, plot, groundY, (x, z) -> groundHeight(level, x, z, heights) - 1))
++        var fit=new Result(new BlockPos(candidate.getX(),surface,candidate.getZ()),facing);
++        Direction axis=FishingPond.crestAxis(level,plot,groundY,(x,z)->groundHeight(level,x,z,heights)-1,
++            search!=null && search.westFirst(fit));
++        if(search!=null)search.crest(fit,plot,axis);
++        if (axis!=null)
+         {
+             if (search != null) search.pondRejected(true);
+             return false;
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/TickBudget.java b/phase6/src/main/java/com/backwards/colonyautopilot/TickBudget.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/TickBudget.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/TickBudget.java
+@@ -78,6 +78,11 @@
+         return allowed;
+     }
+ 
++    static int optionalLeft()
++    {
++        return enabled ? Math.max(0,ADAPTIVE.optionalLimit(total)-(total-left)) : left;
++    }
++
+     static int optionalPercent()
+     {
+         return ADAPTIVE.percent();
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/GrowthDirector.java b/phase6/src/main/java/com/backwards/colonyautopilot/GrowthDirector.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/GrowthDirector.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/GrowthDirector.java
+@@ -3526,5 +3526,7 @@
+                   ToIntFunction<SiteSelector.Result> approachCost = coordinated;
+                   BlockPos playerSite = DashboardSiteSettings.preferred(colony, hutId);
++                  boolean automaticFoodSurvey = coordinated != null && (farm || fisher) && constraint == null && playerSite == null;
++                  if (automaticFoodSurvey) coordinated.foodDesign(levelOnePath);
+                   if (constraint == null
+                      || playerSite == null
+                      || AddonRuntime.inside(constraint.region(), playerSite)
+@@ -3983,5 +3985,26 @@
+                                           blueprint.getSizeY()
+                                        )) {
++                                       if (automaticFoodSurvey) {
++                                          // This is still before either spending or assisted placement. A new
++                                          // joint search must recover the actual route and the live footprint.
++                                          if (!TickBudget.optional() || !CoordinatedSites.enabled(colony)
++                                             || DashboardSiteSettings.preferred(colony,hutId)!=null
++                                             || !levelOnePath.equals(PlacementDesign.levelOnePath(pack,blueprint,hutBlock))
++                                             || !placementAllowedByProfile(colony,hutBlock,step,constraint)) return;
++                                          var liveReserved = new java.util.LinkedHashSet<>(sacred);
++                                          liveReserved.addAll(this.sacredGround(colony));
++                                          var fresh = new CoordinatedSites.Search(colony,level,options,rotations,
++                                             futureFootprints,blueprint,hutId,pack.getName(),lift,front,liveReserved,
++                                             CoordinatedSites.townHallApron(colony,level));
++                                          fresh.foodDesign(levelOnePath);
++                                          if (!SiteSelector.confirmFood(level,colony,site,options.get(site.facing()),
++                                             futureFootprints.get(site.facing()),liveReserved,this.doorstepZones(colony,level,null),
++                                             fisher,this.roadBand(colony,level),fresh)) {
++                                             CoordinatedSites.report(colony,step.name()+" · awaiting a fresh site and access check");
++                                             return;
++                                          }
++                                          commitment=fresh.plan(site);
++                                       }
+                                        boolean realistic = AutopilotConfig.realisticProgression(colony);
+                                        boolean requiresHutItem = AutopilotConfig.requiresHutItem(colony);
+                                        if (requiresHutItem) {
+diff --git a/phase6/src/test/java/com/backwards/colonyautopilot/FoodSiteHistoryTest.java b/phase6/src/test/java/com/backwards/colonyautopilot/FoodSiteHistoryTest.java
+new file mode 100644
+--- /dev/null
++++ b/phase6/src/test/java/com/backwards/colonyautopilot/FoodSiteHistoryTest.java
+@@ -0,0 +1,116 @@
++// GPL-3.0
++package com.backwards.colonyautopilot;
++
++import net.minecraft.nbt.CompoundTag;
++import net.minecraft.nbt.NbtIo;
++import net.minecraft.nbt.NbtAccounter;
++import org.junit.jupiter.api.Test;
++import java.io.ByteArrayInputStream;
++import java.io.ByteArrayOutputStream;
++import java.util.HashSet;
++import static org.junit.jupiter.api.Assertions.*;
++
++class FoodSiteHistoryTest {
++    private static final FoodSiteHistory.Evidence DROP =
++        new FoodSiteHistory.Evidence(FoodSiteHistory.Cause.SLOPE,123L,"minecraft:dirt");
++    private static final FoodSiteHistory.Evidence CREST =
++        new FoodSiteHistory.Evidence(FoodSiteHistory.Cause.CREST,16L,"west");
++    private static FoodSiteHistory.Plan plan(boolean fisher,String path,int id,int policy){
++        return new FoodSiteHistory.Plan(fisher,id,84,"minecraft:overworld",fisher?"test:fisher":"test:farm",
++            "Example",path,"7x5x5/south",policy);
++    }
++    private static final FoodSiteHistory.Plan FARM=plan(false,"a/hut1.blueprint",7,21);
++    private static final FoodSiteHistory.Plan FISH=plan(true,"a/hut1.blueprint",7,21);
++    private static FoodSiteHistory open(CompoundTag hall,FoodSiteHistory.Plan plan,long now){
++        return FoodSiteHistory.open(hall,plan,now,()->{});
++    }
++    private static CompoundTag reload(CompoundTag hall)throws Exception {
++        var bytes=new ByteArrayOutputStream();
++        NbtIo.writeCompressed(hall,bytes);
++        return NbtIo.readCompressed(new ByteArrayInputStream(bytes.toByteArray()),NbtAccounter.create(1024*1024));
++    }
++    @Test void oldHallStartsColdAndGridSurvivesEveryRestart()throws Exception {
++        var hall=new CompoundTag();
++        hall.putInt("unrelated",74);
++        var phases=new HashSet<Integer>();
++        for(int i=0;i<16;i++){
++            var book=open(hall,FARM,100+i);
++            assertEquals((i*5)%16,book.grid());
++            assertTrue(phases.add(book.grid()));
++            assertEquals((i*5)%16,open(hall,FISH,100+i).grid());
++            hall=reload(hall);
++        }
++        assertEquals(0,open(hall,FARM,116).grid());
++        assertEquals(74,hall.getInt("unrelated"));
++    }
++    @Test void exactPoseCooldownDoesNotRenewOnRepeatedReads()throws Exception {
++        var hall=new CompoundTag();
++        var first=open(hall,FARM,200);
++        first.failed(16,"north",DROP);
++        assertNull(first.recent(16,"north"));
++        var restored=open(reload(hall),FARM,201);
++        assertEquals(DROP,restored.recent(16,"north"));
++        assertNull(restored.recent(16,"west"));
++        assertNull(restored.recent(17,"north"));
++        open(hall,FARM,1399).failed(16,"north",DROP);
++        var due=open(hall,FARM,1400);
++        assertNull(due.recent(16,"north"));
++        due.failed(16,"north",DROP);
++        assertEquals(DROP,open(hall,FARM,3799).recent(16,"north"));
++        assertNull(open(hall,FARM,3800).recent(16,"north"));
++        assertEquals(0,open(hall,FARM,25400).size());
++        assertEquals(0,open(hall,FARM,90).grid());
++    }
++    @Test void twoDesignsRotateIndependentlyAndPlanChangesDiscardOldEvidence(){
++        var hall=new CompoundTag();
++        open(hall,FARM,40).failed(16,"south",DROP);
++        var sameName=plan(false,"b/hut1.blueprint",7,21);
++        assertEquals(0,open(hall,sameName,41).grid());
++        assertEquals(5,open(hall,FARM,42).grid());
++        assertNull(open(hall,sameName,43).recent(16,"south"));
++        assertEquals(DROP,open(hall,FARM,44).recent(16,"south"));
++        assertEquals(0,open(hall,plan(false,FARM.path(),7,22),45).size());
++        assertEquals(0,open(hall,FARM,46).size());
++        open(hall,FARM,47).failed(16,"south",DROP);
++        assertEquals(0,open(hall,plan(false,FARM.path(),8,21),48).size());
++        assertNull(open(hall,plan(false,"a/hut2.blueprint",7,21),49));
++        assertNull(open(hall,plan(false,null,7,21),50));
++    }
++    @Test void changedEvidenceAndAPassingCrestClearOnlyThatPose(){
++        var hall=new CompoundTag();
++        var first=open(hall,FISH,12);
++        first.failed(16,"west",CREST);
++        first.failed(16,"south",DROP);
++        var next=open(hall,FISH,13);
++        next.clearedCrest(16,"west");next.clearedCrest(16,"south");
++        assertNull(next.recent(16,"west"));
++        assertEquals(DROP,next.recent(16,"south"));
++        next.forget(16,"south");
++        assertEquals(0,next.size());
++    }
++    @Test void boundedLanesEvictAndIgnoreUnknownFormats()throws Exception {
++        var hall=new CompoundTag();
++        for(int design=0;design<10;design++){
++            for(boolean fisher:new boolean[]{true,false}){
++                var book=open(hall,plan(fisher,design+"/hut1.blueprint",7,21),design);
++                for(int i=0;i<120;i++)book.failed(i,"east",DROP);
++                assertEquals(FoodSiteHistory.ROWS,book.size());
++            }
++        }
++        var copy=reload(hall);
++        var root=copy.getCompound(FoodSiteHistory.KEY);
++        assertEquals(5,root.size());
++        root.putInt("format",99);
++        assertNull(open(copy,FARM,54));
++        assertEquals(99,root.getInt("format"));
++    }
++    @Test void incompleteObservationsCannotAcquireAHold(){
++        var hall=new CompoundTag();
++        var book=open(hall,FARM,100);
++        book.failed(16,"up",DROP);
++        book.failed(16,"south",null);
++        book.failed(16,"north",new FoodSiteHistory.Evidence(FoodSiteHistory.Cause.SLOPE,0,""));
++        assertEquals(0,open(hall,FARM,101).size());
++        assertEquals(200,RejectedSites.retryDelay(false,0));
++    }
++}
+diff --git a/phase6/src/gameTest/java/fixture/NativeFoodSiteMemoryGameTest.java b/phase6/src/gameTest/java/fixture/NativeFoodSiteMemoryGameTest.java
+new file mode 100644
+--- /dev/null
++++ b/phase6/src/gameTest/java/fixture/NativeFoodSiteMemoryGameTest.java
+@@ -0,0 +1,286 @@
++// GPL-3.0. Isolated native survey case, never in the main source set.
++package fixture;
++
++import com.backwards.colonyautopilot.ColonySettings;
++import com.ldtteam.structurize.api.RotationMirror;
++import com.ldtteam.structurize.blueprints.v1.Blueprint;
++import com.ldtteam.structurize.storage.StructurePackMeta;
++import com.ldtteam.structurize.storage.StructurePacks;
++import com.minecolonies.api.blocks.ModBlocks;
++import com.minecolonies.api.colony.IColony;
++import com.minecolonies.api.colony.IColonyManager;
++import com.minecolonies.core.tileentities.TileEntityRack;
++import net.minecraft.core.BlockPos;
++import net.minecraft.core.Direction;
++import net.minecraft.core.registries.BuiltInRegistries;
++import net.minecraft.gametest.framework.GameTest;
++import net.minecraft.gametest.framework.GameTestHelper;
++import net.minecraft.resources.ResourceLocation;
++import net.minecraft.server.level.ServerLevel;
++import net.minecraft.world.level.block.Block;
++import net.minecraft.world.level.block.Blocks;
++import net.minecraft.world.level.block.entity.BlockEntity;
++import net.neoforged.fml.ModList;
++import net.neoforged.neoforge.gametest.GameTestHolder;
++import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
++import java.lang.reflect.Method;
++import java.util.*;
++import java.util.concurrent.CompletableFuture;
++import java.util.function.ToIntFunction;
++
++@GameTestHolder("colonyautopilot_site_memory")
++@PrefixGameTestTemplate(false)
++public final class NativeFoodSiteMemoryGameTest {
++    static final String PACK="autopilot_synthetic", FARM="agriculture/horticulture/autopilot_field_shelter1.blueprint";
++    static final String KEY="colonyautopilot:food_surveys";
++    static final Direction FACE=Direction.SOUTH;
++    static Class<?> type(String name)throws Exception{
++        return Class.forName("com.backwards.colonyautopilot."+name);
++    }
++    static Object call(Class<?> type,Object owner,String name,Class<?>[] args,Object... values)throws Exception{
++        Method m=type.getDeclaredMethod(name,args);
++        m.setAccessible(true);return m.invoke(owner,values);
++    }
++    static Object construct(String name,Class<?>[] types,Object... values)throws Exception{
++        var c=type(name).getDeclaredConstructor(types);c.setAccessible(true);return c.newInstance(values);
++    }
++    static Object read(Object record,String field)throws Exception{
++        return call(record.getClass(),record,field,new Class<?>[0]);
++    }
++    static String verified(StructurePackMeta pack,Blueprint bp,Block hut){
++        try{
++            return (String)call(type("PlacementDesign"),null,"levelOnePath",
++                new Class<?>[]{StructurePackMeta.class,Blueprint.class,Block.class},pack,bp,hut);
++        }catch(Exception failure){throw new IllegalStateException(failure);}
++    }
++
++    @GameTest(template="colony",timeoutTicks=18000)
++    public static void negativeFoodSitesNeedLiveEvidence(GameTestHelper test){
++        test.assertTrue("true".equals(System.getenv("GITHUB_ACTIONS"))
++            && "github-hosted".equals(System.getenv("RUNNER_ENVIRONMENT"))
++            && ModList.get().isLoaded("colonyoverhaul"),"Need the isolated hosted Overhaul job");
++        new Trial(test).await();
++    }
++
++    interface Step {void run()throws Exception;}
++    static final class Trial {
++        final GameTestHelper test;
++        final ServerLevel level;
++        final Class<?> selector,search,result,placement,box;
++        final BlockPos center,bad,good,point;
++        final ResourceLocation farmId=BuiltInRegistries.BLOCK.getKey(ModBlocks.blockHutFarmer);
++        IColony colony;
++        TileEntityRack hall;
++        CompletableFuture<Blueprint> farmFuture,fisherFuture;
++        Blueprint farm,fisher;
++        String fisherPath;
++        List<Object> fences;
++        Object farmShape,badPose,goodPose,fishShape,fishPose;
++        BlockPos fishAnchor;
++        Trial(GameTestHelper test){
++            this.test=test;level=test.getLevel();center=test.absolutePos(new BlockPos(6,12,6));
++            bad=center.offset(17,0,-15);good=center.offset(17,0,17);point=bad.offset(-2,0,-1);
++            try{
++                selector=type("SiteSelector");search=type("CoordinatedSites$Search");
++                result=type("SiteSelector$Result");placement=type("SiteSelector$Placement");box=type("SiteSelector$Footprint");
++            }catch(Exception e){throw new IllegalStateException(e);}
++        }
++        void step(Step action){
++            try{action.run();}
++            catch(Exception|AssertionError failure){
++                if(colony!=null)IColonyManager.getInstance().deleteColonyByWorld(colony.getID(),false,level);
++                throw new IllegalStateException("Native food survey failed",failure);
++            }
++        }
++        void await(){
++            var fishPack=StructurePacks.getStructurePack("Caledonia");
++            if(fishPack==null || StructurePacks.getStructurePack(PACK)==null){test.runAfterDelay(10,this::await);return;}
++            if(farmFuture==null){
++                farmFuture=StructurePacks.getBlueprintFuture(PACK,FARM,true,level.registryAccess());
++                fisherFuture=StructurePacks.findBlueprintFuture("Caledonia",
++                    bp->verified(fishPack,bp,ModBlocks.blockHutFisherman)!=null,level.registryAccess());
++            }
++            if(!farmFuture.isDone() || !fisherFuture.isDone()){test.runAfterDelay(5,this::await);return;}
++            farm=farmFuture.join();fisher=fisherFuture.join();
++            test.assertTrue(FARM.equals(verified(StructurePacks.getStructurePack(PACK),farm,ModBlocks.blockHutFarmer)),
++                "Required synthetic Farm unavailable");
++            fisherPath=verified(fishPack,fisher,ModBlocks.blockHutFisherman);
++            test.assertTrue(fisherPath!=null,"Missing level-one Caledonia Fisher");
++            NativeFixtureReady.run(test,center,()->step(this::setup));
++        }
++        Object rect(int left,int north,int right,int south)throws Exception{
++            return construct("SiteSelector$Footprint",new Class<?>[]{int.class,int.class,int.class,int.class},
++                center.getX()+left,center.getZ()+north,center.getX()+right,center.getZ()+south);
++        }
++        Object shape(Blueprint bp)throws Exception{
++            bp.setRotationMirror(RotationMirror.NONE,level);
++            var offset=bp.getPrimaryBlockOffset();
++            return construct("SiteSelector$Placement",new Class<?>[]{int.class,int.class,int.class,int.class,int.class,int.class,Integer.class},
++                bp.getSizeX(),bp.getSizeZ(),offset.getX(),offset.getZ(),0,0,0);
++        }
++        Object pose(BlockPos pos)throws Exception{
++            return construct("SiteSelector$Result",new Class<?>[]{BlockPos.class,Direction.class},pos,FACE);
++        }
++        Object survey(boolean fishing)throws Exception{
++            Object s=construct("CoordinatedSites$Search",new Class<?>[]{IColony.class,ServerLevel.class,Map.class,Map.class,Map.class,
++                Blueprint.class,ResourceLocation.class,String.class,int.class,type("BlueprintGround$Front"),Collection.class,BlockPos.class},
++                colony,level,Map.of(FACE,fishing?fishShape:farmShape),Map.of(FACE,RotationMirror.NONE),Map.of(),
++                fishing?fisher:farm,fishing?BuiltInRegistries.BLOCK.getKey(ModBlocks.blockHutFisherman):farmId,
++                fishing?"Caledonia":PACK,0,null,fishing?List.of():fences,null);
++            call(search,s,"foodDesign",new Class<?>[]{String.class},fishing?fisherPath:FARM);
++            return s;
++        }
++        Object find(Object s)throws Exception{
++            return call(selector,null,"findSite",new Class<?>[]{ServerLevel.class,IColony.class,Map.class,Collection.class,Collection.class,
++                List.class,List.class,boolean.class,BlockPos.class,int.class,boolean.class,boolean.class,boolean.class,boolean.class,
++                Set.class,BlockPos.class,ToIntFunction.class,Map.class,ToIntFunction.class},
++                level,colony,Map.of(FACE,farmShape),fences,List.of(),List.of(),List.of(),false,null,20,false,false,false,true,
++                Set.of(),null,null,Map.of(),s);
++        }
++        boolean confirm(Object fit)throws Exception{
++            return (boolean)call(selector,null,"confirmFood",new Class<?>[]{ServerLevel.class,IColony.class,result,placement,box,
++                Collection.class,Collection.class,boolean.class,Set.class,search},
++                level,colony,fit,farmShape,null,fences,List.of(),false,Set.of(),survey(false));
++        }
++        boolean defer(Object s)throws Exception{
++            return (boolean)call(search,s,"defer",new Class<?>[]{result},badPose);
++        }
++        void put(BlockPos at,Block block){level.setBlock(at,block.defaultBlockState(),Block.UPDATE_CLIENTS);}
++        void setup()throws Exception{
++            var scene=call(NativeCoordinatedSiteGameTests.class,null,"scene",new Class<?>[]{GameTestHelper.class},test);
++            colony=(IColony)read(scene,"colony");
++            test.assertTrue(center.equals(read(scene,"center")),"Unexpected native center");
++            test.assertTrue(ColonySettings.set(colony,ColonySettings.key("planning.coordinatedSites"),"true","GameTest",false)==null,
++                "Cannot enable native coordinated review");
++            hall=(TileEntityRack)level.getBlockEntity(center);
++            test.assertTrue(!hall.getPersistentData().contains(KEY),"Need a clean Hall without memory");
++            farmShape=shape(farm);fishShape=shape(fisher);badPose=pose(bad);goodPose=pose(good);
++            fences=List.of(rect(-48,-48,13,48),rect(21,-48,48,48),rect(14,-48,20,-18),
++                rect(14,-4,20,14),rect(14,28,20,48));
++            for(int x=-1;x<=1;x++)put(good.offset(x,-1,3),Blocks.DIRT_PATH);
++            for(int y=0;y<4;y++)put(point.above(y),Blocks.DIRT);
++            System.out.println("CAP_SITE_MEMORY scene");
++            Object s=survey(false);
++            test.assertTrue(find(s)==null,"Base grid crossed the reserved strips");
++            test.assertTrue((int)call(search,s,"score",new Class<?>[]{result},badPose)==Integer.MAX_VALUE
++                && ((String)read(s,"reason")).contains("three blocks"),"Expected the native slope veto");
++            var snapshot=hall.getPersistentData().getCompound(KEY).copy();
++            var remote=center.east(4096);
++            test.assertTrue(!level.isLoaded(remote)
++                && (int)call(search,s,"score",new Class<?>[]{result},pose(remote))==Integer.MAX_VALUE
++                && !level.isLoaded(remote) && snapshot.equals(hall.getPersistentData().getCompound(KEY)),
++                "A missing chunk was loaded or persisted as a negative result");
++            reload();
++            System.out.println("CAP_SITE_MEMORY saved_slope");
++            test.runAfterDelay(1,()->step(this::alternative));
++        }
++        void reload(){
++            // Round-trip the actual Hall through the native block-entity codec.
++            // Only its serialized survey subtree is put back on the original fixture tile.
++            var snapshot=hall.saveWithFullMetadata(level.registryAccess());
++            var copy=(TileEntityRack)BlockEntity.loadStatic(center,hall.getBlockState(),snapshot,level.registryAccess());
++            var old=hall.getPersistentData().getCompound(KEY);
++            test.assertTrue(copy!=null && !old.isEmpty() && copy.getPersistentData().getCompound(KEY).equals(old),
++                "The native Hall save lost survey data");
++            hall.getPersistentData().remove(KEY);
++            hall.getPersistentData().put(KEY,copy.getPersistentData().getCompound(KEY).copy());
++        }
++        void alternative()throws Exception{
++            Object s=survey(false);
++            var fit=find(s);
++            test.assertTrue(goodPose.equals(fit) && defer(s),"The next grid must find the safe alternative and re-prove the old slope");
++            test.assertTrue(confirm(fit),"Safe alternative failed current access checks");
++            put(good.east(),Blocks.STONE_BRICKS);
++            test.assertTrue(!confirm(fit),"Changed ground reused a ready plan");
++            put(good.east(),Blocks.AIR);
++            for(int y=0;y<4;y++)put(point.above(y),Blocks.AIR);
++            test.assertTrue(!defer(s),"Removed slope still vetoed the plot");
++            System.out.println("CAP_SITE_MEMORY alternative");
++            put(point,Blocks.WATER);
++            test.assertTrue((int)call(search,s,"score",new Class<?>[]{result},badPose)==Integer.MAX_VALUE
++                && ((String)read(s,"reason")).contains("fluid"),"Water must remain a negative observation");
++            reload();
++            System.out.println("CAP_SITE_MEMORY saved_water");
++            test.runAfterDelay(1,()->step(this::water));
++        }
++        void water()throws Exception{
++            Object s=survey(false);
++            find(s);
++            test.assertTrue(defer(s),"Lost water observation");
++            put(point,Blocks.AIR);
++            test.assertTrue(!defer(s),"Drained water still rejected");
++            var settings=type("DashboardSiteSettings");
++            call(settings,null,"setPlot",new Class<?>[]{IColony.class,ResourceLocation.class,BlockPos.class},colony,farmId,bad);
++            var snapshot=hall.getPersistentData().getCompound(KEY).copy();
++            var pinned=survey(false);
++            test.assertTrue((int)call(search,pinned,"foodGrid",new Class<?>[]{boolean.class,Set.class,List.class},false,Set.of(),List.of())==0
++                && snapshot.equals(hall.getPersistentData().getCompound(KEY)),"Manual site advanced automatic memory");
++            call(settings,null,"setPlot",new Class<?>[]{IColony.class,ResourceLocation.class,BlockPos.class},colony,farmId,null);
++            // Consume the remaining optional work in this isolated test tick only.
++            call(type("TickBudget"),null,"spend",new Class<?>[]{int.class},Integer.MAX_VALUE);
++            test.assertTrue((int)call(search,s,"score",new Class<?>[]{result},goodPose)==Integer.MAX_VALUE
++                && snapshot.equals(hall.getPersistentData().getCompound(KEY)),"Budget stop persisted a false failure");
++            System.out.println("CAP_SITE_MEMORY drain_pin_budget");
++            test.runAfterDelay(1,()->step(this::crest));
++        }
++        Object fishingSurvey(int expected)throws Exception{
++            var s=survey(true);
++            test.assertTrue((int)call(search,s,"foodGrid",new Class<?>[]{boolean.class,Set.class,List.class},
++                true,Set.of(),List.of())==expected,"Fisher cursor did not persist independently");
++            return s;
++        }
++        boolean pond(Object s,List<Object> obstacles)throws Exception{
++            return (boolean)call(selector,null,"pondFits",new Class<?>[]{ServerLevel.class,IColony.class,BlockPos.class,placement,
++                Direction.class,int.class,List.class,Set.class,box,Map.class,search},level,colony,fishAnchor,fishShape,
++                FACE,fishAnchor.getY(),obstacles,Set.of(),null,new HashMap<Long,Integer>(),s);
++        }
++        void banks(Direction side,boolean lower)throws Exception{
++            int x=10-fisher.getSizeX()/2,z=10-fisher.getSizeZ()/2;
++            var plot=rect(x,z,x+fisher.getSizeX()-1,z+fisher.getSizeZ()-1);
++            for(var face:List.of(side,side.getOpposite())){
++                var corner=(BlockPos)call(type("FishingPond"),null,"pondCorner",new Class<?>[]{box,Direction.class},plot,face);
++                for(int i=0;i<7;i++)for(int j=0;j<7;j++){
++                    var at=new BlockPos(corner.getX()+i,center.getY()-1,corner.getZ()+j);
++                    test.assertTrue(level.isLoaded(at) && level.getBlockState(at).is(lower?Blocks.GRASS_BLOCK:Blocks.AIR)
++                        && level.getBlockState(at.below()).is(Blocks.DIRT),"Unexpected crest fixture surface");
++                    put(at,lower?Blocks.AIR:Blocks.GRASS_BLOCK);
++                }
++            }
++        }
++        void crest()throws Exception{
++            test.assertTrue(fisher.getSizeX()<=56 && fisher.getSizeZ()<=56,"Fisher is beyond the prepared claim");
++            var offset=fisher.getPrimaryBlockOffset();
++            fishAnchor=center.offset(10-fisher.getSizeX()/2+offset.getX(),0,10-fisher.getSizeZ()/2+offset.getZ());
++            fishPose=pose(fishAnchor);
++            test.assertTrue(ColonySettings.set(colony,ColonySettings.key("growth.terraform"),"true","GameTest",false)==null,
++                "Native pond room gate unavailable");
++            banks(Direction.WEST,true);
++            Object first=fishingSurvey(0);
++            test.assertTrue(!pond(first,List.of()) && ((String)read(first,"reason")).contains("opposite sides"),
++                "Native east-west crest was not rejected");
++            reload();
++            System.out.println("CAP_SITE_MEMORY saved_crest");
++            test.runAfterDelay(1,()->step(this::finish));
++        }
++        void finish()throws Exception{
++            Object s=fishingSurvey(5);
++            test.assertTrue((boolean)call(search,s,"westFirst",new Class<?>[]{result},fishPose) && !pond(s,List.of()),
++                "Stored axis must be checked again");
++            banks(Direction.WEST,false);banks(Direction.NORTH,true);
++            test.assertTrue(!pond(s,List.of()) && ((String)read(s,"reason")).contains("opposite sides"),
++                "Changing the axis must not defeat the safety veto");
++            banks(Direction.NORTH,false);
++            var blocked=List.of(rect(-48,-48,48,48));
++            test.assertTrue(!pond(s,blocked) && ((String)read(s,"reason")).contains("no safe pond"),
++                "Flat ground may still have no protected pond space");
++            test.assertTrue(pond(s,List.of())==pond(null,List.of()),"A remembered crest changed the live pond decision");
++            test.assertTrue(level.getBlockState(good.south(3).below()).is(Blocks.DIRT_PATH)
++                && level.isEmptyBlock(good) && level.isEmptyBlock(bad) && colony.getWorkManager().getWorkOrders().isEmpty(),
++                "Survey changed a road, placed a hut or submitted work");
++            IColonyManager.getInstance().deleteColonyByWorld(colony.getID(),false,level);
++            colony=null;
++            System.out.println("CAP_SITE_MEMORY native_boundary_pass");
++            test.succeed();
++        }
++    }
++}

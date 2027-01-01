@@ -1,0 +1,7 @@
+{
+  "branch": "minecolonies:technology",
+  "costs": [{"count": 2, "item": "minecraft:echo_shard"}],
+  "effects": [{"id": "minecolonies:effects/recipesmultiplier", "level": 1}],
+  "icon": "minecraft:paper",
+  "researchLevel": 1
+}

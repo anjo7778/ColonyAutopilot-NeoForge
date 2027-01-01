@@ -1,0 +1,593 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/PatrolContact.java b/phase6/src/main/java/com/backwards/colonyautopilot/PatrolContact.java
+new file mode 100644
+--- /dev/null
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/PatrolContact.java
+@@ -0,0 +1,60 @@
++// GPL-3.0
++package com.backwards.colonyautopilot;
++
++import java.util.UUID;
++
++/** At most one open contact per colony. Only actual positive damage can advance it.
++ * Times are game ticks. No entity, order, inventory or world is retained. */
++final class PatrolContact {
++    static final int REINFORCE=60, QUIET=160, PROBE=20;
++    private UUID worker,enemy,first,second;
++    private long hit=-1,probe=-1,alert=-1;
++    private boolean raid;
++
++    static boolean permitted(boolean emergency,boolean growth,boolean automatic,boolean defense,
++                             boolean delegated,boolean medical,boolean frozen){
++        return emergency && growth && automatic && defense && !delegated && !medical && !frozen;
++    }
++    static boolean freePatrol(boolean automaticPatrol,boolean manualRoute,boolean protectedPost,
++                              boolean occupied,boolean healthy){
++        return automaticPatrol && !manualRoute && !protectedPost && !occupied && healthy;
++    }
++    static boolean remote(int x,int z,int homeX,int homeZ){
++        double dx=(double)x-homeX,dz=(double)z-homeZ;
++        return dx*dx+dz*dz>=48*48;
++    }
++    boolean expire(long now,boolean raided){
++        if(worker==null || now>=hit && now-hit<QUIET && raid==raided)return false;
++        clear();
++        return true;
++    }
++    void clear(){
++        worker=enemy=first=second=null;
++        hit=probe=alert=-1;
++        raid=false;
++    }
++    boolean hit(UUID victim,UUID source,long now,boolean raided){
++        expire(now,raided);
++        if(victim==null || source==null || now<0)return false;
++        if(worker==null){
++            worker=victim;
++            enemy=source;
++            raid=raided;
++        }
++        if(!worker.equals(victim) || !enemy.equals(source))return false;
++        hit=now;
++        if(second!=null || first!=null && now-alert<REINFORCE || probe>=0 && now-probe<PROBE)return false;
++        probe=now;
++        return true;
++    }
++    boolean eligible(UUID guard,long now){
++        return worker!=null && now==probe && guard!=null && !guard.equals(first) && second==null
++            && (first==null || now-alert>=REINFORCE);
++    }
++    boolean commit(UUID guard,long now){
++        if(!eligible(guard,now))return false;
++        if(first==null){first=guard;alert=now;}else second=guard;
++        return true;
++    }
++    int count(){return first==null?0:second==null?1:2;}
++}
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/PatrolSignal.java b/phase6/src/main/java/com/backwards/colonyautopilot/PatrolSignal.java
+new file mode 100644
+--- /dev/null
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/PatrolSignal.java
+@@ -0,0 +1,10 @@
++// GPL-3.0
++package com.backwards.colonyautopilot;
++
++import net.minecraft.world.entity.LivingEntity;
++
++/** Implemented by the existing native ThreatTable mixin. No replacement of an existing contact. */
++public interface PatrolSignal {
++    boolean colonyautopilot$quiet();
++    boolean colonyautopilot$report(LivingEntity attacker);
++}
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/mixin/ThreatTableMixin.java b/phase6/src/main/java/com/backwards/colonyautopilot/mixin/ThreatTableMixin.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/mixin/ThreatTableMixin.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/mixin/ThreatTableMixin.java
+@@ -19,6 +19,6 @@
+ @Mixin(ThreatTable.class)
+-public abstract class ThreatTableMixin
++public abstract class ThreatTableMixin implements com.backwards.colonyautopilot.PatrolSignal
+ {
+     @Shadow
+     @Final
+     private LivingEntity owner;
+@@ -30,5 +30,21 @@
+     @Shadow
+     private int currentTargetIndex;
+ 
++    @Shadow public abstract void addThreat(LivingEntity attacker,int threat);
++
++    @Override
++    public boolean colonyautopilot$quiet(){
++        return threatList.isEmpty();
++    }
++
++    @Override
++    public boolean colonyautopilot$report(LivingEntity attacker){
++        if(!threatList.isEmpty() || !(owner instanceof AbstractEntityCitizen guard)
++            || guard.getTarget()!=null || !guard.isAlive() || !attacker.isAlive()
++            || guard.level()!=attacker.level() || attacker.getType().is(ColonyAutopilot.GUARDS_IGNORE))return false;
++        addThreat(attacker,1);
++        return threatList.size()==1 && threatList.getFirst().getEntity()==attacker;
++    }
++
+     @Inject(method = "addThreat", at = @At("HEAD"), cancellable = true)
+     private void colonyautopilot$noCallsAboutTheIgnored(final LivingEntity attacker, final int threat, final CallbackInfo ci)
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/RemoteDefense.java b/phase6/src/main/java/com/backwards/colonyautopilot/RemoteDefense.java
+new file mode 100644
+--- /dev/null
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/RemoteDefense.java
+@@ -0,0 +1,183 @@
++// GPL-3.0
++package com.backwards.colonyautopilot;
++
++import com.minecolonies.api.colony.IColony;
++import com.minecolonies.api.colony.ICitizenData;
++import com.minecolonies.api.colony.buildings.HiringMode;
++import com.minecolonies.api.entity.ai.combat.threat.IThreatTableEntity;
++import com.minecolonies.api.entity.citizen.AbstractEntityCitizen;
++import com.minecolonies.api.entity.mobs.AbstractEntityMinecoloniesRaider;
++import com.minecolonies.api.research.util.ResearchConstants;
++import com.minecolonies.core.colony.buildings.AbstractBuildingGuards;
++import com.minecolonies.core.colony.buildings.modules.GuardBuildingModule;
++import com.minecolonies.core.colony.buildings.modules.settings.GuardTaskSetting;
++import com.minecolonies.core.colony.buildings.workerbuildings.BuildingBuilder;
++import com.minecolonies.core.colony.jobs.guard.JobCavalry;
++import com.minecolonies.core.entity.ai.workers.guard.AbstractEntityAIGuard;
++import java.util.Map;
++import java.util.WeakHashMap;
++import net.minecraft.core.BlockPos;
++import net.minecraft.server.level.ServerLevel;
++import net.minecraft.world.entity.LivingEntity;
++import net.minecraft.world.entity.Mob;
++import net.minecraft.world.entity.monster.Enemy;
++import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
++
++/** A short-lived report to an already staffed automatic patrol. No job, task, navigation or stock writes. */
++final class RemoteDefense {
++    private RemoteDefense(){}
++    private static final Map<IColony,Incident> contacts=new WeakHashMap<>();
++    private static final Map<IColony,Receipt> receipts=new WeakHashMap<>();
++    private static final int LIMIT=256;
++    private record Receipt(long tick,String action){}
++    private static final class Incident {
++        final PatrolContact contact=new PatrolContact();
++    }
++
++    static void clear(){contacts.clear();receipts.clear();}
++    static void forget(IColony c){contacts.remove(c);receipts.remove(c);}
++    private static void note(IColony c,long now,String action){
++        receipts.put(c,new Receipt(now,action));
++        EmergencyDefense.invalidateSurvey(c);
++        ColonyDashboard.invalidate(c);
++    }
++    static String last(IColony c,long now){
++        var entry=receipts.get(c);
++        return entry==null || now<entry.tick() || now-entry.tick()>1200?null:entry.action()+" · "+(now-entry.tick())+"t ago";
++    }
++    static void review(IColony c,long now,boolean raid){
++        var active=contacts.get(c);
++        if(active==null)return;
++        if(!(c.getWorld() instanceof ServerLevel level) || !enabled(c,level)){
++            forget(c);
++            return;
++        }
++        int count=active.contact.count();
++        if(active.contact.expire(now,raid)){
++            contacts.remove(c);
++            if(count>0)note(c,now,"Worker alert closed · native patrol retains control");
++        }
++    }
++    private static boolean enabled(IColony c,ServerLevel level){
++        return PatrolContact.permitted(EmergencyDirector.enabled(c),
++            AutopilotConfig.live(c,AutopilotConfig.GROWTH_ENABLED),
++            GovernorSettings.enabled(c) && GovernorSettings.mode(c)==GovernorSettings.Mode.AUTO,
++            GovernorSettings.permits(c,StrategicPolicy.Category.DEFENSE),ProviderMilitary.authoritative(c),
++            EmergencyDirector.active(c,EmergencyDirector.Kind.MEDICAL),level.getServer().tickRateManager().isFrozen());
++    }
++    static void damage(LivingDamageEvent.Post event){
++        if(!Double.isFinite(event.getNewDamage()) || !(event.getNewDamage()>0) || !(event.getEntity() instanceof AbstractEntityCitizen victim)
++            || !(victim.level() instanceof ServerLevel level) || !level.getServer().isSameThread()
++            || !(event.getSource().getEntity() instanceof LivingEntity enemy)
++            || !AutopilotConfig.masterOn() || !witness(victim,enemy,level))return;
++        var person=victim.getCitizenData();
++        if(person==null || person.getColony()==null)return;
++        var c=person.getColony();
++        if(c.getWorld()!=level || !level.isLoaded(c.getCenter()) || !enabled(c,level)){
++            forget(c);
++            return;
++        }
++        if(!worker(c,level,victim) || !EmergencyDefense.local(c,level,enemy.blockPosition()))return;
++        long now=level.getGameTime();
++        boolean raid=EmergencyDefense.activeRaid(c);
++        review(c,now,raid);
++        if(!contacts.containsKey(c) && contacts.size()>=LIMIT)return;
++        var incident=contacts.computeIfAbsent(c,k->new Incident());
++        var contact=incident.contact;
++        if(!contact.hit(person.getUUID(),enemy.getUUID(),now,raid) || !TickBudget.optional())return;
++        var people=c.getCitizenManager().getCitizens();
++        if(people.size()>LIMIT || people.size()!=c.getCitizenManager().getCurrentCitizenCount())return;
++        TickBudget.spend(16+people.size());
++        var arrows=c.getResearchManager().getResearchEffects().getEffectStrength(ResearchConstants.ARCHER_USE_ARROWS)>0;
++        AbstractEntityCitizen home=null,patrol=null;
++        int checks=0;
++        for(var guard:people){
++            if(!(guard.getWorkBuilding() instanceof AbstractBuildingGuards))continue;
++            var actor=guard.getEntity().orElse(null);
++            if(actor==null || actor.level()!=level)continue;
++            if(actor.getCitizenData()!=guard)continue;
++            if(nearHome(c,actor)){
++                if(home==null && ready(c,level,actor,arrows))home=actor;
++                continue;
++            }
++            if(checks>=8 || actor.distanceToSqr(victim)>16*16 || !contact.eligible(guard.getUUID(),now)
++                || !ready(c,level,actor,arrows))continue;
++            checks++;
++            if(!inRange(actor,victim,enemy))continue;
++            if(patrol==null || actor.distanceToSqr(enemy)<patrol.distanceToSqr(enemy)
++                || actor.distanceToSqr(enemy)==patrol.distanceToSqr(enemy) && guard.getId()<patrol.getCitizenData().getId())patrol=actor;
++        }
++        // No deferred orders or cached permission. One synchronous report to an empty native threat table.
++        if(home==null || patrol==null || !nearHome(c,home) || !ready(c,level,home,arrows)
++            || !ready(c,level,patrol,arrows) || !inRange(patrol,victim,enemy)
++            || !worker(c,level,victim) || !witness(victim,enemy,level)
++            || !EmergencyDefense.local(c,level,enemy.blockPosition()) || !enabled(c,level)
++            || contacts.get(c)!=incident || raid!=EmergencyDefense.activeRaid(c) || level.getGameTime()!=now)return;
++        var table=signal(patrol);
++        var id=patrol.getCitizenData().getUUID();
++        if(table!=null && contact.eligible(id,now) && table.colonyautopilot$report(enemy) && contact.commit(id,now)){
++            note(c,now,(contact.count()==1?"Patrol alerted":"Second patrol alerted")+" near "+victim.blockPosition().toShortString());
++        }
++    }
++    private static boolean witness(AbstractEntityCitizen worker,LivingEntity source,ServerLevel level){
++        if(!worker.isAlive() || !source.isAlive() || source.level()!=level || worker.distanceToSqr(source)>16*16
++            || source.getType().is(ColonyAutopilot.GUARDS_IGNORE) || source.isAlliedTo(worker)
++            || worker.isAlliedTo(source) || source instanceof AbstractEntityCitizen)return false;
++        return source instanceof AbstractEntityMinecoloniesRaider
++            || source instanceof Enemy && source instanceof Mob mob && mob.getTarget()==worker;
++    }
++    private static boolean worker(IColony c,ServerLevel level,AbstractEntityCitizen actor){
++        var p=actor.getCitizenData();
++        if(!resident(c,level,actor) || p.getJob()==null)return false;
++        var hut=p.getWorkBuilding();
++        var at=actor.blockPosition();
++        if(hut==null || !level.isLoaded(hut.getID()) || hut.isDeconstructed()
++            || c.getServerBuildingManager().getBuilding(hut.getID())!=hut
++            || !hut.getAllAssignedCitizen().contains(p)
++            || !PatrolContact.remote(at.getX(),at.getZ(),c.getCenter().getX(),c.getCenter().getZ()))return false;
++        if(hut instanceof BuildingBuilder b){
++            var order=b.hasWorkOrder()?b.getWorkOrder():null;
++            return order!=null && order.getLocation()!=null && c.getWorkManager().getWorkOrder(order.getID())==order
++                && EmergencyDefense.local(c,level,order.getLocation()) && order.getLocation().distSqr(at)<=32*32;
++        }
++        return AdaptiveDevelopment.staffedFoodSource(hut);
++    }
++    private static boolean resident(IColony c,ServerLevel level,AbstractEntityCitizen actor){
++        ICitizenData p=actor.getCitizenData();
++        return p!=null && p.getColony()==c && c.getCitizenManager().getCivilian(p.getId())==p
++            && !p.isChild() && !p.isPaused() && !p.isAsleep() && p.getEntity().orElse(null)==actor
++            && actor.level()==level && actor.isAlive() && EmergencyDefense.local(c,level,actor.blockPosition());
++    }
++    private static PatrolSignal signal(AbstractEntityCitizen actor){
++        if(!(actor instanceof IThreatTableEntity fighter))return null;
++        Object table=fighter.getThreatTable();
++        return table instanceof PatrolSignal signal?signal:null;
++    }
++    private static boolean ready(IColony c,ServerLevel level,AbstractEntityCitizen actor,boolean arrows){
++        ICitizenData g=actor.getCitizenData();
++        if(!resident(c,level,actor) || !(g.getWorkBuilding() instanceof AbstractBuildingGuards post)
++            || !EmergencyDefense.local(c,level,post.getID()) || post.getBuildingLevel()<1 || post.isDeconstructed()
++            || c.getServerBuildingManager().getBuilding(post.getID())!=post || !EmergencyDefense.nativeFighter(g)
++            || g.getJob() instanceof JobCavalry || !(g.getJob().getWorkModule() instanceof GuardBuildingModule seat)
++            || seat.getBuilding()!=post || !seat.hasAssignedCitizen(g) || seat.getHiringMode()==HiringMode.MANUAL
++            || actor.isPassenger() || actor.getLastHurtByMob()!=null || CareerDirector.training(g)
++            || !EmergencyDefense.weaponReady(post,g,arrows))return false;
++        var saved=WorkforceAssignments.observed(level);
++        var table=signal(actor);
++        return PatrolContact.freePatrol(java.util.Objects.equals(post.getTask(),GuardTaskSetting.PATROL),post.shallPatrolManually(),
++            DashboardSiteSettings.protectedBuilding(c,post.getID())
++                || saved!=null && saved.assignment(c.getID(),g.getUUID()).protectedJob(),
++            actor.getTarget()!=null || table==null || !table.colonyautopilot$quiet(),
++            !g.getCitizenDiseaseHandler().isSick() && actor.getHealth()>=actor.getMaxHealth()*0.8f && g.getSaturation()>=8);
++    }
++    private static boolean nearHome(IColony c,AbstractEntityCitizen actor){
++        return actor.blockPosition().distSqr(c.getCenter())<=24*24
++            && EmergencyDefense.covers(actor.getCitizenData().getWorkBuilding().getID(),c.getCenter());
++    }
++    private static boolean inRange(AbstractEntityCitizen guard,AbstractEntityCitizen worker,LivingEntity enemy){
++        return guard.distanceToSqr(worker)<=16*16 && guard.distanceToSqr(enemy)<=16*16
++            && EmergencyDefense.covers(guard.getCitizenData().getWorkBuilding().getID(),worker.blockPosition())
++            && !guard.isAlliedTo(enemy) && guard.getSensing().hasLineOfSight(enemy)
++            && AbstractEntityAIGuard.isAttackableTarget(guard,enemy);
++    }
++}
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/EmergencyDefense.java b/phase6/src/main/java/com/backwards/colonyautopilot/EmergencyDefense.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/EmergencyDefense.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/EmergencyDefense.java
+@@ -340,7 +340,9 @@
+         return new Assessment(false, raid, 0, 0, 0, 0, 0, 0, 0, 0, false, List.of(), Set.of(), List.of());
+     }
+ 
+-    private static boolean local(final IColony colony, final ServerLevel level, final BlockPos position)
++    static void invalidateSurvey(IColony colony){SURVEYS.remove(colony);}
++
++    static boolean local(final IColony colony, final ServerLevel level, final BlockPos position)
+     {
+         return level.isLoaded(position) && IColonyManager.getInstance().getColonyByPosFromWorld(level, position) == colony;
+     }
+@@ -391,6 +393,6 @@
+     }
+ 
+-    private static boolean nativeFighter(final ICitizenData guard)
++    static boolean nativeFighter(final ICitizenData guard)
+     {
+         if (guard.getJob() == null)
+         {
+@@ -401,6 +403,6 @@
+     }
+ 
+-    private static boolean weaponReady(final IBuilding post, final ICitizenData guard, final boolean needsArrows)
++    static boolean weaponReady(final IBuilding post, final ICitizenData guard, final boolean needsArrows)
+     {
+         final int maxTier = post.getMaxEquipmentLevel();
+         return switch (guard.getJob())
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/EmergencyDirector.java b/phase6/src/main/java/com/backwards/colonyautopilot/EmergencyDirector.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/EmergencyDirector.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/EmergencyDirector.java
+@@ -94,4 +94,5 @@
+                 final var key = ColonyAutopilot.colonyKey(colony);
++                RemoteDefense.forget(colony);
+                 STATES.remove(key);
+                 ACTIVE_RAIDS.remove(key);
+                 DIRTY_RAIDS.remove(key);
+@@ -102,8 +103,15 @@
+     }
+ 
++    @SubscribeEvent
++    public void workerHit(final net.neoforged.neoforge.event.entity.living.LivingDamageEvent.Post event)
++    {
++        RemoteDefense.damage(event);
++    }
++
+     @SubscribeEvent
+     public void stopped(final ServerStoppedEvent event)
+     {
++        RemoteDefense.clear();
+         STATES.clear();
+         ACTIVE_RAIDS.clear();
+         DIRTY_RAIDS.clear();
+@@ -116,5 +124,6 @@
+         if (!AutopilotConfig.masterOn())
+         {
++            RemoteDefense.clear();
+             STATES.clear();
+             ACTIVE_RAIDS.clear();
+             DIRTY_RAIDS.clear();
+@@ -193,8 +202,10 @@
+     private static boolean reviewRaid(final IColony colony, final ColonyId id, final long now)
+     {
+         final boolean raided = EmergencyDefense.activeRaid(colony);
++        RemoteDefense.review(colony,now,raided);
+         final boolean changed = raided ? ACTIVE_RAIDS.add(id) : ACTIVE_RAIDS.remove(id);
+         if (changed)
+         {
++            EmergencyDefense.invalidateSurvey(colony);
+             ColonyDashboard.invalidate(colony);
+             final var risk = STATES.getOrDefault(id, Map.of()).get(Kind.DEFENSE);
+@@ -211,4 +222,5 @@
+     private static void forgetIncidents(final IColony colony, final ColonyId id)
+     {
++        RemoteDefense.forget(colony);
+         final var states = STATES.remove(id);
+         if (ACTIVE_RAIDS.remove(id) || states != null && states.values().stream().anyMatch(EmergencyState::active))
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/RecoveryPanel.java b/phase6/src/main/java/com/backwards/colonyautopilot/RecoveryPanel.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/RecoveryPanel.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/RecoveryPanel.java
+@@ -117,5 +117,5 @@
+         String situation=defense.raidActive()?"Active raid":defense.surveyed()?defense.exposedSites()+" sites outside coverage":"Coverage unavailable";
+         card(people,"Military",defense.raidActive()?"Defend during raid":"Maintain guard coverage",situation+" · "+authority,
+-            ColonyJournal.lastDefenseRecovery(c,now),"Review guard coverage with the current authority",
++            first(RemoteDefense.last(c,now),ColonyJournal.lastDefenseRecovery(c,now)),"Review guard coverage with the current authority",
+             setting(c,StrategicPolicy.Category.DEFENSE,AutopilotConfig.get(c,AutopilotConfig.EMERGENCY_ENABLED)?"":"Emergency management off"));
+         return List.of(new ColonyDashboard.Section("Supply recovery",supplies),new ColonyDashboard.Section("Colony recovery",people));
+diff --git a/phase6/src/test/java/com/backwards/colonyautopilot/PatrolContactTest.java b/phase6/src/test/java/com/backwards/colonyautopilot/PatrolContactTest.java
+new file mode 100644
+--- /dev/null
++++ b/phase6/src/test/java/com/backwards/colonyautopilot/PatrolContactTest.java
+@@ -0,0 +1,65 @@
++// GPL-3.0
++package com.backwards.colonyautopilot;
++
++import java.util.UUID;
++import org.junit.jupiter.api.Test;
++import static org.junit.jupiter.api.Assertions.*;
++
++class PatrolContactTest {
++    private static final UUID WORKER=new UUID(0,1),ENEMY=new UUID(0,2),ONE=new UUID(0,3),TWO=new UUID(0,4);
++
++    @Test void noThreatNoDispatchAndOnlyFreshDamageCanReinforce(){
++        var contact=new PatrolContact();
++        assertFalse(contact.eligible(ONE,10));
++        assertFalse(contact.commit(ONE,10));
++        assertFalse(contact.hit(WORKER,null,10,false));
++        assertTrue(contact.hit(WORKER,ENEMY,10,false));
++        assertTrue(contact.commit(ONE,10));
++        assertFalse(contact.commit(ONE,10));
++        assertFalse(contact.hit(WORKER,ENEMY,69,false));
++        assertFalse(contact.commit(TWO,70));
++        assertFalse(contact.hit(TWO,ENEMY,70,false));
++        assertFalse(contact.hit(WORKER,TWO,70,false));
++        assertTrue(contact.hit(WORKER,ENEMY,70,false));
++        assertFalse(contact.commit(ONE,70));
++        assertTrue(contact.commit(TWO,70));
++        assertEquals(2,contact.count());
++        assertFalse(contact.hit(WORKER,ENEMY,140,false));
++        assertFalse(contact.commit(new UUID(0,5),140));
++    }
++
++    @Test void safeStandDownOnRaidEndQuietTimeAndClockRollback(){
++        var contact=new PatrolContact();
++        assertTrue(contact.hit(WORKER,ENEMY,100,true));
++        assertTrue(contact.commit(ONE,100));
++        assertTrue(contact.expire(101,false));
++        assertEquals(0,contact.count());
++        assertFalse(contact.eligible(TWO,101));
++        assertFalse(contact.expire(102,false));
++        assertTrue(contact.hit(WORKER,ENEMY,200,false));
++        assertFalse(contact.hit(WORKER,ENEMY,219,false));
++        assertTrue(contact.hit(WORKER,ENEMY,220,false));
++        assertTrue(contact.commit(ONE,220));
++        assertFalse(contact.expire(379,false));
++        assertTrue(contact.expire(380,false));
++        assertTrue(contact.hit(WORKER,ENEMY,400,true));
++        assertTrue(contact.expire(200,true));
++        assertFalse(contact.commit(ONE,400));
++    }
++
++    @Test void everyPolicyVetoIsIndependent(){
++        assertTrue(PatrolContact.permitted(true,true,true,true,false,false,false));
++        for(int i=0;i<7;i++)
++            assertFalse(PatrolContact.permitted(i!=0,i!=1,i!=2,i!=3,i==4,i==5,i==6));
++        assertTrue(PatrolContact.freePatrol(true,false,false,false,true));
++        for(int i=0;i<5;i++)
++            assertFalse(PatrolContact.freePatrol(i!=0,i==1,i==2,i==3,i!=4));
++    }
++
++    @Test void onlyHorizontalDistanceFromTheColonyCounts(){
++        assertFalse(PatrolContact.remote(147,-100,100,-100));
++        assertTrue(PatrolContact.remote(52,-100,100,-100));
++        assertTrue(PatrolContact.remote(-34,-34,0,0));
++        assertFalse(PatrolContact.remote(30_000_000,0,29_999_999,0));
++    }
++}
+diff --git a/phase6/src/gameTest/java/fixture/MilitaryConsumerGameTest.java b/phase6/src/gameTest/java/fixture/MilitaryConsumerGameTest.java
+--- a/phase6/src/gameTest/java/fixture/MilitaryConsumerGameTest.java
++++ b/phase6/src/gameTest/java/fixture/MilitaryConsumerGameTest.java
+@@ -226,6 +226,116 @@
+         });
+     }
+ 
++    private enum RemoteCase { FOOD, BUILDER, ORDER, AUTHORITY, QUIET, NO_RESERVE, PAUSED }
++
++    @GameTest(template="colony",batch="remote_food",timeoutTicks=300)
++    public static void threatenedFarmerAlertsAnIdlePatrol(GameTestHelper t){remote(t,RemoteCase.FOOD);}
++
++    @GameTest(template="colony",batch="remote_builder",timeoutTicks=300)
++    public static void threatenedBuilderKeepsTheClaimedOrder(GameTestHelper t){remote(t,RemoteCase.BUILDER);}
++
++    @GameTest(template="colony",batch="remote_order",timeoutTicks=300)
++    public static void explicitGuardPositionIsNotRecalled(GameTestHelper t){remote(t,RemoteCase.ORDER);}
++
++    @GameTest(template="colony",batch="remote_authority",timeoutTicks=300)
++    public static void selectedAuthorityOwnsWorkerReinforcement(GameTestHelper t){remote(t,RemoteCase.AUTHORITY);}
++
++    @GameTest(template="colony",batch="remote_quiet",timeoutTicks=300)
++    public static void aNearbyHostileWithoutDamageDoesNotAlert(GameTestHelper t){remote(t,RemoteCase.QUIET);}
++
++    @GameTest(template="colony",batch="remote_reserve",timeoutTicks=300)
++    public static void theLastHomeDefenderIsNeverBorrowed(GameTestHelper t){remote(t,RemoteCase.NO_RESERVE);}
++
++    @GameTest(template="colony",batch="remote_pause",timeoutTicks=300)
++    public static void pausedStrategyDoesNotSignalPatrols(GameTestHelper t){remote(t,RemoteCase.PAUSED);}
++
++    private static ICitizenData sentry(Scene s,int x,boolean fixed){
++        var tower=(AbstractBuildingGuards)s.hut(ModBlocks.blockHutGuardTower,x,5,"military/guardtower",1);
++        var seat=knight(tower);
++        seat.setHiringMode(HiringMode.AUTO);
++        tower.getSetting(AbstractBuildingGuards.GUARD_TASK).set(fixed?
++            com.minecolonies.core.colony.buildings.modules.settings.GuardTaskSetting.GUARD:
++            com.minecolonies.core.colony.buildings.modules.settings.GuardTaskSetting.PATROL);
++        if(fixed)tower.setGuardPos(tower.getID().west());
++        var guard=s.citizen(x,0);
++        require(seat.assignCitizen(guard),"Could not staff native Knight");
++        guard.getInventory().setStackInSlot(0,new ItemStack(Items.STONE_SWORD));
++        guard.getEntity().orElseThrow().setPos(net.minecraft.world.phys.Vec3.atBottomCenterOf(s.center().east(x)));
++        return guard;
++    }
++
++    private static String signalReceipt(Scene scene)throws Exception{
++        return (String)method(Class.forName(BASE+"RemoteDefense"),"last",IColony.class,long.class)
++            .invoke(null,scene.colony(),scene.level().getGameTime());
++    }
++    private static void remote(GameTestHelper test,RemoteCase which){
++        run(test,"remote-"+which.name(),s->{
++            for(String key:List.of("growth.enabled","planning.emergencyManagement","strategy.enabled","strategy.allowDefense"))
++                s.setting(key,"true");
++            s.setting("strategy.mode",which==RemoteCase.PAUSED?"paused":"auto");
++            boolean build=which==RemoteCase.BUILDER;
++            var work=build?s.hut(ModBlocks.blockHutBuilder,50,-6,"fundamentals/builder",1)
++                :s.hut(ModBlocks.blockHutFarmer,50,-6,"agriculture/horticulture/farmer",1);
++            var worker=s.citizen(52,0);
++            require(work.getModule(WorkerBuildingModule.class).assignCitizen(worker),"Missing real worker");
++            var actor=worker.getEntity().orElseThrow();
++            actor.setPos(net.minecraft.world.phys.Vec3.atBottomCenterOf(s.center().east(52)));
++            var job=worker.getJob();
++            if(build){
++                var builder=(com.minecolonies.core.colony.buildings.workerbuildings.BuildingBuilder)work;
++                var home=s.hut(ModBlocks.blockHutHome,56,6,"fundamentals/residence",0);
++                var order=com.minecolonies.core.colony.workorders.WorkOrderBuilding.create(
++                    com.minecolonies.api.colony.workorders.WorkOrderType.BUILD,home);
++                s.colony().getWorkManager().addWorkOrder(order,true);
++                order.setClaimedBy(builder.getID());builder.setWorkOrder(order);
++            }
++            var order=build?((com.minecolonies.core.colony.buildings.workerbuildings.BuildingBuilder)work).getWorkOrder():null;
++            var patrol=sentry(s,44,which==RemoteCase.ORDER);
++            var post=(AbstractBuildingGuards)patrol.getWorkBuilding();
++            var task=post.getTask();
++            var reserve=which==RemoteCase.NO_RESERVE?null:sentry(s,10,false);
++            var guard=patrol.getEntity().orElseThrow();
++            var homeJob=reserve==null?null:reserve.getJob();
++            var held=which==RemoteCase.ORDER?post.getGuardPos(guard):null;
++            if(which==RemoteCase.AUTHORITY){
++                var policy=s.authority();
++                policy.person(patrol,MilitaryApi.Availability.PLAYER_FOLLOW,true);
++                policy.changed();
++                require(ProviderMilitary.authoritative(s.colony()),"Fixture did not delegate command");
++            }
++            var bag=worker.getInventory();
++            bag.setStackInSlot(0,new ItemStack(Items.BREAD,3));
++            bag.setStackInSlot(1,new ItemStack(Items.GOLDEN_APPLE,2));
++            var enemy=net.minecraft.world.entity.EntityType.ZOMBIE.create(s.level());
++            require(enemy!=null,"Missing hostile fixture");
++            enemy.setPos(net.minecraft.world.phys.Vec3.atBottomCenterOf(s.center().east(51)));
++            require(s.level().addFreshEntity(enemy),"Hostile fixture refused");
++            try{
++                enemy.setTarget(actor);
++                require(signalReceipt(s)==null,"Unprovoked alert");
++                if(which!=RemoteCase.QUIET){
++                    require(enemy.getTarget()==actor && actor.hurt(s.level().damageSources().mobAttack(enemy),2.0f),
++                        "A real hostile hit was not observed");
++                }
++                boolean expect=which==RemoteCase.FOOD || build;
++                String last=signalReceipt(s);
++                if(expect){
++                    require(last!=null && last.startsWith("Patrol alerted"),"No confirmed native threat admission");
++                    require(guard instanceof com.minecolonies.api.entity.ai.combat.threat.IThreatTableEntity fighter
++                        && fighter.getThreatTable().getTargetMob()==enemy,"Actual patrol did not select the attacker");
++                }else require(last==null,"Protected or idle control received a signal");
++                require(worker.getJob()==job && worker.getWorkBuilding()==work && patrol.getWorkBuilding()==post
++                    && java.util.Objects.equals(post.getTask(),task) && (held==null || held.equals(post.getGuardPos(guard)))
++                    && (reserve==null || reserve.getJob()==homeJob),"Assignment or explicit order changed");
++                require(bag.getStackInSlot(0).is(Items.BREAD) && bag.getStackInSlot(0).getCount()==3
++                    && bag.getStackInSlot(1).is(Items.GOLDEN_APPLE) && bag.getStackInSlot(1).getCount()==2,
++                    "Worker food or care supplies changed");
++                if(build)require(order!=null && s.colony().getWorkManager().getWorkOrder(order.getID())==order
++                    && order.getClaimedBy().equals(work.getID()),"Builder lost native order");
++            }finally{enemy.discard();}
++        });
++    }
++
+     @GameTest(template="colony", batch="military_native_fallback", timeoutTicks=240)
+     public static void noSelectedAuthorityRetainsNativeStaffingAndHousing(final GameTestHelper test)
+     {
+@@ -449,9 +559,10 @@
+         final var colony=(Colony)IColonyManager.getInstance().createColony(level,center,owner,"Military consumer "+name,"Caledonia");
+         final Set<ChunkPos> tickets=new HashSet<>();
+-        for(int x=(center.getX()-32)>>4;x<=(center.getX()+32)>>4;x++)for(int z=(center.getZ()-32)>>4;z<=(center.getZ()+32)>>4;z++){
++        boolean remote=name.startsWith("remote-");
++        for(int x=(center.getX()-32)>>4;x<=(center.getX()+(remote?64:32))>>4;x++)for(int z=(center.getZ()-32)>>4;z<=(center.getZ()+32)>>4;z++){
+             final var chunk=level.getChunk(x,z);if(level.setChunkForced(x,z,true))tickets.add(chunk.getPos());
+             final var claim=colony.claimNewChunk(chunk.getPos());claim.addColony(colony.getID(),chunk);claim.setOwningColony(colony.getID(),chunk);
+         }
+-        for(var floor:BlockPos.betweenClosed(center.offset(-24,-1,-16),center.offset(24,-1,16)))level.setBlockAndUpdate(floor,Blocks.STONE.defaultBlockState());
++        for(var floor:BlockPos.betweenClosed(center.offset(-24,-1,-16),center.offset(remote?60:24,-1,16)))level.setBlockAndUpdate(floor,Blocks.STONE.defaultBlockState());
+         final var scene=new Scene(test,level,colony,owner,center);
+         for(var key:List.of("growth.enabled","autoupgrade.enabled","providence.enabled","providence.recruits","workforce.enabled","workforce.reassign","planning.hutProcurement","planning.earlyUniversity","strategy.enabled"))scene.setting(key,"false");

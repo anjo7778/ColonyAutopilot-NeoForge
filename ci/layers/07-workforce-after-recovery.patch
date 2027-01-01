@@ -1,0 +1,488 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/StrategicGovernor.java b/phase6/src/main/java/com/backwards/colonyautopilot/StrategicGovernor.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/StrategicGovernor.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/StrategicGovernor.java
+@@ -742,8 +742,16 @@
+     static boolean foodResponse(final IColony colony)
+     {
+         final var review = current(colony);
+         return review != null && review.response().need() == SettlementResponse.Need.FOOD;
+     }
++
++    static boolean foodCoverMayEnd(final IColony colony)
++    {
++        // No decision, expired decision and a still-active food incident all defer release.
++        final var review = current(colony);
++        return review != null && review.response().need() != SettlementResponse.Need.FOOD
++          && !EmergencyDirector.active(colony, EmergencyDirector.Kind.FOOD);
++    }
+ 
+     static List<String> status(final IColony colony)
+     {
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/WorkforceDirector.java b/phase6/src/main/java/com/backwards/colonyautopilot/WorkforceDirector.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/WorkforceDirector.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/WorkforceDirector.java
+@@ -416,12 +416,18 @@
+         boolean shortage = hire && allowed && AdaptiveDevelopment.enabled(colony)
+             && GovernorSettings.mode(colony) == GovernorSettings.Mode.AUTO && StrategicGovernor.foodResponse(colony)
+             && !EmergencyDirector.active(colony, EmergencyDirector.Kind.DEFENSE)
+             && !EmergencyDirector.active(colony, EmergencyDirector.Kind.MEDICAL);
++        // Return at most one recorded cover before making the ordinary vacancy list.
++        // A previous nonessential seat is deliberately absent from the urgent-transfer path.
++        boolean returned = hire && allowed && enabled(colony)
++          && AutopilotConfig.get(colony, AutopilotConfig.JOB_REASSIGNMENT)
++          && restoreCover(colony,level,saved,residents,now);
+         final var idle = new ArrayList<>(residents.stream().filter(citizen -> availableAdult(citizen, saved, colony.getID())).toList());
+         final List<Vacancy> vacancies = vacancies(colony, level);
+         final List<String> details = new ArrayList<>();
+         final CommuteBudget commuteBudget = new CommuteBudget(colony);
+-        int actions = 0;
++        int actions = returned ? 1 : 0;
++        if (returned) details.add("Food cover ended · returned one worker to the original vacancy");
+         for (final Vacancy vacancy : allowed ? vacancies : List.<Vacancy>of())
+         {
+             if (actions >= MAX_HIRES)
+@@ -693,27 +699,94 @@
+     static int recoveryPriority(boolean food, String role, int base) {
+         return food && (role.equals("farmer") || role.equals("fisherman")) ? Math.max(92,base) : base;
+     }
+ 
++    private static boolean restoreCover(IColony colony, ServerLevel level, WorkforceAssignments saved,
++                                        List<ICitizenData> residents, long now) {
++        if (GovernorSettings.mode(colony)!=GovernorSettings.Mode.AUTO
++            || !GovernorSettings.permits(colony,StrategicPolicy.Category.EMPLOYMENT)
++            || !AdaptiveDevelopment.enabled(colony)
++            || EmergencyDirector.active(colony,EmergencyDirector.Kind.DEFENSE)
++            || EmergencyDirector.active(colony,EmergencyDirector.Kind.MEDICAL)) return false;
++        boolean recovered=StrategicGovernor.foodCoverMayEnd(colony)
++            && residents.size()==colony.getCitizenManager().getCitizens().size()
++            && residents.stream().allMatch(c->c.getSaturation()>=6 && c.getEntity().filter(e->
++                e.isAlive() && e.level()==level && level.isLoaded(e.blockPosition())).isPresent());
++        for(var c:residents){
++            var a=saved.assignment(colony.getID(),c.getUUID());
++            if(a.former()==null || a.protectedJob() || c.getEntity().isEmpty() || c.getWorkBuilding()==null
++                || c.getJob()==null || !(c.getJob().getWorkModule() instanceof WorkerBuildingModule current)
++                || current.getJobEntry()==null || !level.isLoaded(c.getWorkBuilding().getID()))continue;
++            if(!c.getWorkBuilding().getID().equals(a.workplace())
++                || !current.getJobEntry().getKey().toString().equals(a.job())){
++                // A native reassignment supersedes our authority, including later returns to this hut.
++                saved.forget(colony.getID(),c.getUUID());
++                continue;
++            }
++            if(!recovered || !level.isLoaded(a.former()) || DashboardSiteSettings.protectedBuilding(colony,a.former()))continue;
++            var building=colony.getServerBuildingManager().getBuilding(a.former());
++            if(building==null || building.getBuildingLevel()<1 || UpgradeDirector.tornDown(building))continue;
++            var matches=building.getModules(WorkerBuildingModule.class).stream().filter(m->managed(m)
++                && a.formerJob().equals(m.getJobEntry().getKey().toString())).limit(2).toList();
++            if(matches.size()!=1)continue;
++            var seat=matches.getFirst();
++            if(!canHire(colony,building,seat))continue;
++            int limit=AutopilotConfig.get(colony,AutopilotConfig.ADDITIONAL_WORKERS);
++            if(!seat.getAssignedCitizen().isEmpty()
++                && !NativeMultiWorker.canFillAdditional(building,seat,limit)
++                && !(HandcraftTeamStaffing.supported(building,seat) && HandcraftTeamStaffing.enabled(colony)
++                    && seat.getAssignedCitizen().size()<=limit && seat.getAssignedCitizen().size()<seat.getModuleMax()
++                    && seat.getAssignedCitizen().size()<HandcraftTeamStaffing.workingLimit(building,seat)))continue;
++            var original=new Vacancy(building,seat,rolePriority(seat.getJobEntry().getKey().getPath()));
++            if(transfer(colony,saved,List.of(c),original,now,true))return true;
++        }
++        return false;
++    }
++
+     private static boolean transfer(final IColony colony, final WorkforceAssignments saved, final List<ICitizenData> residents,
+       final Vacancy target, final long now)
+     {
++        return transfer(colony,saved,residents,target,now,false);
++    }
++
++    private static boolean transfer(final IColony colony, final WorkforceAssignments saved, final List<ICitizenData> residents,
++      final Vacancy target, final long now, final boolean restoreOnly)
++    {
++        if(!enabled(colony) || !AutopilotConfig.get(colony,AutopilotConfig.JOB_REASSIGNMENT)
++            || GovernorSettings.mode(colony)!=GovernorSettings.Mode.AUTO
++            || !GovernorSettings.permits(colony,StrategicPolicy.Category.EMPLOYMENT)
++            || !canHire(colony,target.building(),target.module()))return false;
++        var to=target.module().getJobEntry().getKey().getPath();
++        boolean covering=!restoreOnly && StrategicGovernor.foodResponse(colony)
++            && (to.equals("farmer") || to.equals("fisherman"));
++        if(covering && (!AdaptiveDevelopment.enabled(colony)
++            || EmergencyDirector.active(colony,EmergencyDirector.Kind.DEFENSE)
++            || EmergencyDirector.active(colony,EmergencyDirector.Kind.MEDICAL)))return false;
+         final long cooldown = AutopilotConfig.get(colony, AutopilotConfig.JOB_COOLDOWN_DAYS) * DAY;
+         for (final var citizen : residents)
+         {
+             final var assignment = saved.assignment(colony.getID(), citizen.getUUID());
+             boolean restoring = assignment.former()!=null;
++            if(restoring!=restoreOnly)continue;
+             if(restoring && (!assignment.former().equals(target.building().getID())
+                 || !assignment.formerJob().equals(target.module().getJobEntry().getKey().toString())
+-                || StrategicGovernor.foodResponse(colony) || !GovernorSettings.enabled(colony)
++                || !StrategicGovernor.foodCoverMayEnd(colony) || !GovernorSettings.enabled(colony)
+                 || GovernorSettings.mode(colony)!=GovernorSettings.Mode.AUTO
+                 || !GovernorSettings.permits(colony,StrategicPolicy.Category.EMPLOYMENT)
+                 || EmergencyDirector.active(colony,EmergencyDirector.Kind.DEFENSE)
+                 || EmergencyDirector.active(colony,EmergencyDirector.Kind.MEDICAL))) continue;
+             if (DashboardSiteSettings.protectedBuilding(colony,target.building().getID())
+                 || citizen.isAsleep() || !qualified(citizen,target) || !assignmentAllowed(citizen,target.module())) continue;
+             if (!eligible(citizen, assignment) || citizen.getJob() == null
+                   || !(citizen.getJob().getWorkModule() instanceof WorkerBuildingModule origin) || !managed(origin)
+                   || !origin.hasAssignedCitizen(citizen) || origin.getAssignedCitizen().size() < 2 || citizen.getWorkBuilding() == null
++                  || covering && (rolePriority(origin.getJobEntry().getKey().getPath())>=60
++                      || EmergencyDirector.staffingBoost(colony,origin.getJobEntry().getKey().getPath())>0
++                      || AdaptiveDevelopment.staffedFoodSource(citizen.getWorkBuilding()))
++                  || (covering || restoring) && origin.getAssignedCitizen().stream().noneMatch(other->
++                      other!=citizen && !other.isChild() && !other.isPaused() && !other.isAsleep()
++                      && other.getWorkBuilding()==citizen.getWorkBuilding() && other.getJob()!=null
++                      && other.getJob().getWorkModule()==origin && healthy(other) && other.getSaturation()>=6
++                      && other.getEntity().filter(e->e.isAlive() && e.level()==colony.getWorld()).isPresent())
+                   || !citizen.getWorkBuilding().getID().equals(assignment.workplace())
+                   || !origin.getJobEntry().getKey().toString().equals(assignment.job())
+                   || DashboardSiteSettings.protectedBuilding(colony,assignment.workplace())
+@@ -731,10 +804,12 @@
+                 citizen.setJob(null);
+                 if (ProviderMilitary.changeHold(citizen, MilitaryApi.CitizenOperation.TRANSFER,
+                       target.module().getJobEntry().getKey(), target.building().getID()) == null
++                      && assignmentAllowed(citizen,target.module())
++                      && canHire(colony,target.building(),target.module())
+                       && target.module().assignCitizen(citizen))
+                 {
+                     var role=target.module().getJobEntry().getKey();
+-                    if(!restoring && StrategicGovernor.foodResponse(colony) && (role.getPath().equals("farmer") || role.getPath().equals("fisherman")))
++                    if(covering)
+                         saved.cover(colony.getID(),citizen.getUUID(),target.building().getID(),role.toString(),now);
+                     else record(colony, saved, citizen, target, now);
+                     return true;
+diff --git a/phase6/src/test/java/com/backwards/colonyautopilot/WorkforcePlanningTest.java b/phase6/src/test/java/com/backwards/colonyautopilot/WorkforcePlanningTest.java
+--- a/phase6/src/test/java/com/backwards/colonyautopilot/WorkforcePlanningTest.java
++++ b/phase6/src/test/java/com/backwards/colonyautopilot/WorkforcePlanningTest.java
+@@ -21,5 +21,26 @@
+ class WorkforcePlanningTest
+ {
++    @Test void aSecondCoverCannotReplaceTheFirstOriginOrResurrectAfterReturn(){
++        var id=UUID.randomUUID();
++        var mill=new BlockPos(8,70,9);
++        var farm=new BlockPos(14,70,2);
++        var second=new BlockPos(17,70,4);
++        var data=new WorkforceAssignments();
++        data.assigned(3,id,mill,"minecolonies:sawmill",10);
++        data.cover(3,id,farm,"minecolonies:farmer",24010);
++        var restored=WorkforceAssignments.load(data.save(new CompoundTag(),null),null);
++        restored.cover(3,id,second,"minecolonies:fisherman",24020);
++        var current=restored.assignment(3,id);
++        assertEquals(mill,current.former());
++        assertEquals("minecolonies:sawmill",current.formerJob());
++        assertEquals(farm,current.workplace());
++        assertEquals(24010L,current.since());
++        restored.assigned(3,id,mill,"minecolonies:sawmill",48010);
++        var again=WorkforceAssignments.load(restored.save(new CompoundTag(),null),null);
++        assertEquals(new WorkforceAssignments.Assignment(false,mill,"minecolonies:sawmill",48010),again.assignment(3,id));
++        assertEquals(WorkforceAssignments.Assignment.EMPTY,again.assignment(4,id));
++    }
++
+     @Test void foodResponsePrioritizesExistingFisheriesWithoutOverridingHigherIncidents(){
+         assertEquals(92,WorkforceDirector.recoveryPriority(true,"fisherman",20));
+         assertEquals(20,WorkforceDirector.recoveryPriority(false,"fisherman",20));
+diff --git a/phase6/src/gameTest/java/fixture/WorkforceTargetVetoGameTest.java b/phase6/src/gameTest/java/fixture/WorkforceTargetVetoGameTest.java
+--- a/phase6/src/gameTest/java/fixture/WorkforceTargetVetoGameTest.java
++++ b/phase6/src/gameTest/java/fixture/WorkforceTargetVetoGameTest.java
+@@ -105,7 +105,301 @@
+         final var policy = POLICIES.get(colony);
+         return policy == null ? MilitaryApi.Decision.UNAVAILABLE : policy.decide(query);
+     }
+ 
++    private enum CoverCase { RESTORE, OPT_OUT, MANUAL, FILLED, AUTHORITY, TRAINEE }
++
++    @GameTest(template="colony",batch="cover_return_reload",timeoutTicks=600)
++    public static void harvestThenRestoreAfterAssignmentReload(GameTestHelper t){cover(t,CoverCase.RESTORE);}
++    @GameTest(template="colony",batch="cover_opt_out",timeoutTicks=600)
++    public static void coverRespectsHiringReassignmentAndEmploymentOptOuts(GameTestHelper t){cover(t,CoverCase.OPT_OUT);}
++    @GameTest(template="colony",batch="cover_manual",timeoutTicks=600)
++    public static void aManualMoveRetiresThePreviousCover(GameTestHelper t){cover(t,CoverCase.MANUAL);}
++    @GameTest(template="colony",batch="cover_filled",timeoutTicks=600)
++    public static void anotherWorkerKeepsTheFormerSeat(GameTestHelper t){cover(t,CoverCase.FILLED);}
++    @GameTest(template="colony",batch="cover_authority",timeoutTicks=600)
++    public static void anAuthorityChangeDefersTheReturn(GameTestHelper t){cover(t,CoverCase.AUTHORITY);}
++    @GameTest(template="colony",batch="cover_trainee",timeoutTicks=600)
++    public static void aTraineeCannotBeLoanedToTheFarm(GameTestHelper t){cover(t,CoverCase.TRAINEE);}
++
++    private static Class<?> production(String name)throws Exception {
++        return Class.forName("com.backwards.colonyautopilot."+name);
++    }
++
++    // The fixture supplies prior training and a previous career, never a transfer decision.
++    private static void experience(Scene s,ICitizenData adult,ICitizenData mentor,
++                                   WorkerBuildingModule mill,WorkerBuildingModule farm,boolean trainee)throws Exception {
++        var role=production("CareerProgress$Role");
++        var prior=role.getDeclaredConstructor(int.class,long.class,int.class,int.class,boolean.class,boolean.class);
++        prior.setAccessible(true);
++        var worker=prior.newInstance(5,0L,12,9,true,true);
++        var training=production("CareerProgress$Training");
++        Object course=null;
++        var target=farm.getJobEntry().getKey();
++        if(trainee){
++            var stage=production("CareerProgress$Stage");
++            var program=training.getDeclaredConstructor(stage,ResourceLocation.class,UUID.class,long.class,
++                long.class,long.class,boolean.class,boolean.class);
++            program.setAccessible(true);
++            long now=s.level().getGameTime();
++            course=program.newInstance(stage.getEnumConstants()[0],target,mentor.getUUID(),48000L,now,now+240000L,false,true);
++        }
++        var type=production("CareerProgress$Record");
++        var record=type.getDeclaredConstructor(ResourceLocation.class,Map.class,training,int.class,long.class,
++            BlockPos.class,boolean.class,long.class);
++        record.setAccessible(true);
++        var original=mill.getJobEntry().getKey();
++        var data=record.newInstance(original,Map.of(original,worker,target,worker),course,0,0L,null,false,0L);
++        var records=production("CareerRecords");
++        var store=method(records,"get",ServerLevel.class).invoke(null,s.level());
++        method(records,"write",int.class,UUID.class,type).invoke(store,s.colony().getID(),adult.getUUID(),data);
++    }
++
++    private static net.minecraft.nbt.CompoundTag assignment(Scene s,ICitizenData adult,boolean reload)throws Exception {
++        var type=production("WorkforceAssignments");
++        var store=(net.minecraft.world.level.saveddata.SavedData)method(type,"get",ServerLevel.class).invoke(null,s.level());
++        var saved=store.save(new net.minecraft.nbt.CompoundTag(),s.level().registryAccess());
++        if(reload){
++            var bytes=new java.io.ByteArrayOutputStream();
++            net.minecraft.nbt.NbtIo.writeCompressed(saved,bytes);
++            var roundTrip=net.minecraft.nbt.NbtIo.readCompressed(new java.io.ByteArrayInputStream(bytes.toByteArray()),
++                net.minecraft.nbt.NbtAccounter.unlimitedHeap());
++            var restored=(net.minecraft.world.level.saveddata.SavedData)method(type,"load",net.minecraft.nbt.CompoundTag.class,
++                net.minecraft.core.HolderLookup.Provider.class).invoke(null,roundTrip,s.level().registryAccess());
++            restored.setDirty();
++            s.level().getDataStorage().set("colonyautopilot_workforce",restored);
++            require(method(type,"get",ServerLevel.class).invoke(null,s.level())==restored,"Assignment store did not reload");
++            return assignment(s,adult,false);
++        }
++        net.minecraft.nbt.CompoundTag found=null;
++        for(var item:saved.getList("assignments",net.minecraft.nbt.Tag.TAG_COMPOUND)){
++            var row=(net.minecraft.nbt.CompoundTag)item;
++            if(row.getInt("colony")==s.colony().getID() && row.getUUID("citizen").equals(adult.getUUID())){
++                require(found==null,"Duplicate persistent job authority");
++                found=row;
++            }
++        }
++        return found==null?new net.minecraft.nbt.CompoundTag():found;
++    }
++
++    private static void decision(Scene s,boolean expected)throws Exception {
++        var type=production("StrategicGovernor");
++        var live=type.getDeclaredField("activeInstance");live.setAccessible(true);
++        method(type,"review",IColony.class,ServerLevel.class).invoke(live.get(null),s.colony(),s.level());
++        require((boolean)method(type,"foodResponse",IColony.class).invoke(null,s.colony())==expected,
++            "Unexpected live food decision");
++    }
++
++    private static void workforceReview(Scene s,long now)throws Exception {
++        method(WorkforceDirector.class,"review",IColony.class,ServerLevel.class,long.class)
++            .invoke(workforce(),s.colony(),s.level(),now);
++    }
++
++    private static void stopped(ICitizenData worker){
++        // Same native stopped status as the paid procurement fixture. Ordinary IDLE is insufficient.
++        worker.setJobStatus(com.minecolonies.api.entity.ai.JobStatus.STUCK);
++        require(worker.isIdleAtJob() && worker.getJob().getAsyncRequests().isEmpty(),"Worker has live commitments");
++    }
++
++    private static void atOnly(ICitizenData c,WorkerBuildingModule seat,Scene s){
++        long entries=s.colony().getServerBuildingManager().getBuildings().values().stream()
++            .flatMap(b->b.getModules(WorkerBuildingModule.class).stream())
++            .flatMap(m->m.getAssignedCitizen().stream()).filter(w->w.getUUID().equals(c.getUUID())).count();
++        require(entries==1 && seat.hasAssignedCitizen(c) && c.getJob()!=null && c.getJob().getWorkModule()==seat
++            && c.getWorkBuilding()==seat.getBuilding(),"Expected one matching native job and seat");
++    }
++
++    private static void harvest(Scene s,WorkerBuildingModule farm,ICitizenData worker)throws Exception {
++        atOnly(worker,farm,s);
++        var field=NativeFarmTeamGameTests.field(s.test(),s.colony(),farm.getBuilding().getID().south(7));
++        var fields=farm.getBuilding().getModule(
++            com.minecolonies.core.colony.buildings.workerbuildings.BuildingFarmer.FarmerFieldsModule.class);
++        require(fields.assignExtension(field),"Unable to register the fixture wheat field");
++        var crop=(BlockPos)method(NativeFarmTeamGameTests.class,"matureCrop",GameTestHelper.class,
++            com.minecolonies.core.colony.buildingextensions.FarmField.class).invoke(null,s.test(),field);
++        var tool=new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.WOODEN_HOE);
++        require(net.neoforged.neoforge.items.ItemHandlerHelper.insertItemStacked(worker.getInventory(),tool,false).isEmpty(),
++            "Fixture hoe did not fit");
++        var stats=s.colony().getStatisticsManager();
++        int before=stats.getStatTotal("crops_harvested");
++        require(farm.getAssignedCitizen().size()==1,"Harvest must be attributable to the transferred worker");
++        method(NativeFarmTeamGameTests.class,"harvestCrop",IBuilding.class,BlockPos.class)
++            .invoke(null,farm.getBuilding(),crop);
++        require(s.level().isEmptyBlock(crop) && stats.getStatTotal("crops_harvested")==before+1,
++            "No native harvest performed by the borrowed Farmer");
++    }
++
++    private static void feed(ICitizenData hungry){
++        var portion=new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.BREAD,4);
++        int paid=0;
++        while(hungry.getSaturation()<6 && !portion.isEmpty()){
++            double before=hungry.getSaturation();
++            com.minecolonies.api.util.ItemStackUtils.consumeFood(portion.split(1),hungry.getEntity().orElseThrow(),null);
++            require(hungry.getSaturation()>before,"Fixture meal was refused");
++            paid++;
++        }
++        require(paid>0 && hungry.getSaturation()>=6 && paid+portion.getCount()==4,"Finite fixture rations exhausted");
++    }
++
++    private static void cover(GameTestHelper test,CoverCase which){
++        run(test,"cover-"+which.name(),s->{
++            require(net.neoforged.fml.ModList.get().isLoaded("colonyoverhaul"),"Overhaul compatibility input missing");
++            var colony=s.colony();var level=s.level();var center=s.center();
++            long now=level.getGameTime();
++            s.setting("cooperation.serverTickLimitMs","200");
++            for(String key:List.of("workforce.enabled","workforce.careers","cooperation.enabled","cooperation.workshops",
++                "cooperation.farming","cooperation.sameHutHandcraftTeams","cooperation.sameHutFarmTeams",
++                "growth.needsDriven","strategy.allowEmployment"))s.setting(key,"true");
++            for(String key:List.of("planning.emergencyManagement","workforce.education","housing.enabled"))
++                s.setting(key,"false");
++            s.setting("workforce.additionalWorkers","1");
++            s.setting("workforce.reassignmentCooldownDays","1");
++            s.setting("strategy.mode","auto");
++            NativeWorkshopTeamsGameTests.unlock(colony,"woodwork",ModBlocks.blockHutSawmill);
++            var site=center.west(11);
++            var mill=NativeStrategicGovernorGameTests.hut(test,colony,ModBlocks.blockHutSawmill,site,
++                "craftsmanship/carpentry/sawmill",3);
++            var tile=(com.minecolonies.api.tileentities.AbstractTileEntityColonyBuilding)level.getBlockEntity(site);
++            var min=site.offset(-5,-1,-5);var max=site.offset(5,3,5);
++            mill.setCorners(min,max);tile.setSchematicCorners(min,max);
++            for(int x:new int[]{-2,2}){
++                var stand=site.offset(x,0,0);
++                level.setBlockAndUpdate(stand,Blocks.AIR.defaultBlockState());
++                level.setBlockAndUpdate(stand.above(),Blocks.AIR.defaultBlockState());
++            }
++            tile.setPositionedTags(Map.of(new BlockPos(-2,0,0),List.of("work"),new BlockPos(2,0,0),List.of("work")));
++            var origin=mill.getModule(WorkerBuildingModule.class);
++            origin.setHiringMode(HiringMode.AUTO);
++            require(origin.getModuleMax()==2,"Need two real authorized Sawmill workstations");
++            var worker=s.citizen(-9,2,origin,16);
++            // Let the director establish genuine assignment authority at the first seat.
++            staff(s);
++            atOnly(worker,origin,s);
++            var hire=assignment(s,worker,false);
++            require(hire.getLong("workplace")==site.asLong() && hire.getLong("since")==now,"Missing original hire record");
++            var colleague=s.citizen(-13,2,origin,12);
++            require(origin.assignCitizen(colleague) && origin.isFull(),"Sawmill must retain its other worker");
++            var farmHut=NativeStrategicGovernorGameTests.hut(test,colony,ModBlocks.blockHutFarmer,center.east(10),
++                "agriculture/horticulture/farmer",2);
++            var farm=farmHut.getModule(WorkerBuildingModule.class);farm.setHiringMode(HiringMode.AUTO);
++            require(farm.getModuleMax()==2 && farm.getAssignedCitizen().isEmpty(),"Need an unstaffed two-seat Farm");
++            var builder=s.hut(ModBlocks.blockHutBuilder,0,-10,"fundamentals/builder").getModule(WorkerBuildingModule.class);
++            var lab=s.hut(ModBlocks.blockHutUniversity,0,10,"education/university").getModule(WorkerBuildingModule.class);
++            builder.setHiringMode(HiringMode.MANUAL);lab.setHiringMode(HiringMode.MANUAL);
++            var essential=s.citizen(-1,-8,builder,14);var researcher=s.citizen(1,8,lab,14);
++            require(builder.assignCitizen(essential) && lab.assignCitizen(researcher),"Unable to stage protected roles");
++            var first=essential.getJob();var second=researcher.getJob();
++            var child=colony.getCitizenManager().createAndRegisterCivilianData();
++            child.setIsChild(true);
++            colony.getCitizenManager().spawnOrCreateCivilian(child,level,List.of(center.south(3)),true);
++            child.setSaturation(20);
++            require(child.isChild() && child.getEntity().isPresent(),"Child fixture did not spawn");
++            require(colony.getCitizenManager().getCitizens().size()==5,"Unexpected available substitute");
++            essential.setSaturation(0);researcher.setSaturation(0);
++            experience(s,worker,colleague,origin,farm,false);
++            var affinity=method(production("CareerDirector"),"workAffinity",ICitizenData.class,ResourceLocation.class);
++            require((int)affinity.invoke(null,worker,farm.getJobEntry().getKey())>0
++                && (int)affinity.invoke(null,worker,origin.getJobEntry().getKey())>0,"Need evidence of both native careers");
++            var policy=which==CoverCase.AUTHORITY?authority(s,origin):null;
++            s.setting("strategy.enabled","true");
++            s.setting("strategy.policy","balanced");
++            decision(s,true);
++            stopped(worker);
++            long due=now+24000L; // advance only the workforce review parameter, never the world clock
++            if(which==CoverCase.OPT_OUT){
++                workforceReview(s,due);atOnly(worker,origin,s);
++                s.setting("workforce.enabled","false");s.setting("workforce.reassign","true");
++                workforceReview(s,due);atOnly(worker,origin,s);
++                s.setting("workforce.enabled","true");s.setting("strategy.allowEmployment","false");
++                workforceReview(s,due);atOnly(worker,origin,s);
++                s.setting("strategy.allowEmployment","true");decision(s,true);
++                require(farm.getAssignedCitizen().isEmpty(),"Opt-out admitted a transfer");
++            }
++            s.setting("workforce.reassign","true");
++            decision(s,true);
++            workforceReview(s,due-1);atOnly(worker,origin,s);
++            if(which==CoverCase.TRAINEE)experience(s,worker,colleague,origin,farm,true);
++            if(which==CoverCase.TRAINEE)require((boolean)method(production("CareerDirector"),"training",ICitizenData.class)
++                .invoke(null,worker),"Expected a live career training record");
++            workforceReview(s,due);
++            idle(child);
++            require(first==essential.getJob() && second==researcher.getJob() && origin.hasAssignedCitizen(colleague),
++                "A protected role changed during the shortage");
++            if(which==CoverCase.TRAINEE){
++                atOnly(worker,origin,s);
++                require(farm.getAssignedCitizen().isEmpty() && !assignment(s,worker,false).contains("coverOrigin"),
++                    "A trainee became a food worker");
++                return;
++            }
++            atOnly(worker,farm,s);
++            var row=assignment(s,worker,true);
++            require(row.contains("coverOrigin") && row.getLong("coverOrigin")==site.asLong()
++                && row.getString("coverRole").equals(origin.getJobEntry().getKey().toString())
++                && row.getLong("workplace")==farmHut.getID().asLong() && row.getLong("since")==due,
++                "Cover identity or clock was lost on reload");
++            workforceReview(s,due);atOnly(worker,farm,s);
++            harvest(s,farm,worker);
++            stopped(worker);
++            long finish=due+24000L;
++            workforceReview(s,finish);atOnly(worker,farm,s);
++            feed(essential);feed(researcher);
++            decision(s,false);
++            workforceReview(s,finish);atOnly(worker,farm,s); // never abandon the only producer
++            var replacement=s.citizen(11,2,farm,15);
++            require(farm.assignCitizen(replacement),"Native Farm refused the explicitly staged second worker");
++            var replacementJob=replacement.getJob();
++            if(which==CoverCase.MANUAL){
++                var manual=s.hut(ModBlocks.blockHutLumberjack,-12,-10,"fundamentals/lumberjack")
++                    .getModule(WorkerBuildingModule.class);
++                manual.setHiringMode(HiringMode.MANUAL);
++                require(farm.removeCitizen(worker),"Cannot stage the owner's transfer");
++                worker.setJob(null);
++                require(manual.assignCitizen(worker),"Owner's native job choice was refused");
++                var chosen=worker.getJob();
++                workforceReview(s,finish);workforceReview(s,finish+1);atOnly(worker,manual,s);
++                require(worker.getJob()==chosen && !assignment(s,worker,true).contains("coverOrigin"),
++                    "Stale authority survived manual reassignment");
++            } else if(which==CoverCase.FILLED){
++                var other=s.citizen(-10,3,origin,12);
++                require(origin.assignCitizen(other) && origin.isFull(),"Expected a filled former seat");
++                workforceReview(s,finish);workforceReview(s,finish+1);
++                atOnly(worker,farm,s);atOnly(other,origin,s);
++            } else {
++                if(policy!=null){
++                    int checks=policy.checks(worker);
++                    policy.denied.add(worker.getId());
++                    workforceReview(s,finish);atOnly(worker,farm,s);
++                    require(assignment(s,worker,true).contains("coverOrigin"),"Deferred return was forgotten");
++                    require(policy.checks(worker)>checks,"Return never consulted the new target veto");
++                    policy.denied.remove(worker.getId());
++                }
++                if(which==CoverCase.OPT_OUT){
++                    s.setting("workforce.reassign","false");
++                    workforceReview(s,finish);atOnly(worker,farm,s);
++                    s.setting("workforce.reassign","true");s.setting("strategy.mode","paused");
++                    workforceReview(s,finish);atOnly(worker,farm,s);
++                    s.setting("strategy.mode","auto");decision(s,false);
++                }
++                if(which==CoverCase.RESTORE){
++                    s.setting("strategy.policy","defensive");
++                    require(!(boolean)method(production("StrategicGovernor"),"foodCoverMayEnd",IColony.class)
++                        .invoke(null,colony),"Missing review must not release the producer");
++                    workforceReview(s,finish);atOnly(worker,farm,s);
++                    decision(s,false);
++                }
++                workforceReview(s,finish);atOnly(worker,origin,s);
++                var returned=worker.getJob();
++                var after=assignment(s,worker,true);
++                require(!after.contains("coverOrigin") && after.getLong("workplace")==site.asLong()
++                    && after.getLong("since")==finish,"Restoration was not committed exactly once");
++                workforceReview(s,finish+1);atOnly(worker,origin,s);
++                require(worker.getJob()==returned,"Reload repeated the return");
++            }
++            idle(child);atOnly(colleague,origin,s);atOnly(replacement,farm,s);
++            require(first==essential.getJob() && second==researcher.getJob() && replacement.getJob()==replacementJob,
++                "Protected staff or replacement displaced");
++        });
++    }
++
+     @GameTest(template="colony", batch="workforce_food_toggle", timeoutTicks=240)
+     public static void foodProducerHiringRespectsOptOutAndManualJobs(final GameTestHelper test)
+     {

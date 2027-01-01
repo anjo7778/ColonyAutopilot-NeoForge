@@ -1,0 +1,18 @@
+modLoader="javafml"
+loaderVersion="[4,)"
+license="GPL-3.0"
+
+[[mods]]
+modId="colonyautopilot_gametest"
+version="1.0"
+displayName="Colony Autopilot Headless Tests"
+
+[[mixins]]
+config="colonyautopilot-gametest.mixins.json"
+
+[[dependencies.colonyautopilot_gametest]]
+modId="colonyautopilot"
+type="required"
+versionRange="[1.3.4-phase2,)"
+ordering="AFTER"
+side="BOTH"

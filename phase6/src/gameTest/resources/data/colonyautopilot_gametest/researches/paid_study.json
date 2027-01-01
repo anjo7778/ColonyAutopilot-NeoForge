@@ -1,0 +1,8 @@
+{
+  "branch": "minecolonies:technology",
+  "costs": [{ "count": 8, "item": "minecraft:oak_planks" }],
+  "effects": [],
+  "icon": "minecraft:oak_planks",
+  "researchLevel": 1,
+  "sortOrder": 99
+}

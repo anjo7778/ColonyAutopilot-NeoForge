@@ -1,0 +1,868 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/PickupStock.java b/phase6/src/main/java/com/backwards/colonyautopilot/PickupStock.java
+new file mode 100644
+--- /dev/null
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/PickupStock.java
+@@ -0,0 +1,254 @@
++// GPL-3.0
++package com.backwards.colonyautopilot;
++
++import com.backwards.colonyautopilot.api.MilitaryApi;
++import com.minecolonies.api.colony.IColony;
++import com.minecolonies.api.colony.buildings.IBuilding;
++import com.minecolonies.api.colony.permissions.Action;
++import com.minecolonies.api.colony.requestsystem.request.RequestState;
++import com.minecolonies.api.colony.requestsystem.requestable.IDeliverable;
++import com.minecolonies.api.colony.requestsystem.requestable.deliveryman.Delivery;
++import com.minecolonies.api.colony.requestsystem.requestable.deliveryman.Pickup;
++import com.minecolonies.api.entity.citizen.AbstractEntityCitizen;
++import com.minecolonies.core.colony.buildings.modules.MinimumStockModule;
++import com.minecolonies.core.colony.buildings.workerbuildings.BuildingWareHouse;
++import com.minecolonies.core.colony.jobs.JobDeliveryman;
++import com.minecolonies.core.colony.buildings.workerbuildings.BuildingBuilder;
++import com.minecolonies.core.colony.requestsystem.management.IStandardRequestManager;
++import com.minecolonies.core.tileentities.TileEntityRack;
++import java.util.*;
++import net.minecraft.core.BlockPos;
++import net.minecraft.server.level.ServerLevel;
++import net.minecraft.world.item.ItemStack;
++import net.neoforged.neoforge.items.IItemHandler;
++
++/** Single-item, single-colony, synchronous accounting. A view is not a withdrawal ticket. */
++final class PickupStock {
++    private PickupStock(){}
++    enum Pool { HALL, WAREHOUSE, BAG }
++    record View(int hall,int warehouse,int bags,int transit,int reserved,boolean request,
++                boolean minimum,boolean complete,int sourceUnits) {
++        // Transit is a subset of bags. Neither consignments nor promises increase physical stock.
++        long observed(){return (long)hall+warehouse+bags;}
++        int spendable(int legalLimit){
++            return !complete || request || minimum || reserved!=0 ? 0 : Math.max(0,Math.min(legalLimit,sourceUnits));
++        }
++    }
++    static final class Scan {
++        private final IdentityHashMap<IItemHandler,Pool> handlers=new IdentityHashMap<>();
++        private final ItemStack sample;
++        private int slots,hall,warehouse,bags,transit;
++        private boolean complete=true;
++        Scan(ItemStack sample){this.sample=sample.copyWithCount(1);}
++        int add(IItemHandler inventory,Pool pool){
++            var prior=handlers.putIfAbsent(inventory,pool);
++            if(prior!=null){
++                if(prior!=pool)complete=false;
++                return 0;
++            }
++            int size=inventory.getSlots(), count=0;
++            if(size<0 || size>16384-slots){complete=false;return 0;}
++            slots+=size;
++            for(int slot=0;slot<size;slot++){
++                var stack=inventory.getStackInSlot(slot);
++                if(stack.isEmpty() || !ItemStack.isSameItemSameComponents(stack,sample))continue;
++                if(stack.getCount()>stack.getMaxStackSize()){complete=false;continue;}
++                count+=stack.getCount();
++            }
++            switch(pool){
++                case HALL -> hall+=count;
++                case WAREHOUSE -> warehouse+=count;
++                case BAG -> bags+=count;
++            }
++            return count;
++        }
++        void custody(int carried, int receipt){
++            if(receipt>0 && carried>=receipt)transit+=receipt;
++        }
++        View view(int reserved,boolean request,boolean minimum,int source){
++            return new View(hall,warehouse,bags,transit,reserved,request,minimum,complete,source);
++        }
++    }
++    private static final View UNKNOWN=new View(0,0,0,0,0,false,false,false,0);
++    static boolean current(IColony colony,ServerLevel level,AbstractEntityCitizen actor){
++        if(!level.getServer().isSameThread() || colony.getWorld()!=level || actor.level()!=level
++            || !actor.isAlive() || actor.isPassenger() || actor.getTarget()!=null || !level.isLoaded(actor.blockPosition()))return false;
++        var c=actor.getCitizenData();
++        return c!=null && c.getColony()==colony && c.getEntity().orElse(null)==actor
++            && !c.isChild() && !c.isPaused() && !c.isAsleep() && !c.getCitizenDiseaseHandler().isSick()
++            && !CareerDirector.training(c) && !WorkforceDirector.protectedEmployment(colony,c)
++            && !HutRecipeProcurement.onDelivery(actor) && !FoundingTimber.carrying(actor)
++            && !actor.getPersistentData().contains("colonyautopilot:food_storage_transfer")
++            && !actor.getPersistentData().contains("colonyautopilot:raw_storage_transfer")
++            && !actor.getPersistentData().contains("colonyautopilot:pre_order_raw");
++    }
++    static boolean accessible(IColony colony,ServerLevel level,IBuilding building,BlockPos at){
++        if(!level.getServer().isSameThread() || colony.getWorld()!=level || building.getColony()!=colony
++            || !level.isLoaded(building.getID()) || !level.isLoaded(at)
++            || colony.getServerBuildingManager().getBuilding(building.getID())!=building
++            || building.isDeconstructed() || UpgradeDirector.tornDown(building)
++            || DashboardSiteSettings.protectedBuilding(colony,building.getID())
++            || DashboardSiteSettings.protectedBuilding(colony,at)
++            || !at.equals(building.getID()) && (!building.getContainers().contains(at) || !building.isInBuilding(at)))return false;
++        var zones=ProtectedZones.footprintsFor(colony);
++        var owner=HutPlacement.owner(colony,level);
++        return HutRecipeProcurement.allowed(colony,level,building.getID(),null,zones)
++            && HutRecipeProcurement.allowed(colony,level,at,null,zones)
++            && colony.getPermissions().hasPermission(owner,Action.OPEN_CONTAINER)
++            && level.mayInteract(owner,at) && level.mayInteract(owner,building.getID());
++    }
++
++    static View inspect(IColony colony,ServerLevel level,IBuilding source,TileEntityRack rack,ItemStack sample){
++        return inspect(colony,level,source,rack,sample,null);
++    }
++    private static View inspect(IColony colony,ServerLevel level,IBuilding source,TileEntityRack rack,ItemStack sample,IBuilding intended){
++        if(!level.getServer().isSameThread() || !SupplyAcquisitions.plain(sample)
++            || !accessible(colony,level,source,rack.getBlockPos()) || level.getBlockEntity(rack.getBlockPos())!=rack
++            || !(colony.getRequestManager() instanceof IStandardRequestManager manager))return UNKNOWN;
++        var buildings=colony.getServerBuildingManager().getBuildings().values();
++        var citizens=colony.getCitizenManager().getCitizens();
++        var requests=manager.getRequestIdentitiesDataStore().getIdentities();
++        if(buildings.size()>128 || citizens.size()>128 || requests.size()>1024)return UNKNOWN;
++        var hall=colony.getServerBuildingManager().getTownHall();
++        var scan=new Scan(sample);
++        var registered=new HashMap<BlockPos,IBuilding>();
++        int positions=0,sourceUnits=0,reserved=0,entries=0;
++        boolean minimum=false,contract=false;
++        for(var building:buildings){
++            if(building.getColony()!=colony || building.getContainers().size()>256
++                || (positions+=1+building.getContainers().size())>1024)return UNKNOWN;
++            var at=new HashSet<>(building.getContainers());
++            at.add(building.getID());
++            for(var pos:at){
++                var prior=registered.putIfAbsent(pos,building);
++                if(prior!=null && prior!=building && (source==prior || source==building))return UNKNOWN;
++            }
++            var locks=building.reservedStacksExcluding(null);
++            if((entries+=locks.size())>4096)return UNKNOWN;
++            for(var lock:locks.entrySet()){
++                if(lock.getValue()<0)return UNKNOWN;
++                if(ItemStack.isSameItemSameComponents(lock.getKey().getItemStack(),sample))
++                    reserved=(int)Math.min(Integer.MAX_VALUE,(long)reserved+lock.getValue());
++            }
++            if(building==source)for(var floor:building.getModules(MinimumStockModule.class))
++                if(floor.isStocked(sample))minimum=true;
++        }
++        for(var request:requests.values()){
++            var state=request.getState();
++            if(state==RequestState.RECEIVED || (state==RequestState.CANCELLED || state==RequestState.FAILED)
++                    && request.getChildren().isEmpty() && request.getDeliveries().isEmpty())continue;
++            if(request.getChildren().size()>1024 || request.getDeliveries().size()>1024
++                || (entries+=request.getChildren().size()+request.getDeliveries().size())>4096)return UNKNOWN;
++            // Only the same Builder's still-open unassigned native fallback can
++            // benefit from its own paid bill. Never consume a live courier claim.
++            if(intended!=null && request.getRequest() instanceof com.minecolonies.api.colony.requestsystem.requestable.Stack wanted
++                && wanted.matches(sample) && ColonyLogistics.isOpen(state) && !request.hasParent()
++                && request.getDeliveries().isEmpty() && request.getChildren().isEmpty()
++                && request.getRequester().getId().equals(intended.getRequester().getId())
++                && HutRecipeProcurement.unassignedToCourier(colony,request.getId()))continue;
++            if(request.getRequest() instanceof IDeliverable need && need.matches(sample)
++                || request.getRequest() instanceof Delivery trip && ItemStack.isSameItemSameComponents(sample,trip.getStack())
++                || request.getRequest() instanceof Pickup && request.getRequester().getLocation().equals(source.getLocation())
++                || request.getDeliveries().stream().anyMatch(stack->ItemStack.isSameItemSameComponents(sample,stack)))contract=true;
++        }
++        for(var entry:registered.entrySet()){
++            var b=entry.getValue();
++            var pos=entry.getKey();
++            boolean depot=b instanceof BuildingWareHouse && b.getBuildingLevel()>0 && b.getContainers().contains(pos);
++            if(b!=hall && !depot)continue;
++            if(!accessible(colony,level,b,pos)){
++                if(b==source)scan.complete=false;
++                continue;
++            }
++            if(!(level.getBlockEntity(pos) instanceof TileEntityRack tile))continue;
++            int n=scan.add(tile.getInventory(),depot?Pool.WAREHOUSE:Pool.HALL);
++            if(b==source && tile==rack)sourceUnits=n;
++        }
++        var seenTokens=new HashSet<Object>();
++        for(var citizen:citizens){
++            if(citizen.getColony()!=colony)return UNKNOWN;
++            int physical=scan.add(citizen.getInventory(),Pool.BAG);
++            if(physical==0)continue;
++            var actor=citizen.getEntity().orElse(null);
++            if(actor!=null && HutRecipeProcurement.onDelivery(actor)){
++                var parcel=actor.getPersistentData().getCompound("colonyautopilot:first_builder_parcel");
++                var cargo=ItemStack.parseOptional(level.registryAccess(),parcel.getCompound("stack"));
++                if(ItemStack.isSameItemSameComponents(cargo,sample)){
++                    scan.custody(physical,cargo.getCount());
++                    if(intended!=null && parcel.getLong("destination")==intended.getID().asLong())contract=true;
++                }
++            }else if(citizen.getJob() instanceof JobDeliveryman job && job instanceof CourierMealCustody.NativeJob receipt){
++                var queue=job.getTaskQueue();
++                if(queue.isEmpty() || queue.getFirst()==null)continue;
++                var token=queue.getFirst();
++                var request=manager.getRequestForToken(token);
++                if(request!=null && request.getState()==RequestState.IN_PROGRESS
++                    && request.getRequest() instanceof Delivery delivery
++                    && ItemStack.isSameItemSameComponents(delivery.getStack(),sample)
++                    && ItemStack.matches(receipt.colonyautopilot$observedParcel(token),delivery.getStack())){
++                    if(!seenTokens.add(token))return UNKNOWN;
++                    scan.custody(physical,delivery.getStack().getCount());
++                }
++            }
++        }
++        return scan.view(reserved,contract,minimum,sourceUnits);
++    }
++
++    static int fundBill(IColony colony,ServerLevel level,IBuilding hall,TileEntityRack rack,
++                            AbstractEntityCitizen actor,BuildingBuilder builder,int slot,ItemStack item,int keep){
++        if(!level.getServer().isSameThread() || !builder.hasWorkOrder() || keep<0 || actor.getCitizenData()==null)return 0;
++        var order=builder.getWorkOrder();
++        var bag=actor.getCitizenData().getInventory();
++        var inv=rack.getInventory();
++        if(bag.getSlots()>128)return 0;
++        for(int i=0;i<bag.getSlots();i++)
++            if(ItemStack.isSameItemSameComponents(item,bag.getStackInSlot(i)))return 0;
++        var move=PickupTransaction.quote(inv,slot,bag,item,level.getGameTime());
++        if(move==null)return 0;
++        var outcome=move.commit(level.getGameTime(),()->{
++            if(!builder.hasWorkOrder() || builder.getWorkOrder()!=order || order.getTargetLevel()!=1
++                || builder.getColony()!=colony || !level.isLoaded(builder.getID())
++                || colony.getServerBuildingManager().getBuilding(builder.getID())!=builder
++                || DashboardSiteSettings.protectedBuilding(colony,builder.getID())
++                || DashboardSiteSettings.protectedBuilding(colony,order.getLocation())
++                || !HutRecipeProcurement.withoutWarehouse(colony) || actor.getCitizenData().getInventory()!=bag
++                || rack.getInventory()!=inv || !rack.getBlockPos().equals(hall.getID())
++                || ProviderMilitary.changeHold(actor.getCitizenData(),MilitaryApi.CitizenOperation.ECONOMIC_WORK,null,builder.getID())!=null
++                || builder.getNeededResources().size()>512 || inv.getSlots()>256)return false;
++            int held=0;
++            for(int i=0;i<inv.getSlots();i++){
++                var stack=inv.getStackInSlot(i);
++                if(ItemStack.isSameItemSameComponents(stack,item))held+=stack.getCount();
++            }
++            int local=EmergencySupplies.count(builder,stack->ItemStack.isSameItemSameComponents(stack,item));
++            boolean missing=builder.getNeededResources().values().stream().anyMatch(line->
++                ItemStack.isSameItemSameComponents(line.getItemStack(),item)
++                && (long)line.getAmount()-Math.max(local,line.getAvailable())-line.getAmountInDelivery()>=item.getCount());
++            return missing && authorize(colony,level,hall,rack,actor,item,held-keep,-1,builder);
++        },rest->net.minecraft.world.level.block.Block.popResource(level,hall.getID(),rest));
++        if(outcome==PickupTransaction.Result.MOVED || outcome==PickupTransaction.Result.RETURNED){
++            rack.setChanged();HutRecipeProcurement.stockChanged(colony);
++        }
++        return move.arrived();
++    }
++
++    static boolean authorize(IColony colony,ServerLevel level,IBuilding source,TileEntityRack rack,
++                             AbstractEntityCitizen actor,ItemStack unit,int limit,int expectedWarehouse){
++        return authorize(colony,level,source,rack,actor,unit,limit,expectedWarehouse,null);
++    }
++    static boolean authorize(IColony colony,ServerLevel level,IBuilding source,TileEntityRack rack,
++                             AbstractEntityCitizen actor,ItemStack unit,int limit,int expectedWarehouse,IBuilding intended){
++        if(!current(colony,level,actor) || !AutopilotConfig.masterOn() || !AutopilotConfig.productionPlanning(colony)
++            || !AutopilotConfig.hutProcurement(colony) || !AutopilotConfig.live(colony,AutopilotConfig.GROWTH_ENABLED)
++            || GovernorSettings.mode(colony)!=GovernorSettings.Mode.AUTO
++            || !GovernorSettings.permits(colony,StrategicPolicy.Category.SPENDING)
++            || EmergencyDirector.active(colony,EmergencyDirector.Kind.MEDICAL)
++            || EmergencyDirector.active(colony,EmergencyDirector.Kind.DEFENSE)
++            || !level.isLoaded(rack.getBlockPos()) || !HutRecipeProcurement.inReach(level,actor,rack.getBlockPos())
++            || ProviderMilitary.changeHold(actor.getCitizenData(),MilitaryApi.CitizenOperation.ECONOMIC_WORK,null,rack.getBlockPos())!=null)
++            return false;
++        View view=inspect(colony,level,source,rack,unit,intended);
++        return (expectedWarehouse<0 || view.warehouse()==expectedWarehouse)
++            && unit.getCount()>0 && view.spendable(limit)>=unit.getCount();
++    }
++}
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/PickupTransaction.java b/phase6/src/main/java/com/backwards/colonyautopilot/PickupTransaction.java
+new file mode 100644
+--- /dev/null
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/PickupTransaction.java
+@@ -0,0 +1,70 @@
++// GPL-3.0
++package com.backwards.colonyautopilot;
++
++import java.util.function.BooleanSupplier;
++import java.util.function.Consumer;
++import net.minecraft.world.item.ItemStack;
++import net.neoforged.neoforge.items.IItemHandler;
++
++/** One synchronous handoff. A walking intention never owns any goods. */
++final class PickupTransaction {
++    enum Result { STALE, DENIED, FULL, RETURNED, MOVED }
++    private static final ThreadLocal<Boolean> WRITING=new ThreadLocal<>();
++    private final IItemHandler source,target;
++    private final int slot,destination;
++    private final ItemStack unit,initial,receiving;
++    private final long tick;
++    private boolean spent;
++    private int arrived,released;
++    int arrived(){return arrived;}
++    int released(){return released;}
++
++    private PickupTransaction(IItemHandler source,int slot,IItemHandler target,int destination,ItemStack unit,long tick){
++        this.source=source;this.slot=slot;this.target=target;this.destination=destination;
++        this.unit=unit.copy();this.tick=tick;
++        initial=source.getStackInSlot(slot).copy();
++        receiving=target.getStackInSlot(destination).copy();
++    }
++    static PickupTransaction quote(IItemHandler source,int slot,IItemHandler target,ItemStack unit,long now){
++        if(now<0 || WRITING.get()!=null || source==target || !SupplyAcquisitions.plain(unit)
++            || unit.getCount()>unit.getMaxStackSize() || slot<0 || slot>=source.getSlots() || source.getSlots()>256
++            || target.getSlots()>128 || !ItemStack.matches(unit,source.extractItem(slot,unit.getCount(),true)))return null;
++        // Prefer an existing matching stack, never split an atomic handoff across slots.
++        for(int pass=0;pass<2;pass++)for(int i=0;i<target.getSlots();i++){
++            var current=target.getStackInSlot(i);
++            if(current.isEmpty()!=(pass==1) || !current.isEmpty() && !ItemStack.isSameItemSameComponents(current,unit))continue;
++            if(target.insertItem(i,unit.copy(),true).isEmpty())return new PickupTransaction(source,slot,target,i,unit,now);
++        }
++        return null;
++    }
++    Result commit(long now,BooleanSupplier authorized,Consumer<ItemStack> loose){
++        if(spent)return Result.STALE;
++        spent=true;
++        if(now!=tick || WRITING.get()!=null)return Result.STALE;
++        WRITING.set(true);
++        try{
++            if(!authorized.getAsBoolean())return Result.DENIED;
++            if(slot>=source.getSlots() || destination>=target.getSlots()
++                || !ItemStack.matches(initial,source.getStackInSlot(slot))
++                || !ItemStack.matches(unit,source.extractItem(slot,unit.getCount(),true)))return Result.STALE;
++            if(!ItemStack.matches(receiving,target.getStackInSlot(destination))
++                || !target.insertItem(destination,unit.copy(),true).isEmpty())return Result.FULL;
++            if(!ItemStack.matches(initial,source.getStackInSlot(slot)))return Result.STALE;
++            var paid=source.extractItem(slot,unit.getCount(),false);
++            if(paid.isEmpty())return Result.STALE;
++            var rest=paid;
++            if(ItemStack.matches(unit,paid) && destination<target.getSlots()
++                && ItemStack.matches(receiving,target.getStackInSlot(destination))){
++                rest=target.insertItem(destination,paid,false);
++                arrived=unit.getCount()-rest.getCount();
++                released=arrived;
++                if(rest.isEmpty())return Result.MOVED;
++            }
++            // Return only what the receiving handler actually refused. Never
++            // restore a whole snapshot over native changes or credit a failed move.
++            if(slot<source.getSlots())rest=source.insertItem(slot,rest,false);
++            if(!rest.isEmpty()){released+=rest.getCount();loose.accept(rest);}
++            return Result.RETURNED;
++        }finally{WRITING.remove();}
++    }
++}
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/ColonyEconomy.java b/phase6/src/main/java/com/backwards/colonyautopilot/ColonyEconomy.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/ColonyEconomy.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/ColonyEconomy.java
+@@ -1764,9 +1764,15 @@
+-   record SeedSource(BlockPos rack, IBuilding warehouse, int allowance) {}
++   record SeedSource(BlockPos rack, IBuilding warehouse, int allowance, int observed) {}
+ 
+    // Use the same per-rack snapshot as hut crafting and courier commitments.
+    // Never add the warehouse aggregate and the registered racks together.
+    SeedSource spareSeed(IColony colony, BlockPos from, int plots, boolean refresh) {
+-      if (refresh) warehouseScans.remove(ColonyAutopilot.colonyKey(colony));
++      if (!(colony.getWorld() instanceof ServerLevel level) || !level.getServer().isSameThread()) return null;
++      if (refresh) {
++          var id=ColonyAutopilot.colonyKey(colony);
++          operatingFloors.remove(id);
++          emergencyFloors.remove(id);
++          if (!refreshHutCommitments(colony)) return null;
++      }
+       var stock=warehouseStock(colony,true);
+       if (!stock.complete() || stock.warehouses().size()!=1 || stock.racks().size()>256) return null;
+       var seed=new ItemStack(Items.WHEAT_SEEDS);
+@@ -1783,7 +1789,8 @@
+       for (var entry:stock.racks().entrySet()) {
+           int n=SeedAllowance.pickup(total,free,exportable,plots,entry.getValue().stock().getOrDefault(item,0),complete);
+-          if (n>0 && (best==null || from.distSqr(entry.getKey())<from.distSqr(best.rack()))) {
+-              best=new SeedSource(entry.getKey(),warehouse,n);
++          if (n>0 && (best==null || from.distSqr(entry.getKey())<from.distSqr(best.rack()))
++              && PickupStock.accessible(colony,level,warehouse,entry.getKey())) {
++              best=new SeedSource(entry.getKey(),warehouse,n,total);
+           }
+       }
+       return best;
+@@ -2416,6 +2423,10 @@
+    static final class WarehouseScanBudget {
+       private int remaining = 12288;
++      private final java.util.Set<IItemHandler> readHandlers=java.util.Collections.newSetFromMap(new IdentityHashMap<>());
+ 
+       boolean read(IItemHandler rack, Map<ItemStorage, Integer> total, Map<ItemStorage, Integer> local) {
++         // Two different registered positions exposing one backing handler make
++         // custody ambiguous. Count its slots once and withhold export authority.
++         if(!readHandlers.add(rack))return false;
+          int slots = rack.getSlots();
+          int read = Math.min(this.remaining, slots);
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+@@ -665,4 +665,8 @@
+     static String gatherSpareSeeds(IColony colony, ServerLevel level, IBuilding hall, AbstractEntityCitizen actor, int plots) {
++        if(!PickupStock.current(colony,level,actor) || colony.getServerBuildingManager().getTownHall()!=hall
++            || !PickupStock.accessible(colony,level,hall,hall.getID()) || plots<0
++            || !AutopilotConfig.live(colony,AutopilotConfig.FOUNDING_PAID_FIELD)
++            || !(level.getBlockEntity(hall.getID()) instanceof TileEntityRack home))return null;
+         var person=actor.getCitizenData();
+         if (economy==null || hall.getBuildingLevel()<1 || !StrategicGovernor.foodResponse(colony)
+             || !LocalGrainPolicy.helper(person.getJob()!=null,person.getWorkBuilding()!=null,person.getSaturation(),
+@@ -679,5 +683,12 @@
+         long elapsed=now-data.getLong(key);
++        if(data.contains(key) && (elapsed<0 || elapsed>=3600)){
++            data.remove(key);
++            return null;
++        }
+         if (data.contains(key) && elapsed>=1200 && elapsed<3600) return null;
++        if(person.getInventory().getSlots()>128)return null;
++        for(int i=0;i<person.getInventory().getSlots();i++)
++            if(person.getInventory().getStackInSlot(i).is(Items.WHEAT_SEEDS))return null;
+         var source=economy.spareSeed(colony,actor.blockPosition(),plots,false);
+         if(source==null) return null;
+         var pos=source.rack();
+@@ -702,17 +713,24 @@
+                 return "walking to unreserved warehouse seeds";
+             }
+-            var live=economy.spareSeed(colony,pos,plots,true);
+-            if(live==null || !live.rack().equals(pos) || live.warehouse()!=source.warehouse()
+-                || live.allowance()<unit.getCount() || !ItemStack.matches(inv.extractItem(slot,unit.getCount(),true),unit)
+-                || !WorkstationWalk.activeDryFooting(level,actor))return null;
+-            var joined=new net.neoforged.neoforge.items.wrapper.CombinedInvWrapper(inv,bag);
+-            var before=new Trial(joined,null);
+-            var inserted=new Trial(bag,null);
+-            if(!inserted.insert(unit.copy()))return null;
+-            var after=java.util.Arrays.stream(before.slots).map(ItemStack::copy).toArray(ItemStack[]::new);
+-            after[slot].shrink(unit.getCount());
+-            for(int i=0;i<bag.getSlots();i++)after[inv.getSlots()+i]=inserted.slots[i].copy();
+-            if(!before.commit(joined,new Step(unit,after)))return null;
++            var move=PickupTransaction.quote(inv,slot,bag,unit,now);
++            if(move==null)return null;
++            var result=move.commit(level.getGameTime(),()->{
++                if(!level.isLoaded(hall.getID()) || level.getBlockEntity(hall.getID())!=home
++                    || !WorkstationWalk.activeDryFooting(level,actor) || !WorkstationWalk.entityActive(level,pos)
++                    || !StrategicGovernor.foodResponse(colony) || person.getJob()!=null || person.getWorkBuilding()!=null
++                    || person.getInventory()!=bag || rack.getInventory()!=inv || person.getSaturation()<16
++                    || !AutopilotConfig.live(colony,AutopilotConfig.FOUNDING_PAID_FIELD)
++                    || !PickupStock.accessible(colony,level,hall,hall.getID()))return false;
++                int recorded=home.getPersistentData().getLongArray("colonyautopilot:founding_wheat_plots").length;
++                var live=economy.spareSeed(colony,pos,Math.max(plots,recorded),true);
++                if(live==null || !live.rack().equals(pos) || live.warehouse()!=source.warehouse())return false;
++                for(int i=0;i<bag.getSlots();i++)if(bag.getStackInSlot(i).is(Items.WHEAT_SEEDS))return false;
++                return PickupStock.authorize(colony,level,live.warehouse(),rack,actor,unit,live.allowance(),live.observed());
++            },rest->Block.popResource(level,pos,rest));
++            if(result!=PickupTransaction.Result.MOVED){
++                if(result==PickupTransaction.Result.RETURNED){rack.setChanged();stockChanged(colony);}
++                return null;
++            }
+             rack.setChanged();
+             stockChanged(colony);
+             data.remove(key);
+@@ -1704,7 +1722,42 @@
+                         if (fits <= 0) {
+                            return "waiting for room in the delivery rack";
+                         }
+ 
++                        if(parcel.getBoolean("reconciled")){
++                           // The native destination/return selection above owns the route.
++                           // Retain the exact parcel when there is no accepting slot.
++                           if(!level.getServer().isSameThread() || !level.isLoaded(at)
++                              || !AutopilotConfig.masterOn() || !AutopilotConfig.productionPlanning(colony)
++                              || !AutopilotConfig.hutProcurement(colony) || !AutopilotConfig.live(colony,AutopilotConfig.GROWTH_ENABLED)
++                              || GovernorSettings.mode(colony)!=GovernorSettings.Mode.AUTO
++                              || !GovernorSettings.permits(colony,StrategicPolicy.Category.SPENDING)
++                              || helper.getCitizenData().getColony()!=colony || helper.getCitizenData().isChild()
++                              || helper.getCitizenData().isPaused() || CareerDirector.training(helper.getCitizenData())
++                              || WorkforceDirector.protectedEmployment(colony,helper.getCitizenData())
++                              || !PickupStock.accessible(colony,level,target,var33.getBlockPos())
++                              || level.getBlockEntity(var33.getBlockPos())!=var33
++                              || (recipient==null ? var33.getInventory()!=inventory
++                                  : recipient.getCitizenData()==null || recipient.getCitizenData().getInventory()!=inventory
++                                    || recipient.getCitizenData().getWorkBuilding()!=target
++                                    || recipient.getCitizenData().isChild()
++                                    || ProviderMilitary.changeHold(recipient.getCitizenData(),MilitaryApi.CitizenOperation.ECONOMIC_WORK,null,at)!=null)
++                              || ProviderMilitary.changeHold(helper.getCitizenData(),MilitaryApi.CitizenOperation.ECONOMIC_WORK,null,at)!=null)
++                              return "waiting for authorized parcel custody";
++                           var unit=actual.copyWithCount(Math.min(actual.getCount(),fits));
++                           var move=PickupTransaction.quote(carrier,i,(IItemHandler)inventory,unit,level.getGameTime());
++                           if(move==null)return "waiting for a receiving slot for the paid parcel";
++                           var fallback=helper.blockPosition();
++                           var outcome=move.commit(level.getGameTime(),()->data.getCompound(PARCEL)==parcel
++                               && helper.getCitizenData().getInventory()==carrier && helper.isAlive() && !helper.isPassenger(),
++                               rest->Block.popResource(level,fallback,rest));
++                           if(move.released()==0)return "waiting to complete the original parcel";
++                           item.shrink(move.released());
++                           if(item.isEmpty())data.remove(PARCEL);
++                           else parcel.put("stack",item.save(level.registryAccess()));
++                           var33.setChanged();stockChanged(colony);
++                           if(outcome!=PickupTransaction.Result.MOVED)return "reconciled a partial transfer of the original parcel";
++                           return "delivered "+ingredientName(unit)+(current?" to the Builder":" back to the Town Hall");
++                        }
+                         ItemStack paid = carrier.extractItem(i, fits, false);
+                         ItemStack excess = ItemHandlerHelper.insertItemStacked((IItemHandler)inventory, paid, false);
+                         if (!excess.isEmpty()) {
+@@ -2727,6 +2780,20 @@
+                                                 && extendFoundingBatch(colony, level, hall, source, helper, needs, trial, need)) {
+                                              return "preparing a larger paid load of " + ingredientName(need) + " for the Builder";
+                                           }
++                                          if(essentialTools && SupplyAcquisitions.plain(item)){
++                                             int orderId=hut.getWorkOrder().getID();
++                                             var offered=item.copy();
++                                             int accepted=PickupStock.fundBill(colony,level,hall,source,helper,hut,slot,offered,
++                                                 operating.getOrDefault(key(offered),0));
++                                             if(accepted==0)continue;
++                                             CompoundTag paidParcel=new CompoundTag();
++                                             paidParcel.putLong("destination",hut.getID().asLong());
++                                             paidParcel.putInt("order",orderId);
++                                             paidParcel.putBoolean("reconciled",true);
++                                             paidParcel.put("stack",offered.copyWithCount(accepted).save(level.registryAccess()));
++                                             data.put(PARCEL,paidParcel);
++                                             return "collected "+ingredientName(offered)+" for the Builder";
++                                          }
+                                           ItemStack paid = invx.extractItem(slot, item.getCount(), false);
+                                           ItemStack excess = ItemHandlerHelper.insertItemStacked(carrier, paid, false);
+                                           if (!excess.isEmpty()) {
+@@ -6868,6 +6935,25 @@
+                      if (unit.is(Items.BREAD) && FoundingFood.yieldLoaf(colony, level, hall, actor)) {
+                         return null;
+                      }
++                     if(unit.is(Items.BREAD)){
++                        if(!full){
++                           var move=PickupTransaction.quote(inv,i,bag,unit,level.getGameTime());
++                           if(move==null)return null;
++                           var outcome=move.commit(level.getGameTime(),()->actor.getCitizenData().getInventory()==bag
++                               && rack.getInventory()==inv && !FoundingFood.yieldLoaf(colony,level,hall,actor)
++                               && PickupStock.authorize(colony,level,hall,rack,actor,unit,1,-1),
++                               rest->Block.popResource(level,hall.getID(),rest));
++                           if(outcome!=PickupTransaction.Result.MOVED){
++                              if(outcome==PickupTransaction.Result.RETURNED){rack.setChanged();stockChanged(colony);}
++                              return null;
++                           }
++                           if(hall.getBuildingLevel()>0)FoundingFood.receivedLoaf(rack,actor);
++                           rack.setChanged();stockChanged(colony);
++                           return "collected "+ingredientName(unit);
++                        }
++                        if(!PickupStock.authorize(colony,level,hall,rack,actor,unit,1,-1)
++                            || !ItemStack.matches(inv.extractItem(i,1,true),unit))return null;
++                     }
+                      ItemStack paid = inv.extractItem(i, 1, false);
+                      if (!paid.isEmpty()) {
+                         if (paid.is(Items.BREAD) && hall.getBuildingLevel()>0) FoundingFood.receivedLoaf(rack,actor);
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -300,5 +300,7 @@
+             var item=stock.extractItem(i,1,true);
+             if(!item.is(Items.BREAD) || !SupplyAcquisitions.plain(item) || FoodUtils.getFoodValue(item,actor)<=0)continue;
++            if(!PickupStock.authorize(colony,level,hall,rack,actor,item,1,-1)
++                || !ItemStack.matches(item,stock.extractItem(i,1,true)))return null;
+             var loaf=stock.extractItem(i,1,false);
+             if(loaf.isEmpty())return null;
+             double before=actor.getCitizenData().getSaturation();
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/RecoveryPickup.java b/phase6/src/main/java/com/backwards/colonyautopilot/RecoveryPickup.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/RecoveryPickup.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/RecoveryPickup.java
+@@ -94,14 +94,15 @@
+         if(from==to || !SupplyAcquisitions.plain(sample) || sample.getCount()!=1
+             || !ItemHandlerHelper.insertItemStacked(to,sample.copy(),true).isEmpty())return Result.PRIMARY;
+-        if(!authorized.getAsBoolean())return Result.COMMITTED;
+         if(!ItemStack.matches(from.extractItem(slot,1,true),sample))return Result.EMPTY;
+-        var paid=from.extractItem(slot,1,false);
+-        if(paid.isEmpty())return Result.EMPTY;
+-        var rest=ItemStack.matches(paid,sample)?ItemHandlerHelper.insertItemStacked(to,paid,false):paid;
+-        if(rest.isEmpty())return Result.MOVED;
+-        rest=from.insertItem(slot,rest,false);
+-        if(!rest.isEmpty())returnLoose.accept(rest);
+-        return Result.PRIMARY;
++        // Immediate only. No quote escapes this call or survives a walk.
++        var quote=PickupTransaction.quote(from,slot,to,sample,0);
++        if(quote==null)return Result.PRIMARY;
++        return switch(quote.commit(0,authorized,returnLoose)){
++            case MOVED -> Result.MOVED;
++            case DENIED -> Result.COMMITTED;
++            case STALE -> Result.EMPTY;
++            case FULL,RETURNED -> Result.PRIMARY;
++        };
+     }
+ 
+     static Result attempt(IColony colony,ServerLevel level,IBuilding hall,TileEntityRack primary,
+@@ -109,4 +110,4 @@
+                           AbstractEntityCitizen actor,CompoundTag state,ItemStack wanted){
+-        if(!AutopilotConfig.masterOn() || !AutopilotConfig.productionPlanning(colony)
++        if(!level.getServer().isSameThread() || !AutopilotConfig.masterOn() || !AutopilotConfig.productionPlanning(colony)
+             || !AutopilotConfig.hutProcurement(colony) || !AutopilotConfig.live(colony,AutopilotConfig.GROWTH_ENABLED)
+             || GovernorSettings.mode(colony)!=GovernorSettings.Mode.AUTO
+@@ -138,6 +139,9 @@
+                 Result outcome=transfer(stock,slot,primary.getInventory(),unit,
+-                    ()->BuilderBillReceipt.uncommittedHall(colony,hall,pos,unit)
+-                        && level.getBlockEntity(pos)==rack && HutRecipeProcurement.inReach(level,actor,pos)
++                    ()->due(state,level.getGameTime()) && eligible(colony,level,hall,actor)
++                        && PickupStock.accessible(colony,level,hall,hall.getID())
++                        && level.getBlockEntity(hall.getID())==primary && rack.getInventory()==stock
++                        && BuilderBillReceipt.uncommittedHall(colony,hall,pos,unit)
++                        && PickupStock.authorize(colony,level,hall,rack,actor,unit,1,-1)
+                         && HutRecipeProcurement.inReach(level,actor,hall.getID()),
+                     rest->Block.popResource(level,pos,rest));
+                 if(outcome==Result.MOVED || outcome==Result.PRIMARY){
+diff --git a/phase6/src/test/java/com/backwards/colonyautopilot/PickupStockTest.java b/phase6/src/test/java/com/backwards/colonyautopilot/PickupStockTest.java
+new file mode 100644
+--- /dev/null
++++ b/phase6/src/test/java/com/backwards/colonyautopilot/PickupStockTest.java
+@@ -0,0 +1,111 @@
++// GPL-3.0
++package com.backwards.colonyautopilot;
++
++import net.minecraft.SharedConstants;
++import net.minecraft.core.component.DataComponents;
++import net.minecraft.network.chat.Component;
++import net.minecraft.server.Bootstrap;
++import net.minecraft.world.item.ItemStack;
++import net.minecraft.world.item.Items;
++import net.neoforged.fml.loading.LoadingModList;
++import net.neoforged.neoforge.items.ItemStackHandler;
++import org.junit.jupiter.api.BeforeAll;
++import org.junit.jupiter.api.Test;
++import java.util.List;
++import java.util.Map;
++import static org.junit.jupiter.api.Assertions.*;
++
++class PickupStockTest {
++    @BeforeAll static void bootstrap(){
++        LoadingModList.of(List.of(),List.of(),List.of(),List.of(),Map.of());
++        SharedConstants.tryDetectVersion();Bootstrap.bootStrap();
++    }
++    private static ItemStackHandler with(ItemStack item){
++        var handler=new ItemStackHandler(1);
++        handler.setStackInSlot(0,item.copy());
++        return handler;
++    }
++    @Test void countPhysicalSlotsOnceAndNeverAddPromisesToCarriedGoods(){
++        var item=new ItemStack(Items.WHEAT_SEEDS);
++        var scan=new PickupStock.Scan(item);
++        var rack=new ItemStackHandler(2);
++        rack.setStackInSlot(0,item.copyWithCount(5));rack.setStackInSlot(1,item.copyWithCount(4));
++        assertEquals(9,scan.add(rack,PickupStock.Pool.WAREHOUSE));
++        assertEquals(0,scan.add(rack,PickupStock.Pool.WAREHOUSE));
++        var bag=with(item.copyWithCount(3));
++        scan.custody(scan.add(bag,PickupStock.Pool.BAG),2);
++        scan.custody(scan.add(bag,PickupStock.Pool.BAG),2);
++        scan.add(with(item.copyWithCount(1)),PickupStock.Pool.HALL);
++        var view=scan.view(0,false,false,5);
++        assertEquals(13,view.observed());assertEquals(2,view.transit());
++        assertEquals(3,view.bags());assertEquals(4,view.spendable(4));
++        assertEquals(0,scan.view(0,true,false,5).spendable(4));
++        assertEquals(0,scan.view(1,false,false,5).spendable(4));
++        assertEquals(0,scan.view(0,false,true,5).spendable(4));
++        scan.add(rack,PickupStock.Pool.HALL);
++        assertEquals(0,scan.view(0,false,false,5).spendable(4));
++    }
++    @Test void anotherColonyOrAComponentsMismatchCannotIncreaseTheOffer(){
++        var item=new ItemStack(Items.BREAD);
++        var other=item.copy();other.set(DataComponents.CUSTOM_NAME,Component.literal("Other"));
++        var a=new PickupStock.Scan(item);var b=new PickupStock.Scan(item);
++        a.add(with(item),PickupStock.Pool.HALL);
++        b.add(with(other),PickupStock.Pool.WAREHOUSE);
++        assertEquals(1,a.view(0,false,false,1).observed());
++        assertEquals(0,b.view(0,false,false,0).observed());
++        assertNull(PickupTransaction.quote(with(other),0,new ItemStackHandler(1),item,5));
++    }
++    @Test void twoNeedsCannotSpendOneSlotOrReplayTheWinningQuote(){
++        for(var item:List.of(Items.WHEAT_SEEDS,Items.BREAD,Items.WHITE_BED,Items.OAK_PLANKS)){
++            var unit=new ItemStack(item);
++            var rack=with(unit);
++            var first=new ItemStackHandler(1);var second=new ItemStackHandler(1);
++            var a=PickupTransaction.quote(rack,0,first,unit,12);
++            var b=PickupTransaction.quote(rack,0,second,unit,12);
++            assertEquals(PickupTransaction.Result.MOVED,a.commit(12,()->true,s->fail()));
++            assertEquals(PickupTransaction.Result.STALE,b.commit(12,()->true,s->fail()));
++            assertEquals(PickupTransaction.Result.STALE,a.commit(12,()->true,s->fail()));
++            assertTrue(rack.getStackInSlot(0).isEmpty() && second.getStackInSlot(0).isEmpty());
++            assertTrue(ItemStack.matches(first.getStackInSlot(0),unit));
++        }
++    }
++    @Test void expirationLostAccessAndChangedQuantityFailClosed(){
++        var unit=new ItemStack(Items.WHEAT_SEEDS,4);
++        var rack=with(unit.copyWithCount(7));var bag=new ItemStackHandler(1);
++        var stale=PickupTransaction.quote(rack,0,bag,unit,45);
++        assertEquals(PickupTransaction.Result.STALE,stale.commit(46,()->true,s->fail()));
++        assertEquals(PickupTransaction.Result.STALE,stale.commit(45,()->true,s->fail()));
++        var denied=PickupTransaction.quote(rack,0,bag,unit,46);
++        assertEquals(PickupTransaction.Result.DENIED,denied.commit(46,()->false,s->fail()));
++        var changed=PickupTransaction.quote(rack,0,bag,unit,46);
++        rack.setStackInSlot(0,unit.copyWithCount(6));
++        assertEquals(PickupTransaction.Result.STALE,changed.commit(46,()->true,s->fail()));
++        assertTrue(bag.getStackInSlot(0).isEmpty());assertEquals(6,rack.getStackInSlot(0).getCount());
++    }
++    @Test void capacityChangeAndNestedDebitCannotTakeStock(){
++        var unit=new ItemStack(Items.BREAD);
++        var rack=with(unit);var bag=new ItemStackHandler(1);
++        var a=PickupTransaction.quote(rack,0,bag,unit,90);
++        var b=PickupTransaction.quote(rack,0,new ItemStackHandler(1),unit,90);
++        assertEquals(PickupTransaction.Result.FULL,a.commit(90,()->{
++            assertEquals(PickupTransaction.Result.STALE,b.commit(90,()->true,s->fail()));
++            bag.setStackInSlot(0,new ItemStack(Items.STONE,64));return true;
++        },s->fail()));
++        assertTrue(ItemStack.matches(unit,rack.getStackInSlot(0)));
++    }
++    @Test void partialDeliveryReturnsOnlyRefusedUnits(){
++        var unit=new ItemStack(Items.OAK_PLANKS,4);
++        var rack=with(unit);
++        var to=new ItemStackHandler(1){
++            @Override public ItemStack insertItem(int slot,ItemStack stack,boolean simulate){
++                if(simulate)return super.insertItem(slot,stack,true);
++                super.insertItem(slot,stack.copyWithCount(1),false);
++                return stack.copyWithCount(stack.getCount()-1);
++            }
++        };
++        var move=PickupTransaction.quote(rack,0,to,unit,30);
++        assertEquals(PickupTransaction.Result.RETURNED,move.commit(30,()->true,s->fail()));
++        assertEquals(1,move.arrived());assertEquals(1,move.released());
++        assertEquals(3,rack.getStackInSlot(0).getCount());assertEquals(1,to.getStackInSlot(0).getCount());
++    }
++}
+diff --git a/phase6/src/gameTest/java/fixture/NativeSharedPickupGameTest.java b/phase6/src/gameTest/java/fixture/NativeSharedPickupGameTest.java
+new file mode 100644
+--- /dev/null
++++ b/phase6/src/gameTest/java/fixture/NativeSharedPickupGameTest.java
+@@ -0,0 +1,162 @@
++// GPL-3.0. Hosted synthetic pickup with a real Warehouse rack and native citizen bags.
++package fixture;
++
++import com.backwards.colonyautopilot.ColonySettings;
++import com.ldtteam.structurize.storage.StructurePacks;
++import com.minecolonies.api.blocks.ModBlocks;
++import com.minecolonies.api.colony.ICitizenData;
++import com.minecolonies.api.colony.IColony;
++import com.minecolonies.api.colony.IColonyManager;
++import com.minecolonies.api.colony.buildings.IBuilding;
++import com.minecolonies.api.colony.requestsystem.request.RequestState;
++import com.minecolonies.api.colony.requestsystem.requestable.deliveryman.Delivery;
++import com.minecolonies.api.entity.citizen.AbstractEntityCitizen;
++import com.minecolonies.api.tileentities.AbstractTileEntityColonyBuilding;
++import com.minecolonies.core.colony.Colony;
++import com.minecolonies.core.tileentities.TileEntityRack;
++import com.mojang.authlib.GameProfile;
++import java.lang.reflect.Method;
++import java.util.*;
++import net.minecraft.core.BlockPos;
++import net.minecraft.gametest.framework.GameTest;
++import net.minecraft.gametest.framework.GameTestHelper;
++import net.minecraft.server.level.ServerLevel;
++import net.minecraft.world.item.ItemStack;
++import net.minecraft.world.item.Items;
++import net.neoforged.fml.ModList;
++import net.neoforged.neoforge.common.util.FakePlayerFactory;
++import net.neoforged.neoforge.gametest.GameTestHolder;
++import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
++import net.neoforged.neoforge.items.IItemHandler;
++import net.neoforged.neoforge.items.ItemHandlerHelper;
++
++@GameTestHolder("colonyautopilot_shared_pickup")
++@PrefixGameTestTemplate(false)
++public final class NativeSharedPickupGameTest {
++    private static final String ROOT="com.backwards.colonyautopilot.";
++    private static final String WALK="colonyautopilot:seed_pickup_start";
++    @GameTest(template="colony",timeoutTicks=9000)
++    public static void warehouseSeedsReachOnlyTheAuthorizedGrower(GameTestHelper test){
++        test.assertTrue("true".equals(System.getenv("GITHUB_ACTIONS"))
++            && "github-hosted".equals(System.getenv("RUNNER_ENVIRONMENT"))
++            && ModList.get().isLoaded("colonyoverhaul"),"Hosted Overhaul job required");
++        if(StructurePacks.getStructurePack("Caledonia")==null){
++            test.runAfterDelay(10,()->warehouseSeedsReachOnlyTheAuthorizedGrower(test));return;
++        }
++        var center=test.absolutePos(new BlockPos(144,80,160));
++        NativeFixtureReady.run(test,center,()->run(test,center));
++    }
++    private static int count(IItemHandler inventory){
++        int n=0;
++        for(int slot=0;slot<inventory.getSlots();slot++){
++            var stack=inventory.getStackInSlot(slot);
++            if(stack.is(Items.WHEAT_SEEDS))n+=stack.getCount();
++        }
++        return n;
++    }
++    private static void option(IColony colony,String key,String value){
++        var setting=ColonySettings.key(key);
++        if(!String.valueOf(ColonySettings.effective(colony,setting)).equalsIgnoreCase(value)
++            && ColonySettings.set(colony,setting,value,"Synthetic pickup",false)!=null)throw new IllegalStateException(key);
++        if(!String.valueOf(ColonySettings.effective(colony,setting)).equalsIgnoreCase(value))throw new IllegalStateException(key);
++    }
++    private static Method method(String owner,String name,Class<?>... args)throws Exception{
++        var m=Class.forName(ROOT+owner).getDeclaredMethod(name,args);
++        m.setAccessible(true);return m;
++    }
++    private static ICitizenData resident(IColony colony,ServerLevel level,BlockPos at,int food){
++        var person=colony.getCitizenManager().createAndRegisterCivilianData();
++        person.setIsChild(false);
++        colony.getCitizenManager().spawnOrCreateCivilian(person,level,List.of(at),true);
++        var actor=person.getEntity().orElseThrow();
++        actor.setPos(at.getX()+0.5,at.getY(),at.getZ()+0.5);
++        person.setSaturation(food);person.setJustAte(false);
++        for(int i=0;i<person.getInventory().getSlots();i++)person.getInventory().setStackInSlot(i,ItemStack.EMPTY);
++        return person;
++    }
++    private static void run(GameTestHelper test,BlockPos center){
++        var level=test.getLevel();
++        var owner=FakePlayerFactory.get(level,new GameProfile(UUID.randomUUID(),"PickupFixture"));
++        owner.setPos(center.getX()+0.5,center.getY(),center.getZ()+0.5);
++        var manager=IColonyManager.getInstance();
++        var colony=(Colony)manager.createColony(level,center,owner,"Synthetic pickup","Caledonia");
++        test.assertTrue(colony!=null,"Native colony unavailable");
++        try{
++            level.setDayTime(1000);
++            for(String key:List.of("planning.emergencyManagement","trickle.enabled","providence.enabled",
++                "workforce.enabled","workforce.reassign","housing.enabled","autoupgrade.enabled"))option(colony,key,"false");
++            for(String key:List.of("strategy.enabled","strategy.allowSpending","production.enabled",
++                "planning.hutProcurement","planning.foundingPaidField","growth.enabled","growth.expansion","growth.needsDriven"))
++                option(colony,key,"true");
++            option(colony,"strategy.mode","auto");
++            NativeCoordinatedSiteGameTests.prepareGround(test,colony,center);
++            var hall=NativeStrategicGovernorGameTests.hut(test,colony,ModBlocks.blockHutTownHall,center,"fundamentals/townhall",1);
++            var depot=NativeStrategicGovernorGameTests.hut(test,colony,ModBlocks.blockHutWareHouse,
++                center.west(8),"craftsmanship/storage/warehouse",1);
++            var min=depot.getID().offset(-3,-1,-3);var max=depot.getID().offset(3,3,3);
++            depot.setCorners(min,max);
++            ((AbstractTileEntityColonyBuilding)level.getBlockEntity(depot.getID())).setSchematicCorners(min,max);
++            var pos=depot.getID().north(2);
++            level.setBlockAndUpdate(pos,ModBlocks.blockRack.defaultBlockState());
++            depot.registerBlockPosition(level.getBlockState(pos),pos,level);
++            var rack=(TileEntityRack)level.getBlockEntity(pos);
++            var first=resident(colony,level,pos.east(),18);
++            var competitor=resident(colony,level,pos.west(),18);
++            for(int x=0;x<3;x++)resident(colony,level,center.offset(x,0,3),0);
++            var actor=first.getEntity().orElseThrow();
++            var other=competitor.getEntity().orElseThrow();
++            var stock=rack.getInventory();
++            test.assertTrue(count(stock)==0 && depot.getContainers().contains(pos)
++                && ItemHandlerHelper.insertItemStacked(stock,new ItemStack(Items.WHEAT_SEEDS,6),false).isEmpty()
++                && count(stock)==6,"Expected one finite registered seed rack");
++            rack.setChanged();
++            var governor=Class.forName(ROOT+"StrategicGovernor").getDeclaredField("activeInstance");
++            governor.setAccessible(true);
++            method("StrategicGovernor","review",IColony.class,ServerLevel.class).invoke(governor.get(null),colony,level);
++            test.assertTrue((boolean)method("StrategicGovernor","foodResponse",IColony.class).invoke(null,colony),
++                "A real food response is required");
++            var pickup=method("HutRecipeProcurement","gatherSpareSeeds",IColony.class,ServerLevel.class,
++                IBuilding.class,AbstractEntityCitizen.class,int.class);
++            var inspect=method("PickupStock","inspect",IColony.class,ServerLevel.class,IBuilding.class,TileEntityRack.class,ItemStack.class);
++            var sample=new ItemStack(Items.WHEAT_SEEDS);
++            var before=inspect.invoke(null,colony,level,depot,rack,sample);
++            var observed=before.getClass().getDeclaredMethod("observed");observed.setAccessible(true);
++            var bags=before.getClass().getDeclaredMethod("bags");bags.setAccessible(true);
++            test.assertTrue((long)observed.invoke(before)==6L && (int)bags.invoke(before)==0,"Unexpected physical seed stock");
++            System.out.println("CAP_PICKUP observed_six");
++            option(colony,"strategy.allowSpending","false");
++            test.assertTrue(pickup.invoke(null,colony,level,hall,actor,0)==null && count(stock)==6,"Spending opt-out ignored");
++            option(colony,"strategy.allowSpending","true");
++            actor.getPersistentData().putLong(WALK,level.getGameTime()-3600);
++            test.assertTrue(pickup.invoke(null,colony,level,hall,actor,0)==null && !actor.getPersistentData().contains(WALK)
++                && count(stock)==6 && count(first.getInventory())==0,"Expired walk was treated as authority");
++            System.out.println("CAP_PICKUP denied_and_expired");
++            // Exercise a real conflicting native contract and release only this test's own token.
++            var token=depot.createRequest(new Delivery(depot.getLocation(),hall.getLocation(),sample.copy(),depot.getPickUpPriority()),true);
++            var managerRequests=colony.getRequestManager();
++            var promised=managerRequests.getRequestForToken(token);
++            var held=inspect.invoke(null,colony,level,depot,rack,sample);
++            var request=held.getClass().getDeclaredMethod("request");request.setAccessible(true);
++            test.assertTrue(promised!=null && (boolean)request.invoke(held)
++                && pickup.invoke(null,colony,level,hall,actor,0)==null
++                && managerRequests.getRequestForToken(token)==promised
++                && count(stock)==6 && count(first.getInventory())==0,"Existing delivery lost its stock or identity");
++            managerRequests.updateRequestState(token,RequestState.CANCELLED);
++            System.out.println("CAP_PICKUP native_claim_preserved");
++            var paid=pickup.invoke(null,colony,level,hall,actor,0);
++            test.assertTrue(paid!=null && count(first.getInventory())==4 && count(stock)==2
++                && count(competitor.getInventory())==0,"Expected one authorized four-seed handoff");
++            System.out.println("CAP_PICKUP paid_four");
++            test.assertTrue(pickup.invoke(null,colony,level,hall,actor,0)==null
++                && pickup.invoke(null,colony,level,hall,other,0)==null,"Replay or competing withdrawal succeeded");
++            var after=inspect.invoke(null,colony,level,depot,rack,sample);
++            test.assertTrue((long)observed.invoke(after)==6L && (int)bags.invoke(after)==4
++                && count(first.getInventory())==4 && count(stock)==2 && count(competitor.getInventory())==0
++                && first.getJob()==null && competitor.getJob()==null && first.getWorkBuilding()==null
++                && colony.getWorkManager().getWorkOrders().isEmpty(),"Total stock, beneficiary, reserve or assignments changed");
++            System.out.println("CAP_PICKUP conserved_six");
++            test.succeed();
++        }catch(Exception failure){throw new IllegalStateException("Native pickup failed",failure);}
++        finally{manager.deleteColonyByWorld(colony.getID(),false,level);}
++    }
++}

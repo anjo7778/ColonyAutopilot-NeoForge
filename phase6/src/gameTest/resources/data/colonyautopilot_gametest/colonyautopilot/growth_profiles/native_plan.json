@@ -1,0 +1,35 @@
+{
+  "schemaVersion": 1,
+  "id": "colonyautopilot_gametest:native_plan",
+  "name": "Disposable modular growth plan",
+  "objectives": [
+    {
+      "id": "colonyautopilot_gametest:missing",
+      "hut": "missing_optional_mod:unknown"
+    },
+    {
+      "id": "colonyautopilot_gametest:home",
+      "hut": "minecolonies:blockhutcitizen",
+      "name": "Fixture Housing",
+      "targetCount": 6,
+      "population": 120,
+      "priority": 80
+    },
+    {
+      "id": "colonyautopilot_gametest:school",
+      "hut": "minecolonies:blockhutschool",
+      "name": "Fixture School",
+      "targetCount": 2,
+      "priority": 70,
+      "allOf": [
+        [
+          { "type": "research", "branch": "minecolonies:technology", "research": "minecolonies:technology/woodwork" },
+          { "type": "building", "hut": "minecolonies:blockhuttownhall", "level": 2 }
+        ],
+        { "type": "workers", "count": 1 }
+      ],
+      "preferredPacks": ["Caledonia"],
+      "fallbackPacks": ["Medieval Oak"]
+    }
+  ]
+}

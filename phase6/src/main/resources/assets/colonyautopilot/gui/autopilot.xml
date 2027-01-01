@@ -1,0 +1,49 @@
+<window size="524 290">
+    <layout source="minecolonies:gui/townhall/windowtownhall.xml"/>
+
+    <list id="sections" size="148 152" pos="100 64">
+        <view size="100% 19">
+            <button id="section" size="129 17" pos="9 1" color="black"
+                    source="minecolonies:textures/gui/builderhut/builder_button_medium_large.png"
+                    disabled="minecolonies:textures/gui/builderhut/builder_button_medium_large_disabled.png"/>
+        </view>
+    </list>
+
+    <text id="status" size="148 27" pos="271 26" color="black" textalign="MIDDLE" wrap="true"/>
+
+    <button id="dashboard" size="129 17" pos="280 222" color="black"
+            label="$(colonyautopilot.dashboard.title)"
+            source="minecolonies:textures/gui/builderhut/builder_button_medium_large.png"/>
+
+    <view id="planningDetails" size="148 66" pos="100 220" visible="false">
+        <button id="refreshPlanning" size="88 17" pos="3 0" color="black"
+                label="$(colonyautopilot.gui.planning.refresh)"
+                source="minecolonies:textures/gui/builderhut/builder_button_medium_large.png"/>
+        <button id="nextPlanning" size="38 17" pos="98 0" color="black" visible="false"
+                label="$(colonyautopilot.gui.planning.next)"
+                source="minecolonies:textures/gui/builderhut/builder_button_very_small.png"/>
+        <text id="planningStatus" size="143 44" pos="3 20" color="black" wrap="true"/>
+    </view>
+
+    <list id="keys" size="148 160" pos="271 56">
+        <box size="100% 43" linewidth="1">
+            <text id="name" size="136 11" pos="3 2" color="black"/>
+            <text id="info" size="136 11" pos="3 13" color="gray"/>
+            <button id="reset" size="36 16" pos="2 25" align="TOP_RIGHT" color="black" visible="false"
+                    label="$(colonyautopilot.gui.reset)"
+                    source="minecolonies:textures/gui/builderhut/builder_button_very_small.png"
+                    disabled="minecolonies:textures/gui/builderhut/builder_button_very_small_disabled.png"/>
+            <button id="toggle" size="29 16" pos="3 25" color="black" visible="false"
+                    source="minecolonies:textures/gui/builderhut/builder_button_very_small.png"
+                    disabled="minecolonies:textures/gui/builderhut/builder_button_very_small_disabled.png"/>
+            <button id="choice" size="103 16" pos="3 25" color="black" visible="false"
+                    source="minecolonies:textures/gui/builderhut/builder_button_medium_large.png"
+                    disabled="minecolonies:textures/gui/builderhut/builder_button_medium_large_disabled.png"/>
+            <input id="field" size="58 14" pos="3 26" maxlength="16" visible="false"/>
+            <button id="apply" size="29 16" pos="64 25" color="black" visible="false"
+                    label="$(colonyautopilot.gui.set)"
+                    source="minecolonies:textures/gui/builderhut/builder_button_very_small.png"
+                    disabled="minecolonies:textures/gui/builderhut/builder_button_very_small_disabled.png"/>
+        </box>
+    </list>
+</window>

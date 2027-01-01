@@ -1,0 +1,68 @@
+name: Public source verification
+on:
+  push:
+    branches: [main, 'ci/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: verify-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  compile-and-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      RUNNER_ENVIRONMENT: ${{ runner.environment }}
+    steps:
+      - name: Require a standard GitHub-hosted runner
+        run: |
+          set -eu
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_21_X64/bin" >> "$GITHUB_PATH"
+          echo "GRADLE_USER_HOME=$RUNNER_TEMP/autopilot-development/gradle" >> "$GITHUB_ENV"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Review public input boundaries
+        run: |
+          set -euo pipefail
+          if git ls-files | grep -Ei '(^|/)(saves|logs|profiles|world|mods|run|\.gradle)(/|$)|\.(jar|zip|exe|log|dat|mca|key|pem)$'; then
+            echo "::error::Unexpected binary or private runtime path"
+            exit 1
+          fi
+          echo "Source $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+      - name: Apply ordered Autopilot source changes
+        run: |
+          set -euo pipefail
+          for patch in ci/layers/*.patch; do
+            echo "Applying $patch"
+            git apply --whitespace=nowarn --recount "$patch"
+          done
+      - name: Fetch Gradle 9.2.1 with SHA-256 verification
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl --proto '=https' --proto-redir '=https' -fLsS --retry 2 https://services.gradle.org/distributions/gradle-9.2.1-bin.zip -o gradle.zip
+          echo '72f44c9f8ebcb1af43838f45ee5c4aa9c5444898b3468ab3f4af7b6076c5bc3f  gradle.zip' | sha256sum -c -
+          unzip -q gradle.zip
+      - name: Resolve pinned dependencies, build and run unit tests
+        working-directory: phase6
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/gradle-9.2.1/bin/gradle" --no-daemon --no-configuration-cache --no-parallel --max-workers=2 -I ci/hosted.gradle verifyColonyMods test compileGameTestJava assemble --continue
+      - name: Summarize JUnit results
+        if: always()
+        working-directory: phase6
+        run: |
+          python3 - <<'PY'
+          import os, pathlib, xml.etree.ElementTree as ET
+          reports = [ET.parse(p).getroot() for p in pathlib.Path('build/test-results/test').glob('TEST-*.xml')]
+          counts = {k:sum(int(r.get(k,0)) for r in reports) for k in ('tests','failures','errors','skipped')}
+          line = 'Unit tests ' + str(counts) + '. No gameplay run.'
+          print(line)
+          with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as out: print(line,file=out)
+          if counts['tests'] <= counts['skipped'] or counts['failures'] or counts['errors']: raise SystemExit(1)
+          PY
+

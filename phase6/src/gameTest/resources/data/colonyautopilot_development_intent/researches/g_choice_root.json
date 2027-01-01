@@ -1,0 +1,13 @@
+{
+  "branch": "colonyautopilot_development_intent:continuation",
+  "costs": [
+    {
+      "count": 4,
+      "item": "minecraft:echo_shard"
+    }
+  ],
+  "effects": [],
+  "icon": "minecraft:book",
+  "researchLevel": 1,
+  "exclusiveChildResearch": true
+}

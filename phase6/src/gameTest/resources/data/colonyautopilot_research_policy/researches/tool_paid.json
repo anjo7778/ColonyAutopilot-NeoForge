@@ -1,0 +1,17 @@
+{
+  "branch": "minecolonies:technology",
+  "costs": [
+    {
+      "item": "minecraft:iron_pickaxe",
+      "count": 1
+    }
+  ],
+  "effects": [
+    {
+      "id": "minecolonies:effects/walkingmultiplier",
+      "level": 1
+    }
+  ],
+  "icon": "minecraft:bread",
+  "researchLevel": 1
+}

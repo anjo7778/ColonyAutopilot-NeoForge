@@ -1,0 +1,8 @@
+{
+  "branch": "minecolonies:technology",
+  "parentResearch": "colonyautopilot_research_policy:recipe_bridge",
+  "costs": [{"count": 2, "item": "minecraft:echo_shard"}],
+  "effects": [{"id": "minecolonies:effects/walkingmultiplier", "level": 1}],
+  "icon": "minecraft:iron_boots",
+  "researchLevel": 2
+}

@@ -1,0 +1,17 @@
+{
+  "branch": "colonyautopilot_development_intent:continuation",
+  "costs": [
+    {
+      "count": 2,
+      "item": "minecraft:bread"
+    }
+  ],
+  "effects": [
+    {
+      "id": "minecolonies:effects/walkingmultiplier",
+      "level": 3
+    }
+  ],
+  "icon": "minecraft:book",
+  "researchLevel": 1
+}

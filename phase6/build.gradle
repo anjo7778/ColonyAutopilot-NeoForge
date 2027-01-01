@@ -1,0 +1,409 @@
+plugins {
+    id 'java-library'
+    id 'maven-publish'
+    id 'net.neoforged.moddev' version '2.0.141'
+    id 'idea'
+}
+
+// Isolate loaded classes and reports when testing another build on a second server.
+if (providers.gradleProperty('autopilotBuildDirectory').isPresent()) {
+    layout.buildDirectory.set(file(providers.gradleProperty('autopilotBuildDirectory').get()))
+}
+
+tasks.named('wrapper', Wrapper).configure {
+
+    distributionType = Wrapper.DistributionType.BIN
+}
+
+version = mod_version
+group = mod_group_id
+
+sourceSets.main.resources {
+
+    srcDir('src/generated/resources')
+
+    exclude("**/*.bbmodel")
+    exclude("src/generated/**/.cache")
+}
+
+sourceSets {
+    gameTest {
+        compileClasspath += sourceSets.main.output
+        runtimeClasspath += sourceSets.main.output
+    }
+    dashboardSmoke {
+        compileClasspath += sourceSets.main.output
+        runtimeClasspath += sourceSets.main.output
+    }
+}
+
+configurations {
+    gameTestImplementation.extendsFrom implementation
+    gameTestCompileOnly.extendsFrom compileOnly
+    gameTestRuntimeOnly.extendsFrom runtimeOnly
+    dashboardSmokeImplementation.extendsFrom implementation
+    dashboardSmokeCompileOnly.extendsFrom compileOnly
+    dashboardSmokeRuntimeOnly.extendsFrom runtimeOnly
+}
+
+def focusedGameTests = providers.gradleProperty('gameTestNamespaces')
+def gameTestNamespaces = focusedGameTests.orElse('colonyautopilot_gametest,colonyautopilot_emergency').get()
+if (!(gameTestNamespaces ==~ /[a-z0-9_]+(,[a-z0-9_]+)*/)) {
+    throw new GradleException('gameTestNamespaces must be a comma-separated list of lowercase namespaces.')
+}
+def gameTestRun = providers.gradleProperty('gameTestRun').orElse('main').get()
+if (!(gameTestRun ==~ /[a-zA-Z0-9-]+/)) {
+    throw new GradleException('gameTestRun must contain only letters, digits or dashes.')
+}
+if (focusedGameTests.isPresent() && gameTestRun == 'main') {
+    throw new GradleException('Give a separate -PgameTestRun name when selecting GameTest namespaces.')
+}
+def gameTestReportPath = focusedGameTests.isPresent() ? "reports/gametest/${gameTestRun}.xml" : 'reports/gametest/results.xml'
+def testWorldName = gameTestRun == 'main' ? 'headless-gametest' : "headless-gametest-${gameTestRun}"
+def testWorldDirectory = providers.gradleProperty('gameTestScratch').map { new File(it, testWorldName) }
+    .orElse(layout.buildDirectory.dir(testWorldName).map { it.asFile })
+
+// Match the recorded build54 growth run without changing unrelated fixture suites.
+def preparedGrowth = gameTestNamespaces in ['colonyautopilot_prepared_growth', 'colonyautopilot_prepared_continuation', 'colonyautopilot_prepared_endurance90', 'colonyautopilot_prepared_endurance365', 'colonyautopilot_prepared_low_fuel', 'colonyautopilot_prepared_study', 'colonyautopilot_prepared_smith']
+tasks.named('processGameTestResources', ProcessResources) {
+    [90, 365].each { days ->
+        from('src/gameTest/resources/data/colonyautopilot_prepared_continuation/structure/colony.nbt') {
+            into "data/colonyautopilot_prepared_endurance${days}/structure"
+        }
+    }
+    if (preparedGrowth) {
+        exclude 'data/*/recipe/**', 'data/*/researches/**', 'data/*/colonyautopilot/growth_profiles/**'
+    }
+    from('src/gameTest/resources/data/colonyautopilot_gametest/structure/colony.nbt') {
+        into 'data/colonyautopilot_archwood/structure'
+    }
+    from('src/gameTest/resources/data/colonyautopilot_gametest/structure/colony.nbt') {
+        into 'data/colonyautopilot_spawnkit/structure'
+    }
+    from('src/gameTest/resources/data/colonyautopilot_gametest/structure/colony.nbt') {
+        into 'data/colonyautopilot_carpenter/structure'
+    }
+    from('src/gameTest/resources/data/colonyautopilot_gametest/structure/colony.nbt') {
+        into 'data/colonyautopilot_emergency/structure'
+    }
+    from('src/gameTest/resources/data/colonyautopilot_gametest/structure/colony.nbt') {
+        into 'data/colonyautopilot_founding/structure'
+    }
+    from('src/gameTest/resources/data/colonyautopilot_gametest/structure/colony.nbt') {
+        into 'data/colonyautopilot_founding_order/structure'
+    }
+    from('src/gameTest/resources/data/colonyautopilot_gametest/structure/colony.nbt') {
+        into 'data/colonyautopilot_founding_hills/structure'
+    }
+    from('src/gameTest/resources/data/colonyautopilot_gametest/structure/colony.nbt') {
+        into 'data/colonyautopilot_founding_valley/structure'
+    }
+    from('src/gameTest/resources/data/colonyautopilot_gametest/structure/colony.nbt') {
+        into 'data/colonyautopilot_settlement/structure'
+    }
+    from('src/gameTest/resources/data/colonyautopilot_gametest/structure/colony.nbt') {
+        into 'data/colonyautopilot_settlement_resume/structure'
+    }
+    from('src/gameTest/resources/data/colonyautopilot_gametest/structure/colony.nbt') {
+        into 'data/colonyautopilot_founding_travel/structure'
+    }
+    from('src/gameTest/resources/data/colonyautopilot_gametest/structure/colony.nbt') {
+        into 'data/colonyautopilot_wall/structure'
+    }
+    from('src/gameTest/resources/data/colonyautopilot_gametest/structure/colony.nbt') {
+        into 'data/colonyautopilot_wall_build/structure'
+    }
+    from('src/gameTest/resources/data/colonyautopilot_gametest/structure/colony.nbt') {
+        into 'data/colonyautopilot_wall_ring/structure'
+    }
+    from('src/gameTest/resources/data/colonyautopilot_gametest/structure/colony.nbt') {
+        into 'data/colonyautopilot_wood/structure'
+    }
+    from('src/gameTest/resources/data/colonyautopilot_gametest/structure/colony.nbt') {
+        into 'data/colonyautopilot_wood_preview/structure'
+    }
+    from('src/gameTest/resources/data/colonyautopilot_gametest/structure/colony.nbt') {
+        into 'data/colonyautopilot_builder_recovery/structure'
+    }
+    from('src/gameTest/resources/data/colonyautopilot_gametest/structure/colony.nbt') {
+        into 'data/colonyautopilot_field_recovery/structure'
+    }
+    from('src/gameTest/resources/data/colonyautopilot_gametest/structure/colony.nbt') {
+        into 'data/colonyautopilot_field_hydration/structure'
+    }
+    from('src/gameTest/resources/data/colonyautopilot_gametest/structure/colony.nbt') {
+        into 'data/colonyautopilot_modded_research/structure'
+    }
+}
+
+repositories {
+    mavenCentral()
+    maven {
+        name = 'LDTTeam Modding'
+        url = 'https://ldtteam.jfrog.io/ldtteam/modding/'
+    }
+
+    maven {
+        name = 'CurseMaven'
+        url = 'https://cursemaven.com'
+        content { includeGroup 'curse.maven' }
+    }
+}
+
+base {
+    archivesName = mod_id
+}
+
+java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+java.withSourcesJar()
+tasks.named('sourcesJar', Jar).configure {
+    from(files('LICENSE', 'NOTICE.md')) { into 'META-INF' }
+}
+
+neoForge {
+
+    version = project.neo_version
+    addModdingDependenciesTo sourceSets.test
+    addModdingDependenciesTo sourceSets.gameTest
+    addModdingDependenciesTo sourceSets.dashboardSmoke
+
+    parchment {
+        mappingsVersion = project.parchment_mappings_version
+        minecraftVersion = project.parchment_minecraft_version
+    }
+
+    runs {
+        client {
+            client()
+
+            systemProperty 'neoforge.enabledGameTestNamespaces', project.mod_id
+
+            def localArgs = file('local-client.jvmargs')
+            if (localArgs.exists()) {
+                localArgs.readLines().findAll { it.trim() }.each { jvmArgument it.trim() }
+            } else {
+                jvmArgument '-Xmx4G'
+            }
+        }
+        dashboardClient {
+            client()
+            gameDirectory = project.layout.buildDirectory.dir('dashboard-client')
+            programArguments.addAll '--width', '960', '--height', '540'
+            jvmArgument '-Xmx2G'
+            systemProperty 'colonyautopilot.dashboardSmokeReport', project.layout.buildDirectory.file('reports/dashboard-client/result.txt').get().asFile.absolutePath
+        }
+
+        server {
+            server()
+            programArgument '--nogui'
+            systemProperty 'neoforge.enabledGameTestNamespaces', project.mod_id
+
+            gameDirectory = project.file('run-server')
+        }
+
+        gameTestServer {
+            type = "gameTestServer"
+            gameDirectory = project.layout.dir(testWorldDirectory)
+            systemProperty 'neoforge.enabledGameTestNamespaces', gameTestNamespaces
+            systemProperty 'forge.logging.console.level', 'info'
+        }
+
+        data {
+            data()
+
+            programArguments.addAll '--mod', project.mod_id, '--all', '--output', file('src/generated/resources/').getAbsolutePath(), '--existing', file('src/main/resources/').getAbsolutePath()
+        }
+
+        configureEach {
+
+            systemProperty 'forge.logging.markers', 'REGISTRIES'
+
+            logLevel = org.slf4j.event.Level.DEBUG
+        }
+    }
+
+    mods {
+
+        "${mod_id}" {
+            sourceSet(sourceSets.main)
+        }
+        colonyautopilot_gametest {
+            sourceSet(sourceSets.gameTest)
+        }
+        colonyautopilot_dashboard_smoke {
+            sourceSet(sourceSets.dashboardSmoke)
+        }
+    }
+    runs.named('gameTestServer') {
+        loadedMods = [mods.getByName(project.mod_id), mods.getByName('colonyautopilot_gametest')]
+        if (preparedGrowth) {
+            systemProperty 'colonyautopilot.fixture.economicIsolation', 'true'
+            systemProperty 'colonyautopilot.fixture.constructionObservation', 'true'
+            systemProperty 'colonyautopilot.fixture.farmerDumpObservation', 'true'
+        }
+        systemProperty 'colonyautopilot.gameTestReport', project.layout.buildDirectory.file(gameTestReportPath).get().asFile.absolutePath
+        systemProperty 'colonyautopilot.fixture.supplyAudit', providers.gradleProperty('gameTestSupplyAudit').orElse('false').get()
+        systemProperty 'colonyautopilot.fixture.replayDays', providers.gradleProperty('gameTestReplayDays').orElse('20').get()
+        systemProperty 'colonyautopilot.fixture.readinessDayForty', providers.gradleProperty('gameTestReadinessDayForty').orElse('false').get()
+        if (providers.gradleProperty('gameTestFoundingNoTeleport').isPresent()) {
+            systemProperty 'colonyautopilot.fixture.foundingNoTeleport', providers.gradleProperty('gameTestFoundingNoTeleport').get()
+        }
+        if (providers.gradleProperty('gameTestTrace').orElse('false').get().toBoolean()) {
+            systemProperty 'colonyautopilot.performanceTrace', 'true'
+            jvmArgument '-XX:StartFlightRecording=filename=' + project.layout.buildDirectory.file('reports/gametest/' + gameTestRun + '.jfr').get().asFile.absolutePath + ',settings=profile,dumponexit=true'
+        }
+    }
+    runs.named('dashboardClient') {
+        loadedMods = [mods.getByName(project.mod_id), mods.getByName('colonyautopilot_dashboard_smoke')]
+    }
+    runs.matching { it.name != 'gameTestServer' && it.name != 'dashboardClient' }.configureEach {
+        loadedMods = [mods.getByName(project.mod_id)]
+    }
+}
+
+tasks.named('runDashboardClient') {
+    def reportFile = layout.buildDirectory.file('reports/dashboard-client/result.txt')
+    doFirst {
+        java.nio.file.Files.deleteIfExists(reportFile.get().asFile.toPath())
+    }
+    doLast {
+        def report = reportFile.get().asFile
+        if (!report.isFile() || !report.text.startsWith('PASS')) {
+            throw new GradleException('Dashboard client smoke did not report success. See build/dashboard-client/logs/latest.log and the smoke report.')
+        }
+    }
+}
+
+tasks.named('runGameTestServer') {
+    def resultFile = layout.buildDirectory.file(gameTestReportPath)
+    doFirst {
+        def report = resultFile.get().asFile
+        report.parentFile.mkdirs()
+        java.nio.file.Files.deleteIfExists(report.toPath())
+        if (gameTestNamespaces == 'colonyautopilot_settlement_resume') {
+            def testRoot = testWorldDirectory.get().toPath()
+            java.nio.file.Files.copy(testRoot.resolve('world/level.dat'), testRoot.resolve('founding-resume-level.dat'),
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        }
+        if (gameTestRun != 'main') {
+            def accepted = layout.buildDirectory.file('headless-gametest/eula.txt').get().asFile
+            def destination = new File(testWorldDirectory.get(), 'eula.txt')
+            if (accepted.isFile() && !destination.exists()) {
+                destination.parentFile.mkdirs()
+                java.nio.file.Files.copy(accepted.toPath(), destination.toPath())
+            }
+        }
+    }
+    doLast {
+        def report = resultFile.get().asFile
+        if (!report.isFile() || !report.text.contains('<testcase ') || report.text.contains('<failure')) {
+            throw new GradleException('NeoForge did not report a passing headless suite. Check the GameTest run directory logs.')
+        }
+    }
+}
+
+configurations {
+    runtimeClasspath.extendsFrom localRuntime
+}
+
+dependencies {
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.12.2'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+
+    def pinned = new groovy.json.JsonSlurper().parse(file('ci/mods.sha256.json'))
+    pinned.keySet().each { key ->
+        def scope = key.startsWith('curse.maven:') ? 'compileOnly' : 'implementation'
+        add(scope, key + '@jar') { transitive = false }
+    }
+}
+
+var generateModMetadata = tasks.register("generateModMetadata", ProcessResources) {
+    var replaceProperties = [
+            minecraft_version      : minecraft_version,
+            minecraft_version_range: minecraft_version_range,
+            neo_version            : neo_version,
+            neo_version_range      : neo_version_range,
+            loader_version_range   : loader_version_range,
+            mod_id                 : mod_id,
+            mod_name               : mod_name,
+            mod_license            : mod_license,
+            mod_version            : mod_version,
+            minecolonies_version_range: minecolonies_version_range,
+    ]
+    inputs.properties replaceProperties
+    expand replaceProperties
+    from "src/main/templates"
+    into "build/generated/sources/modMetadata"
+}
+
+sourceSets.main.resources.srcDir generateModMetadata
+
+neoForge.ideSyncTask generateModMetadata
+
+tasks.named('jar', Jar).configure {
+    from('LICENSE') {
+        into 'META-INF'
+    }
+}
+
+// Compile-only SDK. The game receives the same API classes from the runtime mod, which owns the implementation.
+def addonApiVersion = '1.8.0'
+def addonApiJar = tasks.register('addonApiJar', Jar) {
+    archiveBaseName = 'colonyautopilot-api'
+    archiveVersion = addonApiVersion
+    from(sourceSets.main.output.classesDirs) {
+        include 'com/backwards/colonyautopilot/api/*.class'
+        exclude 'com/backwards/colonyautopilot/api/internal/**'
+    }
+    from('LICENSE') { into 'META-INF' }
+    manifest.attributes('Implementation-Version': addonApiVersion)
+    dependsOn tasks.named('compileJava')
+}
+def addonApiSourcesJar = tasks.register('addonApiSourcesJar', Jar) {
+    archiveBaseName = 'colonyautopilot-api'
+    archiveVersion = addonApiVersion
+    archiveClassifier = 'sources'
+    from('src/main/java') {
+        include 'com/backwards/colonyautopilot/api/*.java'
+        exclude 'com/backwards/colonyautopilot/api/internal/**'
+    }
+    from('LICENSE') { into 'META-INF' }
+}
+tasks.named('assemble') { dependsOn addonApiJar, addonApiSourcesJar }
+
+publishing {
+    publications {
+        register('mavenJava', MavenPublication) {
+            from components.java
+        }
+        register('addonApi', MavenPublication) {
+            artifactId = 'colonyautopilot-api'
+            version = addonApiVersion
+            artifact(addonApiJar)
+            artifact(addonApiSourcesJar)
+        }
+    }
+    repositories {
+        maven {
+            url = layout.projectDirectory.dir('repo').asFile.toURI()
+        }
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
+
+tasks.named('test', Test).configure {
+    useJUnitPlatform()
+    testLogging {
+        events 'passed', 'failed', 'skipped'
+    }
+}
+
+idea {
+    module {
+        downloadSources = true
+        downloadJavadoc = true
+    }
+}

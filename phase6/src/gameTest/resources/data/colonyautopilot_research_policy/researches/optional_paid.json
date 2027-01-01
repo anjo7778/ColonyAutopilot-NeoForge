@@ -1,0 +1,7 @@
+{
+  "branch": "minecolonies:technology",
+  "costs": [{"count": 4, "item": "minecraft:redstone"}],
+  "effects": [{"id": "minecolonies:effects/walkingmultiplier", "level": 2}],
+  "icon": "minecraft:iron_boots",
+  "researchLevel": 1
+}

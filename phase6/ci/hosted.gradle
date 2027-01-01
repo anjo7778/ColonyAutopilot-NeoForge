@@ -1,0 +1,40 @@
+import groovy.json.JsonSlurper
+import java.security.MessageDigest
+
+if (System.getenv('GITHUB_ACTIONS') != 'true' || System.getenv('RUNNER_ENVIRONMENT') != 'github-hosted') {
+    throw new GradleException('This verification is for GitHub-hosted Actions only.')
+}
+gradle.projectsEvaluated {
+    def project = gradle.rootProject
+    def pins = new JsonSlurper().parse(project.file('ci/mods.sha256.json'))
+    def refs = pins.keySet().collect { project.dependencies.create(it + '@jar') }
+    def mods = project.configurations.detachedConfiguration(*refs)
+    mods.transitive = false
+    def gate = project.tasks.register('verifyColonyMods') {
+        doLast {
+            def receipt = []
+            def seen = new HashSet()
+            mods.resolvedConfiguration.resolvedArtifacts.each { artifact ->
+                def id = artifact.moduleVersion.id
+                def key = [id.group, id.name, id.version, artifact.classifier].findAll { it }.join(':')
+                def digest = MessageDigest.getInstance('SHA-256')
+                artifact.file.withInputStream { input ->
+                    byte[] buffer = new byte[65536]
+                    int n
+                    while ((n = input.read(buffer)) != -1) digest.update(buffer, 0, n)
+                }
+                def actual = digest.digest().encodeHex().toString()
+                if (!seen.add(key) || pins[key] != actual) {
+                    throw new GradleException("Unexpected mod artifact ${key} (${actual})")
+                }
+                receipt.add("${actual}  ${key}")
+            }
+            if (seen != pins.keySet()) throw new GradleException("Missing ${pins.keySet() - seen}")
+            def report = project.layout.buildDirectory.file('reports/ci-mods.sha256').get().asFile
+            report.parentFile.mkdirs()
+            report.text = receipt.sort().join('\n') + '\n'
+            println report.text
+        }
+    }
+    project.tasks.withType(JavaCompile).configureEach { dependsOn gate }
+}

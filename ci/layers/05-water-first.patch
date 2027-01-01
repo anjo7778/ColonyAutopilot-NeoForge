@@ -1,0 +1,73 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -731,32 +731,36 @@
+             int first=Math.floorMod(offsets[window],WINDOW_COLUMNS);
+             var center=hall.getID().offset(BANK_WINDOWS[window][0],0,BANK_WINDOWS[window][1]);
+             boolean local=false;
+-            if(window%2==0 && site.getInt(REJECTED_BANKS)>=3 && localFood(colony,hall,plots.size(),site.getInt(REJECTED_BANKS))){
++            // Nine windows means fixed parity can mask the same bank indefinitely.
++            String phaseKey="colonyautopilot:local_grain_alternate";
++            boolean phase=site.getBoolean(phaseKey);
++            if(window==BANK_WINDOWS.length-1)site.putBoolean(phaseKey,!phase);
++            if(LocalGrainPolicy.localTurn(window,phase) && site.getInt(REJECTED_BANKS)>=3 && localFood(colony,hall,plots.size(),site.getInt(REJECTED_BANKS))){
+                 int cursor=site.getInt(LOCAL_CURSOR);
+                 for(int n=0;n<64;n++){
+                     int cell=LocalGrainPolicy.cell(cursor,n);
+                     int x=hall.getID().getX()+LocalGrainPolicy.dx(cell),z=hall.getID().getZ()+LocalGrainPolicy.dz(cell);
+                     site.putInt(LOCAL_CURSOR,LocalGrainPolicy.cell(cell,1));
+                     if(!level.hasChunk(x>>4,z>>4))continue;
+                     var p=bankSurfaceSoil(level,x,z);
+                     if(!deferred(level,actor,p) && bankSoil(level,hall,p,plots,allowed,t->localSoil(level,hall,t))){
+                         soil=p;local=true;break;
+                     }
+                 }
+             }
+             for(int checked=0;soil==null && checked<WINDOW_COLUMNS;checked++){
+                 int cell=(first+checked)%WINDOW_COLUMNS;
+                 int x=center.getX()+cell/WINDOW_WIDTH-32,z=center.getZ()+cell%WINDOW_WIDTH-32;
+                 // No chunk is loaded by survey, and a coordinate outside the
+                 // existing finite walking domain is not a candidate.
+                 if(!level.hasChunk(x>>4,z>>4) || (long)(x-hall.getID().getX())*(x-hall.getID().getX())
+                     +(long)(z-hall.getID().getZ())*(z-hall.getID().getZ())>BANK_RANGE*BANK_RANGE
+                     || !DistrictPlanning.claimedAnchor(colony,level,new BlockPos(x,hall.getID().getY(),z))){continue;}
+                 var candidate=bankSurfaceSoil(level,x,z);
+                 if(deferred(level,actor,candidate) || !bankSoil(level,hall,candidate,plots,allowed,hydrated)){continue;}
+                 soil=candidate;offsets[window]=(cell+1)%WINDOW_COLUMNS;break;
+             }
+             site.putInt(BANK_WINDOW,(window+1)%BANK_WINDOWS.length);site.putIntArray(BANK_OFFSETS,offsets);rack.setChanged();
+             if(soil==null){return null;}
+             hint=new net.minecraft.nbt.CompoundTag();hint.putInt("colony",colony.getID());
+             hint.putBoolean("local",local);hint.putLong("hall",hall.getID().asLong());hint.putLong("soil",soil.asLong());saved.put(BANK_HINT,hint);
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/LocalGrainPolicy.java b/phase6/src/main/java/com/backwards/colonyautopilot/LocalGrainPolicy.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/LocalGrainPolicy.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/LocalGrainPolicy.java
+@@ -3,5 +3,9 @@
+ 
+ final class LocalGrainPolicy {
+     private LocalGrainPolicy() {}
++    static boolean localTurn(int window,boolean alternate) {
++        return (window%2==0) != alternate;
++    }
++
+     static boolean toolTrip(int hallLevel, boolean foodResponse, boolean reserveReplant) {
+         return hallLevel>0 && foodResponse && !reserveReplant;
+diff --git a/phase6/src/test/java/com/backwards/colonyautopilot/GrainWindowTest.java b/phase6/src/test/java/com/backwards/colonyautopilot/GrainWindowTest.java
+new file mode 100644
+--- /dev/null
++++ b/phase6/src/test/java/com/backwards/colonyautopilot/GrainWindowTest.java
+@@ -0,0 +1,14 @@
++// GPL-3.0
++package com.backwards.colonyautopilot;
++import org.junit.jupiter.api.Test;
++import static org.junit.jupiter.api.Assertions.*;
++
++class GrainWindowTest {
++    @Test void everyRegionGetsAWaterFirstSearchAcrossTwoPasses() {
++        for (int window=0;window<9;window++) {
++            assertNotEquals(LocalGrainPolicy.localTurn(window,false),LocalGrainPolicy.localTurn(window,true));
++        }
++        assertTrue(LocalGrainPolicy.localTurn(4,false));
++        assertFalse(LocalGrainPolicy.localTurn(4,true));
++    }
++}

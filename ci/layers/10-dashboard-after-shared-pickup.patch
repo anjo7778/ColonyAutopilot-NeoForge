@@ -1,0 +1,906 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/RecoveryText.java b/phase6/src/main/java/com/backwards/colonyautopilot/RecoveryText.java
+new file mode 100644
+--- /dev/null
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/RecoveryText.java
+@@ -0,0 +1,29 @@
++// GPL-3.0
++package com.backwards.colonyautopilot;
++
++import java.util.List;
++
++/** Small, plain-text, separately clipped fields. No planner work on the client. */
++final class RecoveryText {
++    private RecoveryText() {}
++    static String field(String s,int width) {
++        if(s==null || s.isEmpty())return "unavailable";
++        int n=Math.min(width,s.length());
++        if(n<s.length())n--;
++        if(n>0 && Character.isHighSurrogate(s.charAt(n-1)))n--;
++        String clean=s.substring(0,n).replaceAll("[\\p{Cc}\\p{Cf}§]"," ").strip();
++        return clean.isEmpty()?"unavailable":clean+(n<s.length()?"…":"");
++    }
++    static void card(List<String> rows,String area,String goal,String observed,String last,String next,String setting){
++        rows.add(area+" · "+field(goal,60)+" | "+field(observed,148));
++        rows.add(area+" · Last · "+field(last,70)+" | Next · "+field(next,64)+" | Setting · "+field(setting,52));
++    }
++    static String stock(String label,PickupStock.View v,int limit,long age){
++        if(v==null || !v.complete() || age<0 || age>1200)
++            return label+" · pickup evidence unavailable";
++        return label+" · pre-debit "+age+"t ago · Hall "+v.hall()+" · Warehouse "+v.warehouse()
++            +" · bags "+v.bags()+" (includes "+v.transit()+" in transit) · reserved "+v.reserved()
++            +(v.request()?" · pending request":"")+(v.minimum()?" · minimum held":"")
++            +" · spendable then "+v.spendable(limit);
++    }
++}
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/ReviewTicket.java b/phase6/src/main/java/com/backwards/colonyautopilot/ReviewTicket.java
+new file mode 100644
+--- /dev/null
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/ReviewTicket.java
+@@ -0,0 +1,21 @@
++// GPL-3.0
++package com.backwards.colonyautopilot;
++
++/** One live delivery per player/watch. Only a matching request consumes the delivery. */
++public final class ReviewTicket {
++    private final int nonce;
++    private final long revision,issued;
++    private boolean used;
++
++    public ReviewTicket(int nonce,long revision,long issued){
++        this.nonce=nonce;
++        this.revision=revision;
++        this.issued=issued;
++    }
++    public boolean take(String target,long tick,boolean sameColony,boolean editableOwner,boolean current){
++        if(used || !editableOwner || !sameColony || !current || tick<issued || tick-issued>=60
++            || !("review/"+nonce+"/"+revision).equals(target))return false;
++        used=true;
++        return true;
++    }
++}
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/DashboardReview.java b/phase6/src/main/java/com/backwards/colonyautopilot/DashboardReview.java
+new file mode 100644
+--- /dev/null
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/DashboardReview.java
+@@ -0,0 +1,167 @@
++// GPL-3.0
++package com.backwards.colonyautopilot;
++
++import com.backwards.colonyautopilot.api.MilitaryApi;
++import com.minecolonies.api.colony.ColonyState;
++import com.minecolonies.api.colony.IColony;
++import com.minecolonies.api.colony.buildings.HiringMode;
++import com.minecolonies.core.colony.buildings.modules.WorkerBuildingModule;
++import com.minecolonies.core.colony.buildings.workerbuildings.BuildingBuilder;
++import com.minecolonies.core.colony.buildings.workerbuildings.BuildingTownHall;
++import com.minecolonies.core.tileentities.TileEntityRack;
++import java.util.*;
++import net.minecraft.core.BlockPos;
++import net.minecraft.server.level.ServerLevel;
++import net.minecraft.server.level.ServerPlayer;
++import net.minecraft.world.item.Item;
++import net.minecraft.world.item.ItemStack;
++import net.minecraft.world.item.Items;
++
++/** Read-only review of a bounded founding shortage. Never a reservation, work assignment or authority grant. */
++public final class DashboardReview {
++    private DashboardReview(){}
++    private static final Map<IColony,Long> accepted=new WeakHashMap<>();
++    record Need(Item item,int order,BlockPos builder,BlockPos site,long missing){}
++    record State(UUID owner,BlockPos hall,String authority,boolean delegated,boolean partial,
++                 int hungry,int homeless,int paused,int manual,int cover,int orders,
++                 Set<UUID> idle,Need need,String hold){}
++
++    static String policy(boolean master,boolean strategy,boolean automatic,boolean growth,
++                         boolean procurement,boolean production,boolean spending){
++        if(!master)return "Autopilot master switch off";
++        if(!strategy)return "Strategy off";
++        if(!automatic)return "Strategy mode requires Auto";
++        if(!growth)return "Growth off";
++        if(!procurement)return "Hut procurement unavailable under current settings";
++        if(!production)return "Production planning off";
++        return spending?"":"Strategy spending denied";
++    }
++    static String policy(IColony c){
++        return policy(AutopilotConfig.masterOn(),GovernorSettings.enabled(c),
++            GovernorSettings.mode(c)==GovernorSettings.Mode.AUTO,AutopilotConfig.live(c,AutopilotConfig.GROWTH_ENABLED),
++            AutopilotConfig.hutProcurement(c),AutopilotConfig.productionPlanning(c),
++            GovernorSettings.permits(c,StrategicPolicy.Category.SPENDING));
++    }
++    static State observe(IColony c,ServerLevel level){
++        var citizens=c.getCitizenManager().getCitizens();
++        var buildings=c.getServerBuildingManager().getBuildings().values();
++        var orders=c.getWorkManager().getWorkOrders();
++        var hall=c.getServerBuildingManager().getTownHall();
++        String hold=policy(c);
++        boolean partial=citizens.size()>128 || buildings.size()>128 || orders.size()>128
++            || citizens.size()!=c.getCitizenManager().getCurrentCitizenCount();
++        int hungry=0,homeless=0,paused=0,manual=0,cover=0;
++        var idle=new HashSet<UUID>();
++        boolean auto=c.getSettings().getSetting(BuildingTownHall.AUTO_HIRING_MODE).getValue();
++        var assignments=WorkforceAssignments.observed(level);
++        for(var person:citizens.stream().limit(128).toList()){
++            if(person.getHomeBuilding()==null)homeless++;
++            if(!Double.isFinite(person.getSaturation()))partial=true;
++            if(person.getSaturation()<6)hungry++;
++            if(person.isChild())continue;
++            if(person.isPaused())paused++;
++            if(person.getJob()!=null && person.getJob().getWorkModule() instanceof WorkerBuildingModule job
++                && (job.getHiringMode()==HiringMode.MANUAL || job.getHiringMode()==HiringMode.DEFAULT && !auto))manual++;
++            if(assignments!=null){
++                var record=assignments.assignment(c.getID(),person.getUUID());
++                if(record.former()!=null && person.getWorkBuilding()!=null
++                    && person.getWorkBuilding().getID().equals(record.workplace()))cover++;
++                if(record.protectedJob())continue;
++            }
++            if(!person.isPaused() && !person.isAsleep() && person.getJob()==null && person.getWorkBuilding()==null
++                && person.getEntity().isPresent() && !CareerDirector.training(person))idle.add(person.getUUID());
++        }
++        Need need=hungry>0?new Need(Items.BREAD,-1,null,null,hungry):null;
++        // Only the first observed plain input of a current level-one order. No forecast or inferred bill.
++        int budget=512;
++        if(!partial && need==null)outer:for(var b:buildings){
++            if(!(b instanceof BuildingBuilder hut) || !hut.hasWorkOrder() || !level.isLoaded(hut.getID()))continue;
++            var order=hut.getWorkOrder();
++            if(order==null || order.getTargetLevel()!=1 || order.getLocation()==null
++                || c.getWorkManager().getWorkOrder(order.getID())!=order)continue;
++            if((budget-=hut.getNeededResources().size())<0){partial=true;break;}
++            for(var line:hut.getNeededResources().values()){
++                var stack=line.getItemStack();
++                long due=(long)line.getAmount()-line.getAvailable()-line.getAmountInDelivery();
++                if(due>0 && !stack.isEmpty() && SupplyAcquisitions.plain(stack)){
++                    need=new Need(stack.getItem(),order.getID(),hut.getID().immutable(),order.getLocation().immutable(),due);
++                    break outer;
++                }
++            }
++        }
++        var pos=hall==null?null:hall.getID().immutable();
++        if(hold.isEmpty()){
++            if(partial)hold="Incomplete census, orders or supply evidence";
++            else if(c.getState()!=ColonyState.ACTIVE || level.getServer().tickRateManager().isFrozen())hold="Colony inactive or simulation paused";
++            else if(EmergencyDirector.active(c,EmergencyDirector.Kind.DEFENSE)
++                 || EmergencyDirector.active(c,EmergencyDirector.Kind.MEDICAL))hold="Defense or medical response active";
++            else if(pos==null || !level.isLoaded(pos))hold="Town Hall unavailable";
++            else if(need==null)hold="No hungry resident or observed first-build deficit";
++            else if(idle.isEmpty())hold="No unassigned awake adult candidate";
++            else if(HutRecipeProcurement.hasParcel(c))hold="Builder parcel in transit";
++        }
++        return new State(c.getPermissions().getOwner(),pos,ProviderMilitary.selected(c),ProviderMilitary.authoritative(c),
++            partial,hungry,homeless,paused,manual,cover,orders.size(),Set.copyOf(idle),need,hold);
++    }
++
++    static String commitments(PickupStock.View v){
++        if(v==null || !v.complete())return "Stock or access evidence incomplete.";
++        if(v.reserved()!=0)return "Native stock reservation active.";
++        if(v.request())return "Matching request outstanding.";
++        if(v.minimum())return "Minimum stock protected.";
++        return v.transit()>0?"Matching cargo in transit.":"";
++    }
++    static boolean cooling(Long last,long now){return last!=null && now>=last && now-last<200;}
++    static String receipt(IColony c,long tick){
++        Long last=accepted.get(c);
++        return last!=null && tick>=last && tick-last<=1200?"Review queued "+(tick-last)+"t ago":"";
++    }
++
++    // The packet handler has resolved the exact colony, checked both hut permissions and consumed the live revision.
++    public static String request(IColony c,ServerPlayer player,com.backwards.colonyautopilot.net.LiveDashboardPayloads.Permit permit){
++        if(permit==null)return "A live owner dashboard is required.";
++        var shown=permit.consume(player,c);
++        if(shown==null)return "Supply review expired.";
++        if(!(c.getWorld() instanceof ServerLevel level) || !level.getServer().isSameThread()
++            || player.getServer()!=level.getServer() || !level.isLoaded(c.getCenter())
++            || !player.getUUID().equals(c.getPermissions().getOwner()))return "A current owner view is required.";
++        long tick=level.getServer().getTickCount();
++        if(cooling(accepted.get(c),tick))return "A review was already queued. Wait ten seconds.";
++        var previous=ColonyDashboard.reviewState(c,shown,level.getGameTime());
++        if(previous==null)return "View expired. Refresh before reviewing.";
++        var current=observe(c,level);
++        if(!current.hold().isEmpty())return current.hold();
++        if(!current.equals(previous))return "The colony changed. Review the new evidence.";
++        var hall=c.getServerBuildingManager().getTownHall();
++        var need=current.need();
++        if(hall==null || !(level.getBlockEntity(current.hall()) instanceof TileEntityRack rack))
++            return "Town Hall inventory unavailable.";
++        if(need.builder()!=null && (!level.isLoaded(need.site()) || DashboardSiteSettings.protectedBuilding(c,need.site())
++            || DashboardSiteSettings.protectedBuilding(c,need.builder())))return "Builder or site protected or unavailable.";
++        // Only idle actors. Never select a paused worker, transfer an incumbent or infer permission from a forecast.
++        boolean free=false;
++        String reason="No uncommitted adult cleared for economic work.";
++        for(var person:c.getCitizenManager().getCitizens()){
++            if(!current.idle().contains(person.getUUID()) || person.getJob()!=null || person.getWorkBuilding()!=null
++                || WorkforceAssignments.get(level).assignment(c.getID(),person.getUUID()).protectedJob())continue;
++            var actor=person.getEntity().orElse(null);
++            if(actor==null || !PickupStock.current(c,level,actor))continue;
++            String veto=ProviderMilitary.changeHold(person,MilitaryApi.CitizenOperation.ECONOMIC_WORK,null,current.hall());
++            if(veto==null && need.builder()!=null)
++                veto=ProviderMilitary.changeHold(person,MilitaryApi.CitizenOperation.ECONOMIC_WORK,null,need.builder());
++            if(veto!=null){reason="Military hold · "+RecoveryText.field(veto,120);continue;}
++            free=true;
++            break;
++        }
++        if(!free)return reason;
++        var view=PickupStock.inspect(c,level,hall,rack,new ItemStack(need.item()));
++        String locked=commitments(view);
++        if(!locked.isEmpty())return locked;
++        if(!HutRecipeProcurement.queueSupplyReview(c,level))return "Production is unavailable.";
++        accepted.put(c,tick);
++        GrowthDirector.recheckSupplies(c);
++        ColonyDashboard.invalidate(c);
++        ColonyJournal.recordPlayerDecision(c,"Owner requested a supply review");
++        return "Queued a supply review. Existing orders, jobs and settings remain in effect.";
++    }
++}
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/RecoveryPanel.java b/phase6/src/main/java/com/backwards/colonyautopilot/RecoveryPanel.java
+new file mode 100644
+--- /dev/null
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/RecoveryPanel.java
+@@ -0,0 +1,124 @@
++// GPL-3.0
++package com.backwards.colonyautopilot;
++
++import com.backwards.colonyautopilot.api.MilitaryApi;
++import com.minecolonies.api.colony.IColony;
++import com.minecolonies.core.colony.buildings.workerbuildings.BuildingBuilder;
++import com.minecolonies.core.tileentities.TileEntityRack;
++import java.util.*;
++import net.minecraft.core.registries.BuiltInRegistries;
++import net.minecraft.server.level.ServerLevel;
++import net.minecraft.world.item.ItemStack;
++import net.minecraft.world.item.Items;
++import static com.backwards.colonyautopilot.RecoveryText.card;
++
++/** Appends two sections to the existing cached observation. Never probe routes, inventories or sites here. */
++final class RecoveryPanel {
++    private RecoveryPanel(){}
++    private record Sample(long tick,String name,PickupStock.View stock,int limit){}
++    private static final Map<IColony,Sample[]> samples=new WeakHashMap<>();
++
++    private record Study(long tick,String delivery){}
++    private static final Map<IColony,Study> studiesSeen=new WeakHashMap<>();
++    static void research(IColony c,String delivery){
++        if(c.getWorld() instanceof ServerLevel level && level.getServer().isSameThread() && delivery!=null)
++            studiesSeen.put(c,new Study(level.getGameTime(),RecoveryText.field(delivery,64)));
++    }
++    static void remember(IColony c,long tick,ItemStack unit,boolean builder,PickupStock.View stock,int limit){
++        int index=builder?2:unit.is(Items.BREAD)?0:unit.is(Items.WHEAT_SEEDS)?1:-1;
++        if(index<0)return;
++        String name=builder?"Build "+RecoveryText.field(BuiltInRegistries.ITEM.getKey(unit.getItem()).getPath(),24)
++            :index==0?"Bread":"Wheat seeds";
++        samples.computeIfAbsent(c,key->new Sample[3])[index]=new Sample(tick,name,stock,limit);
++    }
++    private static String sample(IColony c,int index,long now){
++        var list=samples.get(c);
++        var s=list==null?null:list[index];
++        return s==null?List.of("Bread","Wheat seeds","First build").get(index)+" · pickup evidence unavailable"
++            :RecoveryText.stock(s.name(),s.stock(),s.limit(),now-s.tick());
++    }
++    private static String setting(IColony c,StrategicPolicy.Category category,String disabled){
++        if(!AutopilotConfig.masterOn())return "Autopilot off";
++        if(!disabled.isEmpty())return disabled;
++        if(!GovernorSettings.enabled(c))return "Strategy off";
++        if(GovernorSettings.mode(c)!=GovernorSettings.Mode.AUTO)return "Strategy outside Auto";
++        return GovernorSettings.permits(c,category)?"No policy hold observed":category.name()+" denied";
++    }
++    private static String first(String... values){
++        for(String s:values)if(s!=null && !s.isBlank())return s;
++        return "unavailable";
++    }
++    static List<ColonyDashboard.Section> sections(ColonyDashboard.Observation d,ServerLevel level,DashboardReview.State s){
++        var c=d.colony();
++        long now=level.getGameTime();
++        var supplies=new ArrayList<String>();
++        var people=new ArrayList<String>();
++        String incomplete=s.partial()?"Partial evidence · ":"";
++        String gate=s.hold().isEmpty()?"Live access, authority and commitments checked on click":s.hold();
++        String receipt=DashboardReview.receipt(c,level.getServer().getTickCount());
++        supplies.add("Fix Automatically · owner supply review only · "+gate+(receipt.isEmpty()?"":" · "+receipt));
++        var hall=c.getServerBuildingManager().getTownHall();
++        String attempt="",pickup="",rejection="";
++        if(hall!=null && level.isLoaded(hall.getID()) && level.getBlockEntity(hall.getID()) instanceof TileEntityRack rack){
++            pickup=RecoveryPickup.status(MealClock.state(rack),now).replace(" · Last alternate pickup — ","Alternate pickup · ");
++            attempt=FoundingFood.lastAttempt(level,hall);
++            rejection=FoodSiteHistory.previous(rack.getPersistentData(),c.getID(),c.getCenter().asLong(),
++                level.dimension().location().toString(),now);
++        }
++        long producers=d.buildings().stream().limit(128).filter(AdaptiveDevelopment::staffedFoodSource).count();
++        String foodPolicy=DashboardReview.policy(c);
++        card(supplies,"Food",s.hungry()>0?"Feed hungry residents":"Maintain a food supply",
++            incomplete+s.hungry()+" below 6 saturation · "+producers+" staffed food sources"
++            +(s.hungry()==0?" · shortage evidence unavailable":""),
++            first(pickup,attempt),s.hungry()>0?"Inspect paid meals and staffed food huts":"Check harvest and consumption",
++            first(foodPolicy,"No supply policy hold"));
++        var order=d.orders().stream().limit(128).findFirst().orElse(null);
++        String detail=order==null?"No open work orders":ColonyDashboard.orderDetail(c,order);
++        String builder=d.buildings().stream().limit(128).filter(BuildingBuilder.class::isInstance)
++            .map(BuildingBuilder.class::cast).limit(8).map(b->BuilderRecovery.status(level,b))
++            .filter(t->t.contains("Last alternate pickup")).map(t->t.substring(t.indexOf("Last alternate pickup")))
++            .findFirst().orElse("");
++        var need=s.need();
++        boolean input=need!=null && need.builder()!=null;
++        if(input)detail="Order #"+need.order()+" short "+need.missing()+" "+BuiltInRegistries.ITEM.getKey(need.item());
++        card(supplies,"Construction",input?"Supply first build":order==null?"Find a safe site":"Advance order #"+order.getID(),
++            incomplete+detail,first(builder,rejection,CoordinatedSites.lastReport(c)),
++            order==null?"Review safe alternatives and protected sites":"Inspect Builder requests and delivery",
++            first(foodPolicy,setting(c,order==null?StrategicPolicy.Category.PLACEMENT:StrategicPolicy.Category.SPENDING,"")));
++        supplies.add(sample(c,0,now));
++        supplies.add(sample(c,1,now));
++        supplies.add(sample(c,2,now));
++
++        card(people,"Housing","House residents",incomplete+s.homeless()+" without a home"
++            +(s.homeless()==0?" · relocation blocker unavailable":""),
++            d.planning()==null?null:d.planning().lastHousingAction(c),"Inspect free beds and native home assignments",
++            setting(c,StrategicPolicy.Category.HOUSING,AutopilotConfig.get(c,AutopilotConfig.HOUSING_ENABLED)?"":"Smart Housing off"));
++        var forecast=d.planning()==null?null:d.planning().strategyWorkforce(c);
++        String workforce=!WorkforceDirector.enabled(c)?"Smart Workforce off":
++            !AutopilotConfig.get(c,AutopilotConfig.JOB_REASSIGNMENT)?"Job transfers off":"";
++        card(people,"Workforce","Staff essential vacancies",
++            incomplete+(forecast==null?"Vacancy forecast unavailable":forecast.vacancies()+" essential vacancies")
++            +" · "+s.idle().size()+" awake idle candidates · "+s.manual()+" manual jobs · "+s.paused()+" paused",
++            s.cover()>0?s.cover()+" recorded temporary assignments":d.planning()==null?null:d.planning().lastStaffAction(c),
++            "Inspect native hiring and protected jobs",setting(c,StrategicPolicy.Category.EMPLOYMENT,workforce));
++        var focus=d.focus().stream().limit(32).filter(f->f.decision().action() instanceof ResearchPlanning.Study)
++            .findFirst().orElse(null);
++        var studies=c.getResearchManager().getResearchTree().getResearchInProgress().size();
++        String supply=d.planning()==null?null:d.planning().researchSupplyStatus(c);
++        var study=studiesSeen.get(c);
++        String researchLast=study!=null && now>=study.tick() && now-study.tick()<=24000
++            ?"Supply review · "+study.delivery():null;
++        card(people,"Research",focus==null?"Advance University studies":focus.goal(),
++            studies+" active · "+first(supply,focus==null?null:focus.decision().reason(),"Blocker unavailable"),
++            researchLast,"Inspect University inputs and prerequisites",
++            setting(c,StrategicPolicy.Category.RESEARCH,AutopilotConfig.get(c,AutopilotConfig.AUTO_RESEARCH)?"":"Auto research off"));
++        var defense=d.defense();
++        String authority=!s.delegated()?"Native authority":ProviderMilitary.snapshot(c).filter(MilitaryApi.Snapshot::complete).isEmpty()
++            ?"Military authority unavailable":"Authority "+RecoveryText.field(s.authority(),32);
++        String situation=defense.raidActive()?"Active raid":defense.surveyed()?defense.exposedSites()+" sites outside coverage":"Coverage unavailable";
++        card(people,"Military",defense.raidActive()?"Defend during raid":"Maintain guard coverage",situation+" · "+authority,
++            ColonyJournal.lastDefenseRecovery(c,now),"Review guard coverage with the current authority",
++            setting(c,StrategicPolicy.Category.DEFENSE,AutopilotConfig.get(c,AutopilotConfig.EMERGENCY_ENABLED)?"":"Emergency management off"));
++        return List.of(new ColonyDashboard.Section("Supply recovery",supplies),new ColonyDashboard.Section("Colony recovery",people));
++    }
++}
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/PickupStock.java b/phase6/src/main/java/com/backwards/colonyautopilot/PickupStock.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/PickupStock.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/PickupStock.java
+@@ -248,6 +248,8 @@
+             || ProviderMilitary.changeHold(actor.getCitizenData(),MilitaryApi.CitizenOperation.ECONOMIC_WORK,null,rack.getBlockPos())!=null)
+             return false;
+         View view=inspect(colony,level,source,rack,unit,intended);
++        RecoveryPanel.remember(colony,level.getGameTime(),unit,intended!=null,view,
++            expectedWarehouse>=0 && view.warehouse()!=expectedWarehouse?0:limit);
+         return (expectedWarehouse<0 || view.warehouse()==expectedWarehouse)
+             && unit.getCount()>0 && view.spendable(limit)>=unit.getCount();
+     }
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoodSiteHistory.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoodSiteHistory.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoodSiteHistory.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoodSiteHistory.java
+@@ -106,6 +106,32 @@
+             return new Evidence(Cause.valueOf(row.getString("reason")),row.getLong("point"),row.getString("state"));
+         }catch(IllegalArgumentException bad){return null;}
+     }
++    /** Historical display only. Never renew a rejection or advance the cursor from a read. */
++    static String previous(CompoundTag hall,int colony,long center,String dimension,long now){
++        var root=hall.getCompound(KEY);
++        if(root.getInt("format")!=FORMAT || root.size()>5)return "";
++        long newest=-1;
++        String result="";
++        for(String slot:List.of("farm0","farm1","fisher0","fisher1")){
++            var lane=root.getCompound(slot);
++            var id=lane.getCompound("id");
++            var rows=lane.getCompound("rows");
++            if(!validTime(lane,now) || rows.size()>ROWS || id.getInt("colony")!=colony
++                || id.getLong("center")!=center || !dimension.equals(id.getString("dimension")))continue;
++            for(String k:rows.getAllKeys()){
++                var row=rows.getCompound(k);
++                long tick=row.getLong("tick"),anchor=row.getLong("anchor");
++                String face=row.getString("facing");
++                if(tick<=newest || !validTime(row,now) || !k.equals(key(anchor,face)))continue;
++                var evidence=read(row,anchor,face);
++                if(evidence==null)continue;
++                newest=tick;
++                result=(slot.startsWith("farm")?"Farm":"Fisher")+" rejected for "+evidence.cause()
++                    +" at "+net.minecraft.core.BlockPos.of(anchor).toShortString()+" "+face+" ("+(now-tick)+"t ago)";
++            }
++        }
++        return result;
++    }
+     Evidence recent(long anchor,String facing){
+         var row=rows.getCompound(key(anchor,facing));
+         if(!validTime(row,now) || now==row.getLong("tick") || now-row.getLong("tick")>=row.getInt("delay"))return null;
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/HousingDirector.java b/phase6/src/main/java/com/backwards/colonyautopilot/HousingDirector.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/HousingDirector.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/HousingDirector.java
+@@ -362,7 +362,12 @@
+     }
+ 
+-    List<String> status(final IColony colony)
++    String lastHousingAction(IColony c){
++        var review=reviews.get(ColonyAutopilot.colonyKey(c));
++        return review==null?null:review.lastAction;
++    }
++
++    List<String> status(final IColony colony)
+     {
+         if (!enabled(colony))
+         {
+             return List.of("Smart Housing is off");
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/WorkforceDirector.java b/phase6/src/main/java/com/backwards/colonyautopilot/WorkforceDirector.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/WorkforceDirector.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/WorkforceDirector.java
+@@ -769,6 +769,12 @@
+     }
+ 
+-    List<String> status(final IColony colony)
++    String lastStaffAction(IColony c){
++        return reports.getOrDefault(ColonyAutopilot.colonyKey(c),List.of()).stream().limit(24)
++            .filter(line->line.startsWith("Food cover ended") || line.startsWith("Assigned ")).findFirst().orElse(null);
++    }
++    String lastHousingAction(IColony c){return housing.lastHousingAction(c);}
++
++    List<String> status(final IColony colony)
+     {
+         final List<String> lines = new ArrayList<>();
+         if (enabled(colony))
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/WorkforceAssignments.java b/phase6/src/main/java/com/backwards/colonyautopilot/WorkforceAssignments.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/WorkforceAssignments.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/WorkforceAssignments.java
+@@ -26,7 +26,12 @@
+     static WorkforceAssignments get(final ServerLevel level)
+     {
+         return level.getDataStorage().computeIfAbsent(new Factory<>(WorkforceAssignments::new, WorkforceAssignments::load, null),
+           "colonyautopilot_workforce");
+     }
++
++    static WorkforceAssignments observed(ServerLevel level){
++        return level.getDataStorage().get(new Factory<>(WorkforceAssignments::new, WorkforceAssignments::load, null),
++            "colonyautopilot_workforce");
++    }
+ 
+     Assignment assignment(final int colony, final UUID citizen)
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/ColonyPlanning.java b/phase6/src/main/java/com/backwards/colonyautopilot/ColonyPlanning.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/ColonyPlanning.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/ColonyPlanning.java
+@@ -124,6 +124,9 @@
+     List<String> workforceStatus(final IColony colony)
+     {
+         return workforce == null ? List.of() : workforce.status(colony);
+     }
++
++    String lastStaffAction(IColony c){return workforce==null?null:workforce.lastStaffAction(c);}
++    String lastHousingAction(IColony c){return workforce==null?null:workforce.lastHousingAction(c);}
+ 
+     DistrictPlanning.Snapshot districts(final IColony colony)
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/ColonyJournal.java b/phase6/src/main/java/com/backwards/colonyautopilot/ColonyJournal.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/ColonyJournal.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/ColonyJournal.java
+@@ -101,6 +101,16 @@
+         return level.getDataStorage().get(FACTORY, FILE);
+     }
+ 
++    static String lastDefenseRecovery(IColony colony,long now){
++        if(!(colony.getWorld() instanceof ServerLevel level))return null;
++        var journal=find(level);
++        if(journal==null)return null;
++        return journal.entries(colony.getID()).stream().limit(HISTORY_LIMIT)
++            .filter(e->e.event()==Event.RECOVERY && e.tick()<=now && e.text().startsWith("Defense emergency cleared"))
++            .max(java.util.Comparator.comparingLong(Entry::tick))
++            .map(e->"Day "+(1+e.tick()/24000)+" · "+e.text()).orElse(null);
++    }
++
+     public static List<String> history(final IColony colony)
+     {
+         if (!(colony.getWorld() instanceof ServerLevel level))
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/ResearchDirector.java b/phase6/src/main/java/com/backwards/colonyautopilot/ResearchDirector.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/ResearchDirector.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/ResearchDirector.java
+@@ -635,5 +635,6 @@
+             final String delivery = bench != null ? bench : choice.supply().deferred() ? "existing native requests retained" : ResearchSupplyRequests.update(
+               colony, choice.university(), choice.research(), choice.demand().cost(), choice.supply().request());
+             final String name = MutableComponent.create(choice.research().getName()).getString();
++            RecoveryPanel.research(colony,delivery);
+             supplyWaiting.put(key, choice.wanted().priority().label + " · " + name + " · " + choice.wanted().reason()
+               + " → " + choice.demand().shortage() + " · " + delivery
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/ColonyDashboard.java b/phase6/src/main/java/com/backwards/colonyautopilot/ColonyDashboard.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/ColonyDashboard.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/ColonyDashboard.java
+@@ -32,5 +32,5 @@
+ public final class ColonyDashboard
+ {
+-    public static final int SECTION_LIMIT = 6;
++    public static final int SECTION_LIMIT = 8;
+     public static final int LINE_LIMIT = 8;
+     public static final int MARKER_LIMIT = 184;
+@@ -78,6 +78,12 @@
+     }
+ 
+-    private record Cached(long sampledAt, Snapshot view) {}
++    private record Cached(long sampledAt, Snapshot view, DashboardReview.State state) {}
++
++    static DashboardReview.State reviewState(IColony colony,Snapshot shown,long now){
++        var entry=CACHE.get(colony);
++        return entry==null || entry.view()!=shown || now<entry.sampledAt() || now-entry.sampledAt()>=100
++            || !shown.origin().equals(colony.getCenter())?null:entry.state();
++    }
+     private record Summary(long sampledAt, List<String> lines) {}
+ 
+     private ColonyDashboard() {}
+@@ -113,9 +119,13 @@
+         {
+             final Observation data = observation(colony, true);
+-            final var snapshot = new Snapshot(colony.getCenter(), sections(data), markers(data, level));
+-            CACHE.put(colony, new Cached(now, snapshot));
++            final var original=sections(data);
++            final var state=DashboardReview.observe(colony,level);
++            final var expanded=new ArrayList<>(original);
++            expanded.addAll(RecoveryPanel.sections(data,level,state));
++            final var snapshot = new Snapshot(colony.getCenter(), expanded, markers(data, level));
++            CACHE.put(colony, new Cached(now, snapshot,state));
+             LedgerFreshness.record(colony, now, data.economy(), data.logistics(), data.production(), data.settlement(), data.defense());
+-            SUMMARIES.put(colony, new Summary(now, sectionHeadings(snapshot.sections())));
++            SUMMARIES.put(colony, new Summary(now, sectionHeadings(original)));
+             return snapshot;
+         }
+     }
+@@ -175,5 +185,5 @@
+     }
+ 
+-    private record Observation(IColony colony, GrowthDirector growth, ColonyPlanning planning, ColonyEconomy economy,
++    record Observation(IColony colony, GrowthDirector growth, ColonyPlanning planning, ColonyEconomy economy,
+                                Collection<IBuilding> buildings, Collection<IServerWorkOrder> orders, List<ResearchPlanning.Focus> focus,
+                                ColonyLogistics.Snapshot logistics, StrategicForecast.Economy production,
+@@ -801,5 +811,5 @@
+     }
+ 
+-    private static String orderDetail(final IColony colony, final IServerWorkOrder order)
++    static String orderDetail(final IColony colony, final IServerWorkOrder order)
+     {
+         String detail = "Order #" + order.getID() + " · " + readable(order.getWorkOrderType().name()) + " at " + order.getLocation().toShortString();
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/DashboardControls.java b/phase6/src/main/java/com/backwards/colonyautopilot/DashboardControls.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/DashboardControls.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/DashboardControls.java
+@@ -61,20 +61,7 @@
+     public static String changeProposal(final IColony colony, final String verb, final String target, final String actor)
+     {
+         if(verb.equals("fix_automatically")){
+-            if(!target.equals("construction") || !(colony.getWorld() instanceof ServerLevel level)
+-                || !level.isLoaded(colony.getCenter()))return "Select a loaded colony.";
+-            if(!GovernorSettings.enabled(colony) || GovernorSettings.mode(colony)!=GovernorSettings.Mode.AUTO)
+-                return "Enable automatic strategy to queue recovery.";
+-            if(!AutopilotConfig.live(colony,AutopilotConfig.GROWTH_ENABLED) || !AutopilotConfig.hutProcurement(colony)
+-                || !AutopilotConfig.productionPlanning(colony) || !GovernorSettings.permits(colony,StrategicPolicy.Category.SPENDING))
+-                return "Check Growth, hut procurement, Production and spending permissions.";
+-            if(EmergencyDirector.active(colony,EmergencyDirector.Kind.DEFENSE) || EmergencyDirector.active(colony,EmergencyDirector.Kind.MEDICAL))
+-                return "Wait for the active defense or medical response.";
+-            if(!HutRecipeProcurement.queueSupplyReview(colony,level))return "Production is unavailable.";
+-            GrowthDirector.recheckSupplies(colony);
+-            ColonyDashboard.invalidate(colony);
+-            ColonyJournal.recordPlayerDecision(colony,actor+" · requested a construction supply review");
+-            return "Queued construction planning and supply recovery. Existing orders and settings remain in effect.";
++            return "Use a fresh live owner dashboard for a supply review.";
+         }
+         if (verb.equals("protect_area") || verb.equals("pin_road") || verb.equals("unpin_road"))
+         {
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/net/DashboardPayloads.java b/phase6/src/main/java/com/backwards/colonyautopilot/net/DashboardPayloads.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/net/DashboardPayloads.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/net/DashboardPayloads.java
+@@ -219,6 +219,8 @@
+         final boolean mayEdit = SettingsPayloads.mayEdit(colony, player);
+         final String feedback = action == null ? "" : mayEdit
+-          ? DashboardControls.changeProposal(colony, action.action(), action.target(), player.getGameProfile().getName())
++          ? action.action().equals("fix_automatically")
++              ? LiveDashboardPayloads.review(player,id,colony,action)
++              : DashboardControls.changeProposal(colony, action.action(), action.target(), player.getGameProfile().getName())
+           : "Manage Huts permission is required to change a proposal.";
+         return new DashboardSnapshot(id, true, mayEdit, ColonyDashboard.capture(colony), DashboardControls.proposals(colony),
+           DashboardControls.history(colony), feedback);
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/net/LiveDashboardPayloads.java b/phase6/src/main/java/com/backwards/colonyautopilot/net/LiveDashboardPayloads.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/net/LiveDashboardPayloads.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/net/LiveDashboardPayloads.java
+@@ -62,8 +62,44 @@
+         long seenChange = -1;
+         long sent = -RECONCILE;
+         long lastRefresh = -RECONCILE;
++        com.backwards.colonyautopilot.ReviewTicket ticket;
++        ColonyDashboard.Snapshot shown;
++
++        void delivered(Revision update,long now){
++            shown=update.snapshot().allowed() && update.snapshot().canEdit()
++                && update.nonce()==nonce && update.snapshot().colony().equals(colony)?update.snapshot().data():null;
++            ticket=shown==null?null:new com.backwards.colonyautopilot.ReviewTicket(nonce,update.sequence(),now);
++        }
+ 
+         Watch(final ColonyId colony, final int nonce) { this.colony = colony; this.nonce = nonce; }
+     }
++
++    /** Only minted by the authorized packet path and consumed synchronously. */
++    public static final class Permit {
++        private final ServerPlayer player;
++        private final IColony colony;
++        private ColonyDashboard.Snapshot shown;
++        private Permit(ServerPlayer p,IColony c,ColonyDashboard.Snapshot s){player=p;colony=c;shown=s;}
++        public ColonyDashboard.Snapshot consume(ServerPlayer p,IColony c){
++            var result=shown;
++            shown=null;
++            return p==player && c==colony?result:null;
++        }
++    }
++
++    static String review(ServerPlayer player,ColonyId id,IColony colony,DashboardPayloads.DashboardAction action){
++        var server=player.getServer();
++        if(server==null || !server.isSameThread() || player.hasDisconnected()
++            || !SettingsPayloads.mayLook(colony,player) || !SettingsPayloads.mayEdit(colony,player)
++            || !player.getUUID().equals(colony.getPermissions().getOwner()))return "Only the current owner can request a review.";
++        var w=watches.get(player);
++        long now=server.getTickCount();
++        if(w==null || w.ticket==null || w.shown==null || !w.ticket.take(action.target(),now,
++            w.colony.equals(id) && id.equals(action.colony()) && SettingsPayloads.resolve(id,player)==colony,
++            player.getUUID().equals(colony.getPermissions().getOwner()),
++            now<w.leaseEnd && !dirty.contains(id) && w.seenChange==changes.getOrDefault(id,0L)))
++            return "Review expired or already used. Refresh the live dashboard.";
++        return com.backwards.colonyautopilot.DashboardReview.request(colony,player,new Permit(player,colony,w.shown));
++    }
+ 
+     public record WatchRequest(ColonyId colony, int nonce, boolean watching) implements CustomPacketPayload
+@@ -216,6 +252,7 @@
+             {
+                 final var update = observe(player, watch.colony, watch.nonce, ++revision, player.connection.hasChannel(ObservedRevision.TYPE));
+                 send(player, update);
++                watch.delivered(update,now);
+                 entries.remove();
+                 if (update.snapshot().allowed()) { served.add(Map.entry(player, watch)); }
+             }
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/client/DashboardScreen.java b/phase6/src/main/java/com/backwards/colonyautopilot/client/DashboardScreen.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/client/DashboardScreen.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/client/DashboardScreen.java
+@@ -519,19 +519,21 @@
+         }
+         boolean found = false;
+         for (final Section section : snapshot.data().sections())
+         {
+-            if (compact && !section.title().equals("Strategy") && !section.title().equals("Construction")) { continue; }
++            boolean recovery=section.title().equals("Supply recovery") || section.title().equals("Colony recovery");
++            if (compact && !recovery && !section.title().equals("Strategy") && !section.title().equals("Construction")) { continue; }
+             final var facts = section.lines().stream().filter(line -> matches(search, section.title(), line)).toList();
+             if (facts.isEmpty()) { continue; }
+             found = true;
+             rows.add(Component.empty());
+             rows.add(Component.literal(section.title()).withStyle(ChatFormatting.AQUA, ChatFormatting.BOLD));
+-            facts.stream().limit(compact ? 1 : facts.size()).forEach(line -> rows.add(Component.literal(line)));
++            facts.stream().limit(compact && !recovery ? 1 : facts.size()).forEach(line -> rows.add(Component.literal(line)));
+         }
+         if (!found && !search.isBlank()) { rows.add(label("no_matches")); }
+         text("overview", top, fullBodyHeight - 23, label("overview"), rows);
+         rowButton("fix_automatically",Component.translatableWithFallback(KEY+"fix_automatically","Fix Automatically"),1,2,
+-          top+fullBodyHeight-BUTTON_HEIGHT,()->act("fix_automatically","construction")).active=canEdit();
++          top+fullBodyHeight-BUTTON_HEIGHT,()->act("fix_automatically","review/"+watchNonce+"/"+revision))
++          .active=canEdit() && hasLiveChannel() && revision>=0 && !waitingForAction;
+         rowButton("overview_detail", label(detailedOverview ? "show_summary" : "show_details"), 0, 2,
+           top + fullBodyHeight - BUTTON_HEIGHT, () -> { detailedOverview = !detailedOverview; rebuild(); }).active = search.isBlank();
+     }
+diff --git a/phase6/src/test/java/com/backwards/colonyautopilot/DashboardReviewTest.java b/phase6/src/test/java/com/backwards/colonyautopilot/DashboardReviewTest.java
+new file mode 100644
+--- /dev/null
++++ b/phase6/src/test/java/com/backwards/colonyautopilot/DashboardReviewTest.java
+@@ -0,0 +1,87 @@
++// GPL-3.0
++package com.backwards.colonyautopilot;
++
++import java.util.ArrayList;
++import java.util.List;
++import org.junit.jupiter.api.Test;
++import static org.junit.jupiter.api.Assertions.*;
++
++class DashboardReviewTest {
++    @Test void incompleteEvidenceCannotAdvertiseOrReleaseStock(){
++        var partial=new PickupStock.View(11,19,4,3,0,false,false,false,11);
++        for(long age:new long[]{-1,0,1201}){
++            String row=RecoveryText.stock("Bread",partial,11,age);
++            assertTrue(row.contains("unavailable"));
++            assertFalse(row.contains("spendable"));
++        }
++        assertFalse(DashboardReview.commitments(partial).isEmpty());
++        assertFalse(DashboardReview.commitments(null).isEmpty());
++        assertEquals("unavailable",RecoveryText.field(null,30));
++        assertEquals("unavailable",RecoveryText.field("\n\t",30));
++    }
++
++    @Test void historicalQuoteDoesNotIncludeCarriedReservedOrProtectedGoods(){
++        var ready=new PickupStock.View(8,16,7,0,0,false,false,true,8);
++        assertEquals("",DashboardReview.commitments(ready));
++        assertTrue(RecoveryText.stock("Bread",ready,3,1200).contains("spendable then 3"));
++        assertTrue(RecoveryText.stock("Bread",ready,3,1201).contains("unavailable"));
++        assertTrue(RecoveryText.stock("Bread",ready,3,-1).contains("unavailable"));
++        for(var held:List.of(new PickupStock.View(8,16,7,2,4,false,false,true,8),
++            new PickupStock.View(8,16,7,2,0,true,false,true,8),
++            new PickupStock.View(8,16,7,2,0,false,true,true,8))){
++            var text=RecoveryText.stock("Bread",held,8,1);
++            assertTrue(text.contains("bags 7 (includes 2 in transit)"));
++            assertTrue(text.contains("reserved "+held.reserved()));
++            assertTrue(text.contains("spendable then 0"));
++            assertFalse(DashboardReview.commitments(held).isEmpty());
++        }
++        assertTrue(DashboardReview.commitments(new PickupStock.View(8,16,7,2,0,false,false,true,8)).contains("transit"));
++    }
++
++    @Test void disabledSettingsProduceSpecificHolds(){
++        assertEquals("",DashboardReview.policy(true,true,true,true,true,true,true));
++        String[] labels={"master","Strategy off","Auto","Growth","procurement","Production","spending"};
++        for(int i=0;i<labels.length;i++){
++            String reason=DashboardReview.policy(i!=0,i!=1,i!=2,i!=3,i!=4,i!=5,i!=6);
++            assertTrue(reason.contains(labels[i]),reason);
++        }
++    }
++
++    @Test void wrongOwnerWrongColonyWrongRevisionAndDirtyStateAreRejected(){
++        var ticket=new ReviewTicket(12,70,200);
++        String key="review/12/70";
++        assertFalse(ticket.take(key,201,true,false,true));
++        assertFalse(ticket.take(key,201,false,true,true));
++        assertFalse(ticket.take(key,201,true,true,false));
++        assertFalse(ticket.take("construction",201,true,true,true));
++        assertFalse(ticket.take("review/12/69",201,true,true,true));
++        assertFalse(ticket.take("review/11/70",201,true,true,true));
++        assertFalse(ticket.take(key,199,true,true,true));
++        assertTrue(ticket.take(key,259,true,true,true));
++        assertFalse(ticket.take(key,259,true,true,true));
++        assertFalse(new ReviewTicket(12,70,200).take(key,260,true,true,true));
++        assertFalse(DashboardReview.cooling(null,405));
++        assertTrue(DashboardReview.cooling(405L,604));
++        assertFalse(DashboardReview.cooling(405L,605));
++    }
++
++    @Test void separateFieldLimitsKeepNextStepAndSettingVisible(){
++        String longText="\n"+"🍞".repeat(600);
++        var lines=new ArrayList<String>();
++        for(String area:List.of("Construction","Workforce","Military","Research"))
++            RecoveryText.card(lines,area,longText,longText,longText,longText,"No spending "+longText);
++        var section=new ColonyDashboard.Section("Colony recovery",lines);
++        assertEquals(8,section.lines().size());
++        assertEquals(lines,section.lines());
++        for(int i=0;i<lines.size();i++){
++            String line=lines.get(i);
++            assertTrue(line.length()<=ColonyDashboard.TEXT_LIMIT);
++            assertFalse(line.contains("\n"));
++            assertTrue(line.codePoints().noneMatch(cp->cp>=0xd800 && cp<=0xdfff));
++            if(i%2==1){
++                assertTrue(line.contains("Next · "));
++                assertTrue(line.contains("Setting · No spending"));
++            }
++        }
++    }
++}
+diff --git a/phase6/src/gameTest/java/fixture/NativeDashboardGameTests.java b/phase6/src/gameTest/java/fixture/NativeDashboardGameTests.java
+--- a/phase6/src/gameTest/java/fixture/NativeDashboardGameTests.java
++++ b/phase6/src/gameTest/java/fixture/NativeDashboardGameTests.java
+@@ -114,4 +114,16 @@
+             test.assertTrue(construction.contains("Order #" + order.getID()) && construction.contains("target level 2"),
+               "Unexpected native construction: " + construction);
++            final var supply=section(view,"Supply recovery");
++            final var people=section(view,"Colony recovery");
++            test.assertTrue(supply.contains("Food · ") && supply.contains("Construction · ")
++                && supply.contains("pickup evidence unavailable") && supply.contains("Strategy mode requires Auto"),
++                "Missing supply evidence or advisory hold");
++            for(String category:List.of("Workforce","Housing","Research","Military"))
++                test.assertTrue(people.contains(category+" · Last · ") && people.contains(" | Next · ")
++                    && people.contains(" | Setting · "),"Incomplete recovery information");
++            test.assertTrue(people.contains("1 manual jobs") && jobModule.hasAssignedCitizen(citizen)
++                && jobModule.getHiringMode()==HiringMode.MANUAL,"Manual assignment lost or omitted");
++            test.assertTrue(DashboardControls.changeProposal(colony,"fix_automatically","construction","owner")
++                .contains("live owner"),"An actor string bypassed the live owner review");
+             final String strategy = section(view, "Strategy");
+             test.assertTrue(strategy.contains("advisory"), "Unexpected native strategy: " + strategy);
+diff --git a/phase6/src/gameTest/java/fixture/NativeStrategicCommandsGameTests.java b/phase6/src/gameTest/java/fixture/NativeStrategicCommandsGameTests.java
+--- a/phase6/src/gameTest/java/fixture/NativeStrategicCommandsGameTests.java
++++ b/phase6/src/gameTest/java/fixture/NativeStrategicCommandsGameTests.java
+@@ -109,5 +109,9 @@
+         final var readerResult = dashboardReply(reader, id, invalid);
+         test.assertTrue(readerResult.allowed() && !readerResult.canEdit() && readerResult.feedback().contains("Manage Huts")
+-            && readerResult.data().sections().size() == 6, "Dashboard read and edit permissions were not kept separate");
++            && readerResult.data().sections().size() == 8, "Dashboard read and edit permissions were not kept separate");
++        final var fix=new DashboardPayloads.DashboardAction(id,"fix_automatically","review/1/1");
++        test.assertTrue(!dashboardReply(visitor,id,fix).allowed()
++            && dashboardReply(reader,id,fix).feedback().contains("Manage Huts"),
++            "Supply review accepted from an unauthorized player");
+         final var wire = new RegistryFriendlyByteBuf(Unpooled.buffer(), test.getLevel().registryAccess());
+         try
+diff --git a/phase6/src/gameTest/java/fixture/FarmFoodRecoveryGameTest.java b/phase6/src/gameTest/java/fixture/FarmFoodRecoveryGameTest.java
+--- a/phase6/src/gameTest/java/fixture/FarmFoodRecoveryGameTest.java
++++ b/phase6/src/gameTest/java/fixture/FarmFoodRecoveryGameTest.java
+@@ -163,6 +163,8 @@
+             net.minecraft.server.level.ServerPlayer.class,id.getClass(),recoveryAction.getClass());
+         reply.setAccessible(true);
+         var paused=(com.backwards.colonyautopilot.net.DashboardPayloads.DashboardSnapshot)reply.invoke(null,s.owner(),id,recoveryAction);
+-        test.assertTrue(paused.canEdit() && paused.feedback().contains("automatic strategy"),"Paused recovery must be refused: "+paused.feedback());
++        test.assertTrue(paused.canEdit() && !paused.feedback().contains("Queued") && paused.data().sections().stream()
++            .filter(section->section.title().equals("Supply recovery")).flatMap(section->section.lines().stream())
++            .anyMatch(line->line.contains("Strategy mode requires Auto")),"Paused recovery was not visibly held");
+         test.assertTrue(paused.data().sections().stream().filter(section->section.title().equals("Production"))
+             .flatMap(section->section.lines().stream()).anyMatch(line->line.startsWith("Food · ") && line.contains("saturation")),
+@@ -180,5 +182,5 @@
+         test.assertTrue(s.person().getSaturation()>2 && count(s.person().getInventory(),Items.BREAD)==1,"Expected one native carried meal");
+-        var accepted=(com.backwards.colonyautopilot.net.DashboardPayloads.DashboardSnapshot)reply.invoke(null,s.owner(),id,recoveryAction);
+-        test.assertTrue(accepted.feedback().startsWith("Queued construction"),"Expected owner recovery: "+accepted.feedback());
++        var legacy=(com.backwards.colonyautopilot.net.DashboardPayloads.DashboardSnapshot)reply.invoke(null,s.owner(),id,recoveryAction);
++        test.assertTrue(legacy.feedback().contains("expired"),"Unversioned click must fail even for the owner");
+         s.person().getInventory().setStackInSlot(1,ItemStack.EMPTY);
+         s.person().setSaturation(20);
+@@ -262,11 +264,78 @@
+         } finally {remove(s);}
+     }
+ 
++    @GameTest(template="colony",batch="dashboard_supply_review",timeoutTicks=700)
++    public static void liveSupplyReviewRequiresOneFreshOwnerView(GameTestHelper test){
++        if(StructurePacks.getStructurePack("Caledonia")==null){
++            test.runAfterDelay(10,()->liveSupplyReviewRequiresOneFreshOwnerView(test));return;
++        }
++        try{
++            var s=scene(test,"SupplyReview");
++            awaitActive(test,s,0);
++        }catch(Exception e){throw failure(e);}
++    }
++
++    private static void awaitActive(GameTestHelper test,Scene s,int elapsed){
++        if(s.colony().getState()!=com.minecolonies.api.colony.ColonyState.ACTIVE && elapsed<400){
++            test.runAfterDelay(5,()->awaitActive(test,s,elapsed+5));return;
++        }
++        try{
++            test.assertTrue(s.colony().getState()==com.minecolonies.api.colony.ColonyState.ACTIVE,"Native colony never became active");
++            setting(test,s.colony(),"strategy.enabled","true");
++            setting(test,s.colony(),"production.enabled","true");
++            var census=s.colony().getCitizenManager();
++            var helper=census.createAndRegisterCivilianData();
++            census.spawnOrCreateCivilian(helper,s.level(),java.util.List.of(s.hall().getID().south(2)),true);
++            test.assertTrue(!helper.isChild() && helper.getEntity().isPresent() && helper.getJob()==null,"Idle adult missing");
++            helper.setSaturation(20);
++            s.person().setSaturation(2);
++            var id=new com.minecolonies.api.items.component.ColonyId(s.colony().getID(),s.colony().getDimension());
++            var liveType=com.backwards.colonyautopilot.net.LiveDashboardPayloads.class;
++            var type=Class.forName(liveType.getName()+"$Watch");
++            var constructor=type.getDeclaredConstructor(id.getClass(),int.class);
++            constructor.setAccessible(true);
++            var watch=constructor.newInstance(id,32);
++            long now=s.level().getServer().getTickCount();
++            var lease=type.getDeclaredField("leaseEnd");lease.setAccessible(true);lease.setLong(watch,now+140);
++            var seen=type.getDeclaredField("seenChange");seen.setAccessible(true);seen.setLong(watch,0L);
++            var field=liveType.getDeclaredField("watches");field.setAccessible(true);
++            @SuppressWarnings("unchecked") var watches=(Map<Object,Object>)field.get(null);
++            var delivered=type.getDeclaredMethod("delivered",com.backwards.colonyautopilot.net.LiveDashboardPayloads.Revision.class,long.class);
++            delivered.setAccessible(true);
++            var reply=com.backwards.colonyautopilot.net.DashboardPayloads.class.getDeclaredMethod("reply",
++                net.minecraft.server.level.ServerPlayer.class,id.getClass(),com.backwards.colonyautopilot.net.DashboardPayloads.DashboardAction.class);
++            reply.setAccessible(true);
++            // Simulate the server's last delivered frame only. Keep production permission, policy and stock checks.
++            method("ColonyDashboard","invalidate",IColony.class).invoke(null,s.colony());
++            var frame=(com.backwards.colonyautopilot.net.DashboardPayloads.DashboardSnapshot)reply.invoke(null,s.owner(),id,null);
++            var update=new com.backwards.colonyautopilot.net.LiveDashboardPayloads.Revision(32,80L,0,frame);
++            delivered.invoke(watch,update,now);
++            var action=new com.backwards.colonyautopilot.net.DashboardPayloads.DashboardAction(id,"fix_automatically","review/32/80");
++            var stale=new com.backwards.colonyautopilot.net.DashboardPayloads.DashboardAction(id,"fix_automatically","review/32/79");
++            int orders=s.colony().getWorkManager().getWorkOrders().size();
++            int before=allWheat(s);
++            test.assertTrue(watches.putIfAbsent(s.owner(),watch)==null,"Fixture already has a live owner");
++            try{
++                var old=(com.backwards.colonyautopilot.net.DashboardPayloads.DashboardSnapshot)reply.invoke(null,s.owner(),id,stale);
++                test.assertTrue(old.feedback().contains("expired"),"Older owner frame was accepted");
++                var ok=(com.backwards.colonyautopilot.net.DashboardPayloads.DashboardSnapshot)reply.invoke(null,s.owner(),id,action);
++                test.assertTrue(ok.feedback().startsWith("Queued a supply review"),"Fresh owner review refused · "+ok.feedback());
++                var twice=(com.backwards.colonyautopilot.net.DashboardPayloads.DashboardSnapshot)reply.invoke(null,s.owner(),id,action);
++                test.assertTrue(twice.feedback().contains("expired"),"Duplicate owner click was accepted");
++                test.assertTrue(s.person().getJob()==s.job() && helper.getJob()==null && allWheat(s)==before
++                    && s.person().getSaturation()==2 && orders==s.colony().getWorkManager().getWorkOrders().size(),
++                    "Review changed work, inventory, hunger or orders synchronously");
++            }finally{watches.remove(s.owner(),watch);}
++            test.succeed();
++        }catch(Throwable error){throw failure(error);}
++        finally{remove(s);}
++    }
++
+     private static Scene scene(GameTestHelper test,String name) throws Exception {
+         var level=test.getLevel();
+         // A remote source must be outside the vanilla GameTest barrier box as
+         // well as outside item reach; use the established native travel setup.
+         // Different batches must not reuse claimed chunks left by a failed case.
+-        var cursor=test.absolutePos(new BlockPos(name.equals("FarmFoodWalk")?6400:7904,80,10));
++        var cursor=test.absolutePos(new BlockPos(name.equals("SupplyReview")?9504:name.equals("FarmFoodWalk")?6400:7904,80,10));
+         var at=new BlockPos((cursor.getX() & ~15)+8,cursor.getY(),(cursor.getZ() & ~15)+8);
+         level.setDayTime(6000L);

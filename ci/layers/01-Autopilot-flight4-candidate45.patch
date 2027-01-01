@@ -1,0 +1,2644 @@
+diff --git a/phase6/src/gameTest/java/fixture/FarmFoodRecoveryGameTest.java b/phase6/src/gameTest/java/fixture/FarmFoodRecoveryGameTest.java
+index 2218535..481170e 100644
+--- a/phase6/src/gameTest/java/fixture/FarmFoodRecoveryGameTest.java
++++ b/phase6/src/gameTest/java/fixture/FarmFoodRecoveryGameTest.java
+@@ -153,7 +153,36 @@ public final class FarmFoodRecoveryGameTest {
+     @GameTest(template="colony", batch="farm_food_reservation_controls", timeoutTicks=300)
+     public static void nativeReservesFullCargoAndProtectedRacksRetainEveryItem(GameTestHelper test) throws Exception {
+         if(StructurePacks.getStructurePack("Caledonia")==null){test.runAfterDelay(10,()->retry(test,false));return;}
+-        var s=scene(test,"FarmFoodControls");s.actor().setNoAi(true);
++        var s=scene(test,"FarmFoodControls");
++        setting(test,s.colony(),"strategy.enabled","true");
++        setting(test,s.colony(),"production.enabled","true");
++        setting(test,s.colony(),"strategy.mode","paused");
++        var id=new com.minecolonies.api.items.component.ColonyId(s.colony().getID(),s.colony().getDimension());
++        var recoveryAction=new com.backwards.colonyautopilot.net.DashboardPayloads.DashboardAction(id,"fix_automatically","construction");
++        var reply=com.backwards.colonyautopilot.net.DashboardPayloads.class.getDeclaredMethod("reply",
++            net.minecraft.server.level.ServerPlayer.class,id.getClass(),recoveryAction.getClass());
++        reply.setAccessible(true);
++        var paused=(com.backwards.colonyautopilot.net.DashboardPayloads.DashboardSnapshot)reply.invoke(null,s.owner(),id,recoveryAction);
++        test.assertTrue(paused.canEdit() && paused.feedback().contains("automatic strategy"),"Paused recovery must be refused: "+paused.feedback());
++        test.assertTrue(paused.data().sections().stream().filter(section->section.title().equals("Production"))
++            .flatMap(section->section.lines().stream()).anyMatch(line->line.startsWith("Food · ") && line.contains("saturation")),
++            "Owner should see native hunger and staffing counts while recovery is paused");
++        var outsider=FakePlayerFactory.get(s.level(),new GameProfile(UUID.randomUUID(),"NoHutAccess"));
++        var denied=(com.backwards.colonyautopilot.net.DashboardPayloads.DashboardSnapshot)reply.invoke(null,outsider,id,recoveryAction);
++        test.assertTrue(!denied.canEdit() && !denied.feedback().contains("Queued"),"Recovery requires edit permission");
++        var meal=method("FoundingFood","carriedMeal",IColony.class,ServerLevel.class,java.util.List.class);
++        s.person().setSaturation(2);
++        s.person().getInventory().setStackInSlot(1,new ItemStack(Items.BREAD,2));
++        meal.invoke(null,s.colony(),s.level(),java.util.List.of(s.person()));
++        test.assertTrue(s.person().getSaturation()==2 && count(s.person().getInventory(),Items.BREAD)==2,"Paused governor consumed food");
++        setting(test,s.colony(),"strategy.mode","auto");
++        meal.invoke(null,s.colony(),s.level(),java.util.List.of(s.person()));
++        test.assertTrue(s.person().getSaturation()>2 && count(s.person().getInventory(),Items.BREAD)==1,"Expected one native carried meal");
++        var accepted=(com.backwards.colonyautopilot.net.DashboardPayloads.DashboardSnapshot)reply.invoke(null,s.owner(),id,recoveryAction);
++        test.assertTrue(accepted.feedback().startsWith("Queued construction"),"Expected owner recovery: "+accepted.feedback());
++        s.person().getInventory().setStackInSlot(1,ItemStack.EMPTY);
++        s.person().setSaturation(20);
++        s.actor().setNoAi(true);
+         try {
+             s.hallRack().getInventory().setStackInSlot(0,new ItemStack(Items.WHEAT,2));
+             s.anchor().getInventory().setStackInSlot(0,new ItemStack(Items.WHEAT,64));
+@@ -237,7 +266,10 @@ public final class FarmFoodRecoveryGameTest {
+         var level=test.getLevel();
+         // A remote source must be outside the vanilla GameTest barrier box as
+         // well as outside item reach; use the established native travel setup.
+-        var at=test.absolutePos(new BlockPos(6400,80,10));
++        // Different batches must not reuse claimed chunks left by a failed case.
++        var cursor=test.absolutePos(new BlockPos(name.equals("FarmFoodWalk")?6400:7904,80,10));
++        var at=new BlockPos((cursor.getX() & ~15)+8,cursor.getY(),(cursor.getZ() & ~15)+8);
++        level.setDayTime(6000L);
+         var owner=FakePlayerFactory.get(level,new GameProfile(UUID.randomUUID(),name));
+         owner.setPos(Vec3.atBottomCenterOf(at));level.addNewPlayer(owner);
+         var colony=(Colony)IColonyManager.getInstance().createColony(level,at,owner,name,"Caledonia");
+@@ -307,3 +339,4 @@ public final class FarmFoodRecoveryGameTest {
+     private record Scene(ServerLevel level,Colony colony,FakePlayer owner,IBuilding hall,BuildingFarmer farm,ICitizenData person,
+         AbstractEntityCitizen actor,TileEntityRack source,TileEntityRack anchor,TileEntityRack hallRack,Vec3 start,Object job){}
+ }
++
+diff --git a/phase6/src/gameTest/java/fixture/FoundingHillsideGameTest.java b/phase6/src/gameTest/java/fixture/FoundingHillsideGameTest.java
+index 84a5450..93c06f2 100644
+--- a/phase6/src/gameTest/java/fixture/FoundingHillsideGameTest.java
++++ b/phase6/src/gameTest/java/fixture/FoundingHillsideGameTest.java
+@@ -27,6 +27,26 @@ import net.neoforged.neoforge.items.ItemHandlerHelper;
+ @GameTestHolder("colonyautopilot_hillside")
+ @PrefixGameTestTemplate(false)
+ public final class FoundingHillsideGameTest {
++    @GameTest(template="colony",batch="founding_dry_stairs",timeoutTicks=100)
++    public static void hallStepsRequireDrySupportAndFullClearance(GameTestHelper test)throws Exception {
++        var level=test.getLevel();
++        var feet=test.absolutePos(new BlockPos(2,3,2));
++        var stair=Blocks.COBBLESTONE_STAIRS.defaultBlockState();
++        var stand=Class.forName("com.backwards.colonyautopilot.WorkstationWalk")
++            .getDeclaredMethod("standable",ServerLevel.class,BlockPos.class);
++        stand.setAccessible(true);
++        level.setBlock(feet,Blocks.AIR.defaultBlockState(),2);
++        level.setBlock(feet.above(),Blocks.AIR.defaultBlockState(),2);
++        level.setBlock(feet.below(),stair,2);
++        test.assertTrue((boolean)stand.invoke(null,level,feet),"Dry Hall stair must support a worker");
++        level.setBlock(feet.above(),Blocks.STONE.defaultBlockState(),2);
++        test.assertTrue(!(boolean)stand.invoke(null,level,feet),"Stairs cannot bypass a low ceiling");
++        level.setBlock(feet.above(),Blocks.AIR.defaultBlockState(),2);
++        level.setBlock(feet.below(),stair.setValue(net.minecraft.world.level.block.StairBlock.WATERLOGGED,true),2);
++        test.assertTrue(!(boolean)stand.invoke(null,level,feet),"Waterlogged step cannot prove a dry return");
++        test.succeed();
++    }
++
+     @GameTest(template="colony",batch="founding_hillside_connected",timeoutTicks=300)
+     public static void exposedStoneBelowTheHallPaysOneCutOnAConnectedHillside(GameTestHelper test)throws Exception {
+         run(test,false);
+diff --git a/phase6/src/gameTest/java/fixture/FoundingWoolArbitrationGameTest.java b/phase6/src/gameTest/java/fixture/FoundingWoolArbitrationGameTest.java
+index a4fb28c..ea056f7 100644
+--- a/phase6/src/gameTest/java/fixture/FoundingWoolArbitrationGameTest.java
++++ b/phase6/src/gameTest/java/fixture/FoundingWoolArbitrationGameTest.java
+@@ -264,6 +264,9 @@ public final class FoundingWoolArbitrationGameTest {
+     }
+ 
+     private static void independentHelper(Scene s)throws Exception {
++        var committed=method("FoundingFood","shearsCommitted",IColony.class,ServerLevel.class,WorkOrderBuilding.class);
++        s.test().assertTrue((Boolean)committed.invoke(null,s.colony(),s.level(),s.order()),
++            "An equipped helper walking to the selected sheep already owns the bill's paid shears");
+         var person=s.colony().getCitizenManager().createAndRegisterCivilianData();
+         var at=s.hall().getID().west(16).north(10);
+         s.colony().getCitizenManager().spawnOrCreateCivilian(person,s.level(),List.of(at),true);
+@@ -273,7 +276,8 @@ public final class FoundingWoolArbitrationGameTest {
+         var result=supply(s);
+         s.test().assertTrue(ownsWool(s.worker(),s.level().getGameTime()) && interactionTarget(s.worker())==s.sheep()
+           && (Boolean)method("FoundingFood","hasHarvestErrand",AbstractEntityCitizen.class,long.class).invoke(null,actor,s.level().getGameTime())
+-          && result!=null && result.startsWith("founding adult is walking to surface stone"),
++          && result!=null && (result.startsWith("founding adult is walking to surface stone")
++            || result.startsWith("founding adult is walking along a proved dry route to surface stone at ")),
+           "A sheep approach must preserve its worker while another founding adult starts the same bill's stone work: "+result);
+         s.test().assertTrue(person.getInventory().getStackInSlot(0).getDamageValue()==0 && !s.sheep().isSheared()
+           && count(s.pantry().getInventory(),Items.OAK_PLANKS)==3,"Independent dispatch grants no remote materials or wear");
+diff --git a/phase6/src/gameTest/java/fixture/NativeFoundingMealGameTest.java b/phase6/src/gameTest/java/fixture/NativeFoundingMealGameTest.java
+index 7d239ce..0d3e75e 100644
+--- a/phase6/src/gameTest/java/fixture/NativeFoundingMealGameTest.java
++++ b/phase6/src/gameTest/java/fixture/NativeFoundingMealGameTest.java
+@@ -62,6 +62,132 @@ import net.neoforged.neoforge.items.ItemHandlerHelper;
+ @GameTestHolder("colonyautopilot_founding_meal")
+ @PrefixGameTestTemplate(false)
+ public final class NativeFoundingMealGameTest {
++   @GameTest(template = "colony", batch = "founding_meal_optout", timeoutTicks = 6000)
++   public static void noReserveMealTripWhenProductionIsOff(GameTestHelper test) {
++      run(test, scene -> {
++         var hut=hut(scene,ModBlocks.blockHutDeliveryman,scene.center().south(8),"craftsmanship/storage/deliveryman",1);
++         var worker=citizen(scene,hut,scene.center().south());
++         worker.setSaturation(0);
++         var rack=(TileEntityRack)scene.level().getBlockEntity(scene.hall().getID());
++         stock(test,rack.getInventory(),new ItemStack(Items.BREAD));
++         int before=count(rack.getInventory(),Items.BREAD);
++         var reserve=method("FoundingFood","serveReserve",IColony.class,ServerLevel.class,IBuilding.class);
++         var result=reserve.invoke(null,scene.colony(),scene.level(),scene.hall());
++         test.assertTrue(result==null && worker.getWorkBuilding()==hut && worker.getSaturation()==0
++             && before>0 && before==count(rack.getInventory(),Items.BREAD),
++             "Disabled production must preserve the Hall stock, assignment and worker");
++      });
++   }
++
++   @GameTest(template = "colony", batch = "founding_meal_personal_inventory", timeoutTicks = 6000)
++   public static void researcherKeepsSeedsAndToolsAndDoesNotCollectASecondMeal(GameTestHelper test) {
++      run(test, scene -> {
++         var workplace=hut(scene,ModBlocks.blockHutUniversity,scene.center().south(8),"education/university",1);
++         var worker=citizen(scene,workplace,scene.center().south());
++         var inventory=worker.getInventory();
++         inventory.setStackInSlot(0,new ItemStack(Items.WHEAT_SEEDS,19));
++         inventory.setStackInSlot(1,new ItemStack(Items.WOODEN_PICKAXE));
++         inventory.setStackInSlot(2,new ItemStack(Items.DANDELION));
++         var check=method("FoundingFood","canCollectRation",ICitizenData.class);
++         test.assertTrue((Boolean)check.invoke(null,worker),"Non-food inventory cannot suppress a personal meal");
++         var residence=hut(scene,ModBlocks.blockHutHome,scene.center().east(8),"fundamentals/residence",4);
++         test.assertTrue(((LivingBuildingModule)residence.getModule(LivingBuildingModule.class)).assignCitizen(worker)
++            && worker.getHomeBuilding()==residence,"Researcher requires a level-four home");
++         var eggplant=new ItemStack(net.minecraft.core.registries.BuiltInRegistries.ITEM.get(
++             net.minecraft.resources.ResourceLocation.parse("minecolonies:eggplant")));
++         test.assertTrue(!eggplant.isEmpty(),"Native eggplant must exist");
++         inventory.setStackInSlot(4,eggplant);
++         boolean allowed=FoodUtils.canEat(eggplant,residence,workplace);
++         boolean edible=FoodUtils.EDIBLE.test(eggplant);
++         LogUtils.getLogger().info("CAP QUALITY eggplantEdible={} eatAtFour={}",edible,allowed);
++         test.assertTrue((Boolean)check.invoke(null,worker)==!(edible && allowed),"Use native food quality for carried eggplant");
++         inventory.setStackInSlot(4,ItemStack.EMPTY);
++         test.assertTrue(FoodUtils.canEat(new ItemStack(Items.BREAD),residence,workplace),"Level-four home must accept bread");
++         inventory.setStackInSlot(3,new ItemStack(Items.BREAD));
++         test.assertTrue(!(Boolean)check.invoke(null,worker) && worker.getWorkBuilding()==workplace
++             && count(inventory,Items.WHEAT_SEEDS)==19 && count(inventory,Items.WOODEN_PICKAXE)==1
++             && count(inventory,Items.BREAD)==1,"The native worker must keep its job and all stock without another pickup");
++      });
++   }
++
++   @GameTest(template = "colony", batch = "founding_meal_collect", timeoutTicks = 6000)
++   public static void researcherAtTheHallPaysOneExistingLoafWithPermission(GameTestHelper test) {
++      run(test, scene -> {
++         var workplace=hut(scene,ModBlocks.blockHutUniversity,scene.center().south(8),"education/university",1);
++         var worker=citizen(scene,workplace,scene.center().south());
++         var other=citizen(scene,null,scene.center().east(9));
++         worker.setSaturation(0);
++         other.setSaturation(0);
++         var entity=worker.getEntity().orElseThrow();
++         var at=scene.center().south();
++         entity.setPos(at.getX()+0.5,at.getY(),at.getZ()+0.5);
++         worker.getInventory().setStackInSlot(0,new ItemStack(Items.WHEAT_SEEDS,19));
++         var rack=(TileEntityRack)scene.level().getBlockEntity(scene.hall().getID());
++         scene.level().setBlockAndUpdate(scene.center().east(2),Blocks.CRAFTING_TABLE.defaultBlockState());
++         rack.getPersistentData().putLong("colonyautopilot:founding_table",scene.center().east(2).asLong());
++         stock(test,rack.getInventory(),new ItemStack(Items.BREAD));
++         int before=count(rack.getInventory(),Items.BREAD);
++         setting(test,scene.colony(),"strategy.enabled","true");
++         setting(test,scene.colony(),"strategy.mode","auto");
++         setting(test,scene.colony(),"growth.enabled","true");
++         setting(test,scene.colony(),"production.enabled","true");
++         var governor=Class.forName("com.backwards.colonyautopilot.StrategicGovernor").getDeclaredField("activeInstance");
++         governor.setAccessible(true);
++         method("StrategicGovernor","review",IColony.class,ServerLevel.class).invoke(governor.get(null),scene.colony(),scene.level());
++         test.assertTrue((Boolean)method("FoundingFood","reserveMealDue",IColony.class,ServerLevel.class,IBuilding.class)
++            .invoke(null,scene.colony(),scene.level(),scene.hall()),"Expected an active native food response with a free loaf");
++         var result=method("FoundingFood","serveReserve",IColony.class,ServerLevel.class,IBuilding.class)
++            .invoke(null,scene.colony(),scene.level(),scene.hall());
++         test.assertTrue(worker.getSaturation()>0 && worker.getWorkBuilding()==workplace
++             && count(worker.getInventory(),Items.WHEAT_SEEDS)==19 && count(worker.getInventory(),Items.BREAD)==0
++             && before==count(rack.getInventory(),Items.BREAD)+1 && other.getSaturation()==0,
++             "An in-reach employed researcher must eat exactly one Hall loaf while keeping inventory and assignment. Result "+result);
++
++         worker.setSaturation(0);
++         var away=scene.center().south(6);
++         entity.setPos(away.getX()+0.5,away.getY(),away.getZ()+0.5);
++         entity.getPersistentData().remove("colonyautopilot:last_ration_walk");
++         var nearby=other.getEntity().orElseThrow();
++         nearby.setPos(at.getX()+0.5,at.getY(),at.getZ()+0.5);
++         stock(test,rack.getInventory(),new ItemStack(Items.BREAD));
++         method("FoundingFood","receivedLoaf",TileEntityRack.class,AbstractEntityCitizen.class).invoke(null,rack,nearby);
++         var offer=method("FoundingFood","serveReserve",IColony.class,ServerLevel.class,IBuilding.class)
++             .invoke(null,scene.colony(),scene.level(),scene.hall());
++         var waits=method("FoundingFood","waitForDiner",IColony.class,ServerLevel.class,IBuilding.class,AbstractEntityCitizen.class);
++         test.assertTrue("walking for an unreserved Town Hall loaf".equals(offer)
++             && (Boolean)waits.invoke(null,scene.colony(),scene.level(),scene.hall(),nearby)
++             && count(rack.getInventory(),Items.BREAD)==before && worker.getSaturation()==0 && other.getSaturation()==0,
++             "Only the previous diner should yield to a physical trip without remote extraction. Result "+offer);
++         setting(test,scene.colony(),"strategy.mode","paused");
++         test.assertTrue(!(Boolean)waits.invoke(null,scene.colony(),scene.level(),scene.hall(),nearby)
++             && count(rack.getInventory(),Items.BREAD)==before,"A pause releases the loaf without consuming it");
++      });
++   }
++
++   @GameTest(template = "colony", batch = "founding_smelting_choice", timeoutTicks = 6000)
++   public static void paidIronSelectsAnInReachAdultButUnminedIronNeedsAPick(GameTestHelper test) {
++      run(test, scene -> {
++         var near=citizen(scene,null,scene.center().south()).getEntity().orElseThrow();
++         var far=citizen(scene,null,scene.center().south(7)).getEntity().orElseThrow();
++         near.setPos(net.minecraft.world.phys.Vec3.atBottomCenterOf(scene.center().south()));
++         far.setPos(net.minecraft.world.phys.Vec3.atBottomCenterOf(scene.center().south(7)));
++         near.setOnGround(true);far.setOnGround(true);
++         far.getCitizenData().getInventory().setStackInSlot(0,new ItemStack(Items.STONE_PICKAXE));
++         var choose=method("FoundingWool","nearbyMiner",IColony.class,ServerLevel.class,IBuilding.class,List.class,AbstractEntityCitizen.class);
++         var people=List.of(far,near);
++         test.assertTrue(choose.invoke(null,scene.colony(),scene.level(),scene.hall(),people,near)==far,
++             "Exposed ore requires an equipped miner even if a closer worker is free");
++         var rack=(TileEntityRack)scene.level().getBlockEntity(scene.hall().getID());
++         stock(test,rack.getInventory(),new ItemStack(Items.RAW_IRON));
++         test.assertTrue(choose.invoke(null,scene.colony(),scene.level(),scene.hall(),people,far)==near
++             && count(rack.getInventory(),Items.RAW_IRON)==1,
++             "Paid iron needs a nearby adult and must stay in storage until physical use");
++         near.getCitizenData().setSaturation(0);
++         test.assertTrue(choose.invoke(null,scene.colony(),scene.level(),scene.hall(),people,far)==far,
++             "Hunger must still exclude the nearest adult");
++      });
++   }
++
+    @GameTest(template = "colony", batch = "founding_meal_canopy", timeoutTicks = 6000)
+    public static void hungryFounderCanOpenOnlyNaturalHeadroom(GameTestHelper test) {
+       run(test, s -> {
+@@ -217,11 +343,14 @@ public final class NativeFoundingMealGameTest {
+             );
+             courier.getJob().createAI();
+             JobDeliveryman job = (JobDeliveryman)courier.getJob();
++            Method eligible=method("FoundingFood","canCollectRation",ICitizenData.class);
++            test.assertTrue((Boolean)eligible.invoke(null,courier),"An empty assigned courier must have no paid cargo before pickup");
+             ItemStack parcel = new ItemStack(Items.BREAD, 4);
+             parcel.set(DataComponents.CUSTOM_NAME, Component.literal("Paid native food parcel"));
+             stock(test, scene.source().getInventory(), parcel.copy());
+             courier.getInventory().setStackInSlot(0, new ItemStack(Items.BREAD));
+             courier.getInventory().setStackInSlot(9, new ItemStack(Items.BAKED_POTATO, 2));
++            test.assertTrue(!(Boolean)eligible.invoke(null,courier),"A stocked courier cannot start a reserve meal trip");
+             courier.setSaturation(0.0);
+             IToken<?> parent = restaurant.createRequest(new StackList(List.of(parcel.copyWithCount(1)), "Founding meal custody", 4), false);
+             IRequest<?> root = scene.colony().getRequestManager().getRequestForToken(parent);
+diff --git a/phase6/src/gameTest/java/fixture/WorkforceTargetVetoGameTest.java b/phase6/src/gameTest/java/fixture/WorkforceTargetVetoGameTest.java
+index 2545724..517b877 100644
+--- a/phase6/src/gameTest/java/fixture/WorkforceTargetVetoGameTest.java
++++ b/phase6/src/gameTest/java/fixture/WorkforceTargetVetoGameTest.java
+@@ -106,6 +106,33 @@ public final class WorkforceTargetVetoGameTest
+         return policy == null ? MilitaryApi.Decision.UNAVAILABLE : policy.decide(query);
+     }
+ 
++    @GameTest(template="colony", batch="workforce_food_toggle", timeoutTicks=240)
++    public static void foodProducerHiringRespectsOptOutAndManualJobs(final GameTestHelper test)
++    {
++        run(test,"food-toggle",scene -> {
++            final var seat = scene.hut(ModBlocks.blockHutFarmer,8,0,"agriculture/horticulture/farmer")
++              .getModule(WorkerBuildingModule.class);
++            seat.setHiringMode(HiringMode.AUTO);
++            final var free = scene.citizen(-1,3,seat,12);
++            final var held = scene.citizen(-2,3,seat,20);
++            final var manual = scene.hut(ModBlocks.blockHutLumberjack,-10,0,"fundamentals/lumberjack")
++              .getModule(WorkerBuildingModule.class);
++            manual.setHiringMode(HiringMode.MANUAL);
++            require(manual.assignCitizen(held),"Could not stage manual employment");
++            final var previous = held.getJob();
++            scene.setting("planning.emergencyManagement","false");
++            final var review = method(WorkforceDirector.class,"review",IColony.class,ServerLevel.class,long.class);
++            review.invoke(workforce(),scene.colony(),scene.level(),scene.level().getGameTime());
++            idle(free);
++            require(seat.getAssignedCitizen().isEmpty(),"Disabled workforce filled a food vacancy");
++            scene.setting("workforce.enabled","true");
++            review.invoke(workforce(),scene.colony(),scene.level(),scene.level().getGameTime());
++            require(seat.hasAssignedCitizen(free) && free.getJob()!=null && free.getWorkBuilding()==seat.getBuilding(),
++              "Enabled workforce must assign the free adult to the farm");
++            require(manual.hasAssignedCitizen(held) && held.getJob()==previous,"Manual job changed during food hiring");
++        });
++    }
++
+     @GameTest(template="colony", batch="workforce_target_ordinary", timeoutTicks=240)
+     public static void ordinaryStaffingSkipsHigherScoredTargetVeto(final GameTestHelper test)
+     {
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/AdaptiveDevelopment.java b/phase6/src/main/java/com/backwards/colonyautopilot/AdaptiveDevelopment.java
+index 52d0f9a..db808ca 100644
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/AdaptiveDevelopment.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/AdaptiveDevelopment.java
+@@ -967,7 +967,7 @@ final class AdaptiveDevelopment
+               : food.workplaces() > 0
+               ? waitFor("food", "Restore local food supply", shortage + " · " + (food.commissioning() == null
+                 ? "check existing or committed food workplaces, their inputs and deliveries" : food.commissioning()), 95)
+-              : facts.readyAdults() == 0 ? waitFor("food", "Restore local food supply", shortage + " · an available adult is needed", 95)
++              : facts.readyAdults() == 0 && !FoodRecovery.severe(food.hungry(), food.observed()) ? waitFor("food", "Restore local food supply", shortage + " · an available adult is needed", 95)
+                 : goal("food", "Restore local food supply", shortage, 95, level("farmer", 1), level("fisherman", 1)));
+         }
+         if (facts.medicalCareMissing())
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/AutopilotConfig.java b/phase6/src/main/java/com/backwards/colonyautopilot/AutopilotConfig.java
+index 000adf9..35519a6 100644
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/AutopilotConfig.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/AutopilotConfig.java
+@@ -129,6 +129,7 @@ public final class AutopilotConfig
+     public static final ModConfigSpec.BooleanValue PLAN_UPGRADE_FOOTPRINTS;
+     static final ModConfigSpec.BooleanValue COORDINATED_SITES;
+     static final ModConfigSpec.BooleanValue HUT_PROCUREMENT;
++    static final ModConfigSpec.IntValue RECHECK_MIN, DIAGNOSE_MIN, ALTERNATE_MIN, PRIORITY_MIN, REVIEW_MIN;
+     static final ModConfigSpec.BooleanValue TRAFFIC_FEEDBACK;
+     static final ModConfigSpec.BooleanValue TEMPORARY_SCAFFOLDING;
+     static final ModConfigSpec.BooleanValue FOUNDING_ACCESS_STEP;
+@@ -732,6 +733,11 @@ public final class AutopilotConfig
+           .define("citizenWoodConversion",true);
+         HUT_PROCUREMENT = builder.comment("Allow an approved automatic project that requires a real hut item to obtain it from paid colony crafting.")
+           .define("hutProcurement", true);
++        RECHECK_MIN = builder.comment("Active minutes without progress before rechecking Builder or food supplies.").defineInRange("recheckMinutes",5,1,1440);
++        DIAGNOSE_MIN = builder.comment("Active minutes before diagnosing a stalled bill or meal shortage.").defineInRange("diagnoseMinutes",10,1,1440);
++        ALTERNATE_MIN = builder.comment("Active minutes before preferring an alternate eligible helper.").defineInRange("alternateMinutes",15,1,1440);
++        PRIORITY_MIN = builder.comment("Active minutes before prioritizing stalled bedding or ready meals.").defineInRange("priorityMinutes",30,1,1440);
++        REVIEW_MIN = builder.comment("Active minutes before invalidating the cached plan once.").defineInRange("reviewMinutes",60,1,1440);
+         TRAFFIC_FEEDBACK = builder.comment("Use repeated native navigation stalls to inform coordinated routes and briefly stagger entry to confirmed busy passages.")
+           .define("trafficFeedback", true);
+         FOUNDING_PAID_FIELD = builder.comment("Let the first Farmer commission a native field using a paid field item and actual seed before a Warehouse is available.")
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/BillWindow.java b/phase6/src/main/java/com/backwards/colonyautopilot/BillWindow.java
+new file mode 100644
+index 0000000..c90d08f
+--- /dev/null
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/BillWindow.java
+@@ -0,0 +1,21 @@
++// GPL-3.0
++package com.backwards.colonyautopilot;
++
++/** Priority item first. Rotate the other slots independently, without duplicates. */
++record BillWindow(int size,int cursor,boolean priority) {
++    BillWindow {
++        if(size<=0){ size=0;cursor=0;priority=false; }
++        else {
++            priority=priority && size>1;
++            cursor=Math.floorMod(cursor,size-(priority?1:0));
++        }
++    }
++    int index(int offset){
++        if(offset<0 || offset>=size)throw new IndexOutOfBoundsException(offset);
++        if(!priority)return (cursor+offset)%size;
++        return offset==0 ? 0 : 1+(cursor+offset-1)%(size-1);
++    }
++    int next(){
++        return size==0?0:(cursor+1)%(size-(priority?1:0));
++    }
++}
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/BuilderRecovery.java b/phase6/src/main/java/com/backwards/colonyautopilot/BuilderRecovery.java
+new file mode 100644
+index 0000000..257beda
+--- /dev/null
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/BuilderRecovery.java
+@@ -0,0 +1,75 @@
++package com.backwards.colonyautopilot;
++
++import com.minecolonies.api.colony.IColony;
++import com.minecolonies.core.colony.buildings.workerbuildings.BuildingBuilder;
++import com.minecolonies.core.tileentities.TileEntityRack;
++import net.minecraft.nbt.CompoundTag;
++import net.minecraft.server.level.ServerLevel;
++import net.minecraft.tags.ItemTags;
++
++/** Keep one bounded observation on the actual Builder rack, scoped to the order. */
++final class BuilderRecovery {
++    private static final String KEY="colonyautopilot:builder_recovery";
++    private BuilderRecovery() {}
++
++    static int review(IColony colony,ServerLevel level,BuildingBuilder hut,boolean eligible) {
++        if (!(level.getBlockEntity(hut.getID()) instanceof TileEntityRack rack) || !hut.hasWorkOrder()
++            || hut.getWorkOrder()==null || hut.getManualMode() || !level.isLoaded(hut.getWorkOrder().getLocation())
++            || DashboardSiteSettings.protectedBuilding(colony,hut.getWorkOrder().getLocation())
++            || hut.getNeededResources().size()>512) return 0;
++        int missing=0;
++        for (var line:hut.getNeededResources().values()) {
++            if(line.getItemStack().is(ItemTags.BEDS))
++                missing+=Math.max(0,line.getAmount()-line.getAvailable());
++        }
++        var root=rack.getPersistentData();
++        if(missing==0) {
++            if(root.contains(KEY)){root.remove(KEY);rack.setChanged();}
++            return 0;
++        }
++        long now=level.getGameTime();
++        var n=root.getCompound(KEY);
++        int order=hut.getWorkOrder().getID();
++        long site=hut.getWorkOrder().getLocation().asLong();
++        boolean active=eligible && level.isDay() && hut.getAllAssignedCitizen().stream()
++            .anyMatch(c->!c.isPaused() && !c.isAsleep() && c.getEntity().filter(e->e.isAlive() && e.level()==level).isPresent());
++        boolean same=n.contains("last") && n.getInt("order")==order && n.getLong("site")==site;
++        var previous=same?new ObjectiveClock(n.getLong("last"),n.getLong("active"),n.getInt("best"),n.getInt("stage"),n.getBoolean("running"))
++            :ObjectiveClock.start(now,missing,active);
++        if(same && previous.last()<=now && now-previous.last()<100 && previous.eligible()==active && missing>=previous.best())return previous.stage();
++        var next=previous.observe(now,missing,active,
++            AutopilotConfig.get(colony,AutopilotConfig.RECHECK_MIN),AutopilotConfig.get(colony,AutopilotConfig.DIAGNOSE_MIN),
++            AutopilotConfig.get(colony,AutopilotConfig.ALTERNATE_MIN),AutopilotConfig.get(colony,AutopilotConfig.PRIORITY_MIN),
++            AutopilotConfig.get(colony,AutopilotConfig.REVIEW_MIN));
++        n.putInt("order",order);n.putLong("site",site);n.putLong("last",now);n.putLong("active",next.active());
++        n.putInt("best",next.best());n.putInt("stage",next.stage());n.putBoolean("running",active);
++        root.put(KEY,n);rack.setChanged();
++        if(next.stage()>previous.stage()){
++            if(next.stage()==1 || next.stage()==5) GrowthDirector.recheckSupplies(colony);
++            ColonyAutopilot.LOGGER.info("Builder {} order {} lacks {} beds after {} active minutes. {}",
++                hut.getID(),order,missing,next.active()/1200,action(next.stage()));
++        }
++        return next.stage();
++    }
++
++    static String status(ServerLevel level,BuildingBuilder hut){
++        if(!hut.hasWorkOrder() || hut.getWorkOrder()==null || !level.isLoaded(hut.getID())
++           || !(level.getBlockEntity(hut.getID()) instanceof TileEntityRack rack))return "";
++        var n=rack.getPersistentData().getCompound(KEY);
++        if(!n.contains("last") || n.getInt("order")!=hut.getWorkOrder().getID()
++           || n.getLong("site")!=hut.getWorkOrder().getLocation().asLong()
++           || n.getLong("last")>level.getGameTime() || level.getGameTime()-n.getLong("last")>24000)return "";
++        return "Order "+n.getInt("order")+" · bedding · "+n.getLong("active")/1200+
++            " active minutes since progress · "+(n.getInt("stage")==0?"Monitor delivery":action(n.getInt("stage")));
++    }
++
++    static String action(int stage){
++        return switch(stage) {
++            case 1 -> "Recheck native requirements";
++            case 2 -> "Inspect wool, shears and furnace access";
++            case 3 -> "Prefer an equipped helper near the Hall";
++            case 4 -> "Prioritize bedding among unpaid materials";
++            default -> "Review the plan and inspect remaining protected or unreachable supplies";
++        };
++    }
++}
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/ColonyDashboard.java b/phase6/src/main/java/com/backwards/colonyautopilot/ColonyDashboard.java
+index b891104..d11ae98 100644
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/ColonyDashboard.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/ColonyDashboard.java
+@@ -301,9 +301,46 @@ public final class ColonyDashboard
+         return new Section("Research", lines);
+     }
+ 
++    private static void foodLines(final Observation data,final List<String> lines)
++    {
++        var colony=data.colony();
++        var citizens=colony.getCitizenManager().getCitizens();
++        int adults=0, hungry=0, planted=0, ripe=0, age=0;
++        boolean partial=citizens.size()>NATIVE_LIMIT || data.buildings().size()>NATIVE_LIMIT;
++        for(var c:citizens.stream().limit(NATIVE_LIMIT).toList()) {
++            if(c.isChild())continue;
++            adults++;
++            if(c.getSaturation()<6)hungry++;
++        }
++        long producers=data.buildings().stream().limit(NATIVE_LIMIT).filter(AdaptiveDevelopment::staffedFoodSource).count();
++        var hall=colony.getServerBuildingManager().getTownHall();
++        if(hall!=null && colony.getWorld() instanceof ServerLevel level && level.isLoaded(hall.getID())
++            && level.getBlockEntity(hall.getID()) instanceof com.minecolonies.core.tileentities.TileEntityRack rack) {
++            long[] plots=rack.getPersistentData().getLongArray("colonyautopilot:founding_wheat_plots");
++            int stageNow=MealClock.stage(colony,rack,level.getGameTime());
++            if(hungry>0 && stageNow>0)lines.add("Food recovery "+stageNow+"/5 | "+MealClock.action(stageNow));
++            partial |= plots.length>64;
++            for(long key:java.util.Arrays.stream(plots).limit(64).distinct().toArray()){
++                var at=BlockPos.of(key).above();
++                if(!level.isLoaded(at)){partial=true;continue;}
++                var state=level.getBlockState(at);
++                if(!state.is(net.minecraft.world.level.block.Blocks.WHEAT))continue;
++                int stage=state.getValue(net.minecraft.world.level.block.CropBlock.AGE);
++                planted++; age=Math.max(age,stage);
++                if(stage==7)ripe++;
++            }
++        } else partial=true;
++        lines.add(MealReport.summary(hungry,adults,producers,planted,ripe,age,partial));
++        if(hungry>0)lines.add(MealReport.next(GovernorSettings.enabled(colony) && GovernorSettings.mode(colony)==GovernorSettings.Mode.AUTO,
++            AutopilotConfig.productionPlanning(colony) && AutopilotConfig.live(colony,AutopilotConfig.GROWTH_ENABLED)
++            && AutopilotConfig.hutProcurement(colony),GovernorSettings.permits(colony,StrategicPolicy.Category.SPENDING),
++            WorkforceDirector.enabled(colony),producers,planted,ripe));
++    }
++
+     private static Section production(final Observation data)
+     {
+         final List<String> lines = new ArrayList<>();
++        foodLines(data,lines);
+         final var logistics = data.logistics();
+         final var forecast = data.production();
+         if (logistics == null)
+@@ -360,6 +397,13 @@ public final class ColonyDashboard
+         final List<String> lines = new ArrayList<>();
+         final var crews = data.buildings().stream().limit(NATIVE_LIMIT).filter(BuildingBuilder.class::isInstance).map(BuildingBuilder.class::cast)
+           .filter(crew -> crew.getBuildingLevel() > 0 && !crew.isDeconstructed()).toList();
++        if(data.colony().getWorld() instanceof net.minecraft.server.level.ServerLevel observedLevel){
++            crews.stream().limit(8).map(b->BuilderRecovery.status(observedLevel,b)).filter(s->!s.isEmpty()).limit(2).forEach(lines::add);
++        }
++        if(!WorkforceDirector.enabled(data.colony())) lines.add("Smart Workforce is off. Staff vacancies through native hiring or enable Workforce.");
++        else if(!AutopilotConfig.get(data.colony(),AutopilotConfig.JOB_REASSIGNMENT)) lines.add("Job transfers are off. Existing jobs are preserved.");
++        var lastSite=CoordinatedSites.lastReport(data.colony());
++        if(!lastSite.isEmpty())lines.add("Last site review · "+lastSite);
+         final long idleCrews = crews.stream().filter(crew -> !crew.hasWorkOrder()
+           && crew.getAllAssignedCitizen().stream().anyMatch(citizen -> !citizen.isPaused())).count();
+         final long assigned = data.orders().stream().limit(NATIVE_LIMIT).filter(IServerWorkOrder::isClaimed).count();
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/ColonyEconomy.java b/phase6/src/main/java/com/backwards/colonyautopilot/ColonyEconomy.java
+index 73ccdca..0543d24 100644
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/ColonyEconomy.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/ColonyEconomy.java
+@@ -77,6 +77,9 @@ final class ColonyEconomy {
+    private final ResearchDirector research;
+    private final ColonyRota rota = new ColonyRota();
+    private final ColonyRota foundingWorkers = new ColonyRota();
++   void queueSupplyReview(IColony colony, ServerLevel level) {
++      foundingWorkers.add(level.getServer(),colony);
++   }
+    private final ColonyRota remedyWorkers = new ColonyRota();
+    private final Map<ColonyId, String> foundingActivity = new HashMap<>();
+    private final ColonyLogistics logistics = new ColonyLogistics();
+@@ -1758,6 +1761,34 @@ final class ColonyEconomy {
+       return new ColonyEconomy.ReservationStock(colony, this.warehouseStock(colony));
+    }
+ 
++   record SeedSource(BlockPos rack, IBuilding warehouse, int allowance) {}
++
++   // Use the same per-rack snapshot as hut crafting and courier commitments.
++   // Never add the warehouse aggregate and the registered racks together.
++   SeedSource spareSeed(IColony colony, BlockPos from, int plots, boolean refresh) {
++      if (refresh) warehouseScans.remove(ColonyAutopilot.colonyKey(colony));
++      var stock=warehouseStock(colony,true);
++      if (!stock.complete() || stock.warehouses().size()!=1 || stock.racks().size()>256) return null;
++      var seed=new ItemStack(Items.WHEAT_SEEDS);
++      var item=key(seed);
++      int total=stock.total().getOrDefault(item,0);
++      if (total<=Math.max(2,plots)) return null;
++      int free=committedStockView(colony,stock,null).getOrDefault(item,0);
++      if (free<=0) return null;
++      var warehouse=stock.warehouses().getFirst();
++      if (DashboardSiteSettings.protectedBuilding(colony,warehouse.getID())) return null;
++      int exportable=StockPolicyPickup.exportable(warehouse,seed);
++      boolean complete=operatingFloors(colony).complete();
++      SeedSource best=null;
++      for (var entry:stock.racks().entrySet()) {
++          int n=SeedAllowance.pickup(total,free,exportable,plots,entry.getValue().stock().getOrDefault(item,0),complete);
++          if (n>0 && (best==null || from.distSqr(entry.getKey())<from.distSqr(best.rack()))) {
++              best=new SeedSource(entry.getKey(),warehouse,n);
++          }
++      }
++      return best;
++   }
++
+    int addonStock(IColony colony, ItemStack item, AddonApi.Region region, AddonOrders.Key ignore) {
+       ColonyEconomy.WarehouseStock stock = this.warehouseStock(colony, region != null);
+       return !stock.complete() ? -1 : scopedStock(stock, this.committedStockView(colony, stock, ignore), key(item), region);
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/CoordinatedSites.java b/phase6/src/main/java/com/backwards/colonyautopilot/CoordinatedSites.java
+index 2a81ba8..5560e04 100644
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/CoordinatedSites.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/CoordinatedSites.java
+@@ -33,8 +33,8 @@ import java.util.WeakHashMap;
+ final class CoordinatedSites
+ {
+     static final int REJECTED = Integer.MAX_VALUE;
+-    private static final int MAX_REVIEWS = 24;
+-    private static final int MAX_VOXELS = 32768;
++
++
+     private static final int ROAD_SCAN_RADIUS = 20;
+     private static final TagKey<Block> PATHS = TagKey.create(Registries.BLOCK, TagConstants.PATHING_BLOCKS);
+     private static final Map<IColony, String> LAST = new WeakHashMap<>();
+@@ -47,8 +47,32 @@ final class CoordinatedSites
+ 
+     static boolean enabled(final IColony colony) { return AutopilotConfig.get(colony, AutopilotConfig.COORDINATED_SITES); }
+ 
+-    static final class Search
++    private static final String TERRAIN_BUDGET = "projected native excavation or foundation fill exceeds the configured site budget";
++    private record Pose(ResourceLocation hut, String pack, String file, SiteSelector.Result site,
++                        int lift, String terrain, int cut, int fill) {}
++    private static final Map<IColony,RejectedSites<Pose>> REJECTIONS = new WeakHashMap<>();
++
++    static final class Search implements java.util.function.ToIntFunction<SiteSelector.Result>
+     {
++        private final RejectedSites<Pose> rejected;
++        private int skipped;
++
++        private Pose pose(SiteSelector.Result site) {
++            return new Pose(hut,pack,blueprint.getFileName(),site,lift,
++                AutopilotConfig.get(colony, AutopilotConfig.COORDINATED_TERRAIN),
++                AutopilotConfig.get(colony, AutopilotConfig.COORDINATED_SITE_CUT),
++                AutopilotConfig.get(colony, AutopilotConfig.COORDINATED_SITE_FILL));
++        }
++
++        boolean defer(SiteSelector.Result candidate) {
++            if (skipped>=96 || !rejected.recent(pose(candidate),level.getGameTime())) return false;
++            skipped++;
++            if(reviews==0) reason="recent plots failed ground checks, checking alternatives";
++            return true;
++        }
++
++        @Override public int applyAsInt(SiteSelector.Result candidate) { return score(candidate); }
++
+         private final IColony colony;
+         private final ServerLevel level;
+         private final Map<Direction, SiteSelector.Placement> options;
+@@ -74,6 +98,7 @@ final class CoordinatedSites
+           final Collection<SiteSelector.Footprint> reserved, final BlockPos apron)
+         {
+             this.colony = colony;
++            rejected=REJECTIONS.computeIfAbsent(colony, ignored->new RejectedSites<>());
+             this.level = level;
+             this.options = options;
+             this.rotations = rotations;
+@@ -99,7 +124,7 @@ final class CoordinatedSites
+         {
+             final var previous = ready.get(candidate);
+             if (previous != null) { return cost(previous, colony); }
+-            if (reviews++ >= MAX_REVIEWS || !TickBudget.optional()) { return REJECTED; }
++            if (reviews++ >= GroundBudget.reviews(blueprint.getSizeX(),blueprint.getSizeY(),blueprint.getSizeZ()) || !TickBudget.optional()) { return REJECTED; }
+             final var placement = options.get(candidate.facing());
+             final var plot = footprint(candidate, placement);
+             final var envelope = envelope(candidate, plot, future.get(candidate.facing()));
+@@ -114,6 +139,8 @@ final class CoordinatedSites
+             if (ground.reason() != null)
+             {
+                 reason = ground.reason();
++                // Only a failed ground survey is cached. Budget interruptions are retried.
++                rejected.failed(pose(candidate),level.getGameTime());
+                 return REJECTED;
+             }
+             final BlockPos landing = landing(candidate, placement, plot, candidate.anchor().getY() + doorOffset);
+@@ -347,6 +374,9 @@ final class CoordinatedSites
+     }
+ 
+     static void report(final IColony colony, final String line) { LAST.put(colony, line); }
++    static String lastReport(final IColony colony) {
++        return enabled(colony) ? LAST.getOrDefault(colony,"") : "";
++    }
+ 
+     static List<String> status(final IColony colony)
+     {
+@@ -377,10 +407,12 @@ final class CoordinatedSites
+         final int floor = site.anchor().getY() - 1;
+         final int blueprintBottom = actual.getY() - design.getPrimaryBlockOffset().getY();
+         final int top = blueprintBottom + design.getSizeY() - 1;
+-        final int volume = design.getSizeX() * design.getSizeY() * design.getSizeZ();
+-        if (volume > MAX_VOXELS || floor - blueprintBottom > 8 || level.isOutsideBuildHeight(top))
++        final int volume = GroundBudget.volume(design.getSizeX(),design.getSizeY(),design.getSizeZ());
++        if (volume == 0 || floor - blueprintBottom > 8 || level.isOutsideBuildHeight(top))
+         {
+-            return new Ground(0, 0, "blueprint ground profile exceeds the coordinated review bounds");
++            return new Ground(0, 0, volume == 0 ? "blueprint volume exceeds the coordinated review budget"
++                : floor - blueprintBottom > 8 ? "blueprint foundation extends more than eight blocks below ground"
++                : "blueprint roof exceeds the build height");
+         }
+         TickBudget.spend(1 + volume / 64);
+         final boolean preserve = "preserve".equals(AutopilotConfig.get(colony, AutopilotConfig.COORDINATED_TERRAIN));
+@@ -423,7 +455,7 @@ final class CoordinatedSites
+                           || authored.isFaceSturdy(level, pos, Direction.UP))) { fill++; }
+                     if (cut > maxCut || fill > maxFill)
+                     {
+-                        return new Ground(cut, fill, "projected native excavation or foundation fill exceeds the configured site budget");
++                        return new Ground(cut, fill, TERRAIN_BUDGET);
+                     }
+                 }
+             }
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/DashboardControls.java b/phase6/src/main/java/com/backwards/colonyautopilot/DashboardControls.java
+index dba2ef6..2acae83 100644
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/DashboardControls.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/DashboardControls.java
+@@ -60,6 +60,22 @@ public final class DashboardControls
+ 
+     public static String changeProposal(final IColony colony, final String verb, final String target, final String actor)
+     {
++        if(verb.equals("fix_automatically")){
++            if(!target.equals("construction") || !(colony.getWorld() instanceof ServerLevel level)
++                || !level.isLoaded(colony.getCenter()))return "Select a loaded colony.";
++            if(!GovernorSettings.enabled(colony) || GovernorSettings.mode(colony)!=GovernorSettings.Mode.AUTO)
++                return "Enable automatic strategy to queue recovery.";
++            if(!AutopilotConfig.live(colony,AutopilotConfig.GROWTH_ENABLED) || !AutopilotConfig.hutProcurement(colony)
++                || !AutopilotConfig.productionPlanning(colony) || !GovernorSettings.permits(colony,StrategicPolicy.Category.SPENDING))
++                return "Check Growth, hut procurement, Production and spending permissions.";
++            if(EmergencyDirector.active(colony,EmergencyDirector.Kind.DEFENSE) || EmergencyDirector.active(colony,EmergencyDirector.Kind.MEDICAL))
++                return "Wait for the active defense or medical response.";
++            if(!HutRecipeProcurement.queueSupplyReview(colony,level))return "Production is unavailable.";
++            GrowthDirector.recheckSupplies(colony);
++            ColonyDashboard.invalidate(colony);
++            ColonyJournal.recordPlayerDecision(colony,actor+" · requested a construction supply review");
++            return "Queued construction planning and supply recovery. Existing orders and settings remain in effect.";
++        }
+         if (verb.equals("protect_area") || verb.equals("pin_road") || verb.equals("unpin_road"))
+         {
+             final String[] corners = target.split("\\|", -1);
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoodRecovery.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoodRecovery.java
+new file mode 100644
+index 0000000..f024ab5
+--- /dev/null
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoodRecovery.java
+@@ -0,0 +1,13 @@
++package com.backwards.colonyautopilot;
++
++final class FoodRecovery {
++    private FoodRecovery() {}
++
++    static boolean severe(int hungry, int observed) {
++        return observed >= 2 && hungry >= 2 && hungry * 2 >= observed;
++    }
++
++    static boolean reserve(boolean shortage, int idle, String role) {
++        return shortage && idle <= 1 && "researcher".equals(role);
++    }
++}
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFieldSite.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFieldSite.java
+index a244be5..e87dfb4 100644
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFieldSite.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFieldSite.java
+@@ -133,18 +133,18 @@ final class FoundingFieldSite {
+         final net.minecraft.server.level.ServerPlayer owner;
+         final List<SiteSelector.Footprint> obstacles;
+         final Set<Long> roads;
+-        final Map<Long,Boolean> water=new HashMap<>(),moist=new HashMap<>();
++        final WaterSurvey hydration;
+         Probe(ServerLevel level,IColony colony,List<SiteSelector.Footprint> obstacles,Set<Long> roads){
+             this.level=level;this.colony=colony;this.obstacles=obstacles;this.roads=roads;
+             this.owner=colony==null?null:HutPlacement.owner(colony,level);
++            hydration = new WaterSurvey((x,y,z) -> {
++                var p = new BlockPos(x,y,z);
++                return level.isLoaded(p) && level.getFluidState(p).is(FluidTags.WATER);
++            });
++        }
++        boolean hydrated(BlockPos soil) {
++            return hydration.hydrated(soil.getX(),soil.getY(),soil.getZ());
+         }
+-        boolean hydrated(BlockPos soil){return moist.computeIfAbsent(soil.asLong(),ignored->{
+-            for(int x=-4;x<=4;x++){for(int z=-4;z<=4;z++){for(int y=0;y<=1;y++){
+-                var p=soil.offset(x,y,z);
+-                if(water.computeIfAbsent(p.asLong(),key->level.isLoaded(p) && level.getFluidState(p).is(FluidTags.WATER))){return true;}
+-            }}}
+-            return false;
+-        });}
+         boolean allowed(BlockPos p){
+             return level.isLoaded(p) && DistrictPlanning.claimedAnchor(colony,level,p)
+                 && level.mayInteract(owner,p) && level.mayInteract(owner,p.above())
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+index 7cd58a4..11763a6 100644
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -111,6 +111,30 @@ public final class FoundingFood {
+ 
+     // A staffed workplace may have stopped feeding residents. Reuse only
+     // a paid Hall loaf for an idle adult already within physical reach.
++    // One native meal per automatic review. Never move stock between citizens.
++    static void carriedMeal(IColony colony, ServerLevel level, java.util.List<ICitizenData> residents) {
++        if (!GovernorSettings.enabled(colony) || GovernorSettings.mode(colony) != GovernorSettings.Mode.AUTO
++            || !AdaptiveDevelopment.enabled(colony) || !AutopilotConfig.productionPlanning(colony)
++            || !GovernorSettings.permits(colony, StrategicPolicy.Category.SPENDING)
++            || EmergencyDirector.active(colony, EmergencyDirector.Kind.DEFENSE)
++            || EmergencyDirector.active(colony, EmergencyDirector.Kind.MEDICAL)) return;
++        for (var citizen : residents) {
++            if (citizen.isChild() || citizen.isPaused() || citizen.isAsleep() || citizen.getSaturation() >= 6
++                || WorkforceDirector.protectedEmployment(colony, citizen) || CareerDirector.training(citizen)) continue;
++            var actor = citizen.getEntity().orElse(null);
++            if (actor == null || actor.level() != level || !actor.isAlive() || actor.isPassenger()
++                || actor.getTarget() != null || nativeResting(actor) || actor.isUsingItem()) continue;
++            var inventory = citizen.getInventory();
++            for (int slot = 0; slot < inventory.getSlots(); slot++) {
++                var stack = inventory.getStackInSlot(slot);
++                if (!stack.isEmpty() && FoodUtils.canEat(stack, citizen.getHomeBuilding(), citizen.getWorkBuilding())) {
++                    ItemStackUtils.consumeFood(stack, actor, null);
++                    return;
++                }
++            }
++        }
++    }
++
+     static boolean reserveMealDue(IColony colony, ServerLevel level, IBuilding hall) {
+         if (hall == null || !StrategicGovernor.foodResponse(colony) || !level.isLoaded(hall.getID())
+               || !AdaptiveDevelopment.enabled(colony) || !AutopilotConfig.realisticProgression(colony)
+@@ -137,6 +161,7 @@ public final class FoundingFood {
+     }
+ 
+     static String serveReserve(IColony colony, ServerLevel level, IBuilding hall) {
++        if(!reserveMealDue(colony,level,hall))return null;
+         long now = level.getGameTime();
+         var actor = mealCandidates(colony, level, hall, false, now)
+             .filter(e -> e.getCitizenData().getJob() == null && e.getCitizenData().getWorkBuilding() == null
+@@ -154,8 +179,139 @@ public final class FoundingFood {
+                     .noneMatch(i -> FoodUtils.EDIBLE.test(e.getCitizenData().getInventory().getStackInSlot(i)))
+                 && FoodUtils.canEat(new ItemStack(Items.BREAD), e.getCitizenData().getHomeBuilding(), null))
+             .min(Comparator.comparingDouble(e -> e.getCitizenData().getSaturation())).orElse(null);
+-        if (actor == null) { return null; }
+-        return HutRecipeProcurement.foundingMealCraft(colony, level, hall, actor, new ItemStack(Items.BREAD), true, false);
++        if (actor != null && (hall.getBuildingLevel()<1 || !lastCollector(level,hall,actor) || offered(level,hall))) {
++            return HutRecipeProcurement.foundingMealCraft(colony, level, hall, actor, new ItemStack(Items.BREAD), true, false);
++        }
++        if (hall.getBuildingLevel()<1) return null;
++        // A workplace is never a licence to craft, forage or abandon cargo.
++        var people=colony.getCitizenManager().getCitizens().stream().limit(512)
++            .flatMap(c->c.getEntity().stream()).toList();
++        if (people.stream().anyMatch(e->e.goalSelector.getAvailableGoals().stream()
++                .anyMatch(g->g.getGoal() instanceof ForageTrip trip && trip.reserveWork!=null
++                    && trip.bush!=null && now<=trip.expires && trip.canUse()))) return null;
++        String last="colonyautopilot:last_ration_walk";
++        for(var person:people.stream().sorted(Comparator.comparingLong(e->e.getPersistentData().getLong(last))).toList()){
++            long since=now-person.getPersistentData().getLong(last);
++            if(person.getPersistentData().contains(last) && since>=0 && since<2400 || person.blockPosition().distSqr(hall.getID())>128*128
++                    || !rationEligible(colony,level,hall,person) || ownsMovement(person)
++                    || hasWoolErrand(person,now) || hasProspectingErrand(person,now) || hasHarvestErrand(person,now)
++                    || hasSupplyErrand(person,now) || hasHerdErrand(person,now)
++                    || FoundingFarmField.carryingFieldTask(level,person) || FoundingTimber.carrying(person)
++                    || CitizenWoodConversion.carrying(person) || CarpenterPrerequisite.carrying(person)) continue;
++            person.getPersistentData().putLong(last,now);
++            if(HutRecipeProcurement.inReach(level,person,hall.getID()))return takeRation(colony,level,hall,person);
++            walkForMeal(level,person,hall.getID(),hall.getID(),false,false);
++            for(var g:person.goalSelector.getAvailableGoals()){
++                if(g.getGoal() instanceof ForageTrip trip && trip.mealTrip && hall.getID().equals(trip.bush)){
++                    trip.reserveWork=person.getCitizenData().getWorkBuilding();
++                    trip.nextReserveCheck=now+40;
++                    trip.expires=Math.min(trip.expires,now+1200);
++                    if(level.getBlockEntity(hall.getID()) instanceof TileEntityRack source){
++                        source.getPersistentData().putLong(OFFERED,now);
++                        source.setChanged();
++                    }
++                    return "walking for an unreserved Town Hall loaf";
++                }
++            }
++        }
++        return actor==null ? null : HutRecipeProcurement.foundingMealCraft(colony,level,hall,actor,new ItemStack(Items.BREAD),true,false);
++    }
++
++    private static final String LAST_DINER="colonyautopilot:last_hall_loaf";
++    private static final String OFFERED="colonyautopilot:offered_loaf";
++    static boolean offered(ServerLevel level,IBuilding hall){
++        if(!(level.getBlockEntity(hall.getID()) instanceof TileEntityRack rack))return false;
++        var data=rack.getPersistentData();
++        long age=level.getGameTime()-data.getLong(OFFERED);
++        return data.contains(OFFERED) && age>=0 && age<2400;
++    }
++    static void receivedLoaf(TileEntityRack rack,AbstractEntityCitizen actor){
++        rack.getPersistentData().remove(OFFERED);
++        rack.getPersistentData().putInt(LAST_DINER,actor.getCitizenData().getId());
++        rack.setChanged();
++    }
++
++    static boolean lastCollector(ServerLevel level,IBuilding hall,AbstractEntityCitizen actor){
++        return level.isLoaded(hall.getID()) && level.getBlockEntity(hall.getID()) instanceof TileEntityRack rack
++            && rack.getPersistentData().contains(LAST_DINER)
++            && rack.getPersistentData().getInt(LAST_DINER)==actor.getCitizenData().getId();
++    }
++
++    // Only the previous collector yields a single remaining loaf to a live
++    // authorized trip. Never extend a deadline or move the item remotely.
++    static boolean waitForDiner(IColony colony,ServerLevel level,IBuilding hall,AbstractEntityCitizen actor){
++        if(hall.getBuildingLevel()<1 || !lastCollector(level,hall,actor)
++                || EmergencySupplies.count(hall,s->s.is(Items.BREAD))!=1)return false;
++        long now=level.getGameTime();
++        return colony.getCitizenManager().getCitizens().stream().limit(512)
++            .flatMap(c->c.getEntity().stream()).filter(e->e!=actor)
++            .anyMatch(e->e.goalSelector.getAvailableGoals().stream().anyMatch(g->
++                g.getGoal() instanceof ForageTrip trip && trip.reserveWork!=null
++                && hall.getID().equals(trip.bush) && now<=trip.expires
++                && trip.canUse() && rationEligible(colony,level,hall,e) && reserveMealDue(colony,level,hall)));
++    }
++
++    static boolean canCollectRation(ICitizenData c) {
++        if(c.getJob()==null || c.getInventory().getSlots()>128)return false;
++        boolean research=c.getJob() instanceof com.minecolonies.core.colony.jobs.JobResearch
++            && c.getWorkBuilding() instanceof com.minecolonies.core.colony.buildings.workerbuildings.BuildingUniversity;
++        for(int i=0;i<c.getInventory().getSlots();i++){
++            var held=c.getInventory().getStackInSlot(i);
++            if(!held.isEmpty() && (!research || FoodUtils.EDIBLE.test(held)
++                && FoodUtils.canEat(held,c.getHomeBuilding(),c.getWorkBuilding())))return false;
++        }
++        // Items rejected by native dining rules stay untouched. A courier
++        // must still have no cargo, pending delivery or legacy custody marker.
++        if(research)return true;
++        if(!(c.getJob() instanceof com.minecolonies.core.colony.jobs.JobDeliveryman courier)
++            || !(courier instanceof CourierMealCustody.NativeJob access) || !courier.getTaskQueue().isEmpty())return false;
++        var state=access.colonyautopilot$mealCustody();
++        return state!=null && state.legacyCount()==0 && state.ongoing()!=null && state.ongoing().isEmpty();
++    }
++
++    private static boolean rationEligible(IColony colony,ServerLevel level,IBuilding hall,AbstractEntityCitizen actor){
++        var c=actor.getCitizenData();
++        var work=c.getWorkBuilding();
++        return c.getColony()==colony && work!=null && work.getColony()==colony && level.isLoaded(work.getID())
++            && level.isLoaded(actor.blockPosition()) && !work.isDeconstructed() && !hall.isDeconstructed()
++            && hall.getBuildingLevel()>0 && AutopilotConfig.live(colony,AutopilotConfig.GROWTH_ENABLED)
++            && !c.isChild() && !c.isPaused() && !c.isAsleep() && c.getSaturation()<6
++            && actor.level()==level && actor.isAlive() && !actor.isPassenger() && actor.getTarget()==null && !nativeResting(actor)
++            && !c.getCitizenDiseaseHandler().isSick() && !CareerDirector.training(c) && !WorkforceDirector.protectedEmployment(colony,c)
++            && !DashboardSiteSettings.protectedBuilding(colony,work.getID())
++            && !HutRecipeProcurement.onDelivery(actor) && !FoundingTimber.dryCargoReturnPending(actor)
++            && !actor.getPersistentData().contains("colonyautopilot:food_storage_transfer")
++            && !actor.getPersistentData().contains("colonyautopilot:pre_order_raw")
++            && !actor.getPersistentData().contains("colonyautopilot:raw_storage_transfer")
++            && canCollectRation(c) && FoodUtils.canEat(new ItemStack(Items.BREAD),c.getHomeBuilding(),work)
++            && ProviderMilitary.changeHold(c,MilitaryApi.CitizenOperation.ECONOMIC_WORK,null,hall.getID())==null
++            && colony.getPermissions().hasPermission(colony.getPermissions().getRankOwner(),Action.OPEN_CONTAINER)
++            && NativeFarmerDump.allowed(colony,level,actor.blockPosition());
++    }
++
++    private static String takeRation(IColony colony,ServerLevel level,IBuilding hall,AbstractEntityCitizen actor){
++        if(!rationEligible(colony,level,hall,actor) || !reserveMealDue(colony,level,hall)
++            || !HutRecipeProcurement.inReach(level,actor,hall.getID())
++            || !(level.getBlockEntity(hall.getID()) instanceof TileEntityRack rack))return null;
++        var stock=rack.getInventory();
++        for(int i=0;i<stock.getSlots();i++){
++            var item=stock.extractItem(i,1,true);
++            if(!item.is(Items.BREAD) || !SupplyAcquisitions.plain(item) || FoodUtils.getFoodValue(item,actor)<=0)continue;
++            var loaf=stock.extractItem(i,1,false);
++            if(loaf.isEmpty())return null;
++            double before=actor.getCitizenData().getSaturation();
++            ItemStackUtils.consumeFood(loaf,actor,null);
++            boolean ate=actor.getCitizenData().getSaturation()>before;
++            if(ate)receivedLoaf(rack,actor);
++            if(!ate && !loaf.isEmpty()){
++                var rest=stock.insertItem(i,loaf,false);
++                if(!rest.isEmpty())net.minecraft.world.level.block.Block.popResource(level,hall.getID(),rest);
++            }
++            rack.setChanged();
++            HutRecipeProcurement.stockChanged(colony);
++            return ate ? "ate one paid loaf at the Town Hall" : null;
++        }
++        return null;
+     }
+ 
+     static String review(IColony colony,ServerLevel level,IBuilding hall){
+@@ -198,6 +354,22 @@ public final class FoundingFood {
+                 }
+             }
+         }
++        // A resident with an empty stomach keeps returning to work before the
++        // next survey. Give a healthy, unassigned adult the unstaffed plot.
++        if (hall.getBuildingLevel()>0 && StrategicGovernor.foodResponse(colony)
++                && colony.getCitizenManager().getCitizens().stream().filter(c->!c.isChild() && c.getSaturation()<6).limit(2).count()>=2
++                && colony.getServerBuildingManager().getBuildings().values().stream().noneMatch(AdaptiveDevelopment::staffedFoodSource)
++                && EmergencySupplies.count(hall,s->s.is(Items.BREAD))==0) {
++            var helper=mealCandidates(colony,level,hall,true,now)
++                .filter(e->LocalGrainPolicy.helper(e.getCitizenData().getJob()!=null,e.getCitizenData().getWorkBuilding()!=null,
++                    e.getCitizenData().getSaturation(),e.getCitizenData().getCitizenDiseaseHandler().isSick())
++                    && !FoundingTimber.carrying(e) && !CitizenWoodConversion.carrying(e)
++                    && !CarpenterPrerequisite.carrying(e) && !e.getPersistentData().contains("colonyautopilot:pre_order_raw")
++                    && !e.getPersistentData().contains("colonyautopilot:raw_storage_transfer")
++                    && ProviderMilitary.changeHold(e.getCitizenData(), MilitaryApi.CitizenOperation.ECONOMIC_WORK, null, hall.getID())==null)
++                .min(Comparator.comparingInt(e->e.getCitizenData().getId())).orElse(null);
++            if(helper!=null)actor=helper;
++        }
+         return reviewMeal(colony,level,hall,actor,now);
+     }
+ 
+@@ -447,6 +619,7 @@ public final class FoundingFood {
+     // Only defer a non-urgent collection for a hungrier adult who can eat
+     // this bread here now. A distant or blocked citizen cannot lock the rack.
+     static boolean yieldLoaf(IColony colony, ServerLevel level, IBuilding hall, AbstractEntityCitizen actor) {
++        if(waitForDiner(colony,level,hall,actor))return true;
+         double saturation = actor.getCitizenData().getSaturation();
+         if (saturation < 10) { return false; }
+         var plan = provision(colony,level,hall);
+@@ -574,6 +747,15 @@ public final class FoundingFood {
+         goal.nextHarvest=level.getGameTime()+20;
+     }
+ 
++    // This trip exists only after an active plot and a dry Hall return were
++    // proved. Re-enter grain work on arrival so payment rechecks the rack.
++    static void walkForPlotTool(ServerLevel level,AbstractEntityCitizen actor,BlockPos target,BlockPos hall,boolean exact){
++        var goal=taskGoal(level,actor,target);
++        goal.hallPos=hall;
++        goal.grainTrip=true;
++        goal.exact=exact;
++    }
++
+     static void walkToStand(ServerLevel level,AbstractEntityCitizen actor,BlockPos stand){
+         taskGoal(level,actor,stand).exact=true;
+     }
+@@ -635,6 +817,16 @@ public final class FoundingFood {
+             && trip.herdTrip && trip.bush!=null && trip.expires>=now);
+     }
+ 
++    static boolean shearsCommitted(IColony colony,ServerLevel level,com.minecolonies.core.colony.workorders.WorkOrderBuilding order){
++        if(order==null)return false;
++        long now=level.getGameTime();
++        return colony.getCitizenManager().getCitizens().stream().limit(64).flatMap(c->c.getEntity().stream())
++            .filter(actor->actor.level()==level && actor.isAlive())
++            .anyMatch(actor->actor.goalSelector.getAvailableGoals().stream().anyMatch(entry->
++                entry.getGoal() instanceof ForageTrip goal && goal.woolTrip!=null
++                && goal.woolTrip.order()==order && goal.expires>=now && goal.bush!=null && goal.canUse()));
++    }
++
+     static boolean hasWoolErrand(AbstractEntityCitizen actor,long now){
+         for(var entry:actor.goalSelector.getAvailableGoals()){
+             if(entry.getGoal() instanceof ForageTrip trip && trip.woolTrip!=null){
+@@ -799,6 +991,7 @@ public final class FoundingFood {
+       goal.foodSupplyTrip = false;
+       goal.arrivedAtRack = 0L;
+       goal.mealTrip = false;
++      goal.reserveWork = null;
+       goal.grainTrip = false;
+       goal.replantSoil = null;
+       goal.nextHarvest = 0L;
+@@ -869,6 +1062,8 @@ public final class FoundingFood {
+       private BlockPos replantSoil;
+       private boolean exact;
+       private boolean mealTrip;
++      private IBuilding reserveWork;
++      private long nextReserveCheck;
+       private boolean bakeForHall;
+       private boolean herdTrip;
+       private Cow leadingCow;
+@@ -914,6 +1109,7 @@ public final class FoundingFood {
+          this.travelOnly = false;
+          this.exact = false;
+          this.mealTrip = false;
++         this.reserveWork = null;
+          this.grainTrip = false;
+          this.raw = null;
+          this.supplyGatherCompletion = null;
+@@ -986,13 +1182,28 @@ public final class FoundingFood {
+                            return false;
+                         } else {
+                            IColony colony = citizen.getColony();
++                           if(this.reserveWork!=null){
++                              var hall = colony==null?null:colony.getServerBuildingManager().getTownHall();
++                              if(hall==null || !this.mealTrip || this.reserveWork!=citizen.getWorkBuilding() || !hall.getID().equals(this.bush)
++                                 || citizen.getSaturation()>=6 || !canCollectRation(citizen)){
++                                  this.bush=null;
++                                  return false;
++                              }
++                              if(level.getGameTime()>=this.nextReserveCheck){
++                                 if(!reserveMealDue(colony,level,hall) || !rationEligible(colony,level,hall,this.actor)){
++                                    this.bush=null;
++                                    return false;
++                                 }
++                                 this.nextReserveCheck=level.getGameTime()+40;
++                              }
++                           }
+                            return colony != null
+                               && AutopilotConfig.hutProcurement(colony)
+                               && AutopilotConfig.live(colony, AutopilotConfig.GROWTH_ENABLED)
+                               && GovernorSettings.mode(colony) == GovernorSettings.Mode.AUTO
+                               && GovernorSettings.permits(colony, StrategicPolicy.Category.SPENDING)
+                               && (
+-                                 this.fieldWorkplace != null
++                                 this.fieldWorkplace != null || this.reserveWork!=null
+                                     || FoundingFood.canTendFoundingPlot(level, citizen)
+                                     || citizen.getWorkBuilding() instanceof BuildingBuilder
+                                     || this.travelOnly
+@@ -1250,7 +1461,9 @@ public final class FoundingFood {
+                                              )
+                                              && !DashboardSiteSettings.protectedBuilding(colony, this.hallPos)
+                                              && colony.getPermissions().hasPermission(colony.getPermissions().getRankOwner(), Action.OPEN_CONTAINER)) {
+-                                             String progress = HutRecipeProcurement.foundingMealCraft(
++                                             String progress = this.reserveWork!=null
++                                                ? (this.actor.getCitizenData().getWorkBuilding()==this.reserveWork ? takeRation(colony,level,hall,this.actor) : null)
++                                                : HutRecipeProcurement.foundingMealCraft(
+                                                 colony, level, hall, this.actor, new ItemStack(Items.BREAD), !this.bakeForHall
+                                              );
+                                              if (progress != null) {
+@@ -1358,3 +1571,4 @@ public final class FoundingFood {
+       ACCEPTED_RETURN;
+    }
+ }
++
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+index 364a791..d6d8984 100644
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -597,6 +597,10 @@ final class FoundingGrain {
+                BlockPos best = null;
+                double distance = Double.MAX_VALUE;
+                FoundingGrain.Bank bank = null;
++               if (seed<0) {
++                  var pickup=HutRecipeProcurement.gatherSpareSeeds(colony,level,hall,actor,plots.size());
++                  if(pickup!=null)return pickup;
++               }
+                if (seed >= 0) {
+                   bank = bank(colony, level, hall, rack, actor, plots, allowed);
+                   if (bank != null) {
+@@ -642,11 +646,12 @@ final class FoundingGrain {
+          AbstractEntityCitizen actor, FakePlayer owner, java.util.Set<Long> plots, Bank bank, int hoe, boolean idle) {
+       BlockPos best = bank.soil();
+       if (bank.searched()) {
+-         return "proved a dry Hall return from an irrigated founding bank";
++         return "proved a dry Hall return from a founding wheat site";
+       }
+ 
+       if (hoe < 0) {
+-         return HutRecipeProcurement.foundingMealCraft(colony, level, hall, actor, new ItemStack(Items.WOODEN_HOE));
++         return HutRecipeProcurement.foundingMealCraft(colony, level, hall, actor, new ItemStack(Items.WOODEN_HOE),
++            true,true,LocalGrainPolicy.toolTrip(hall.getBuildingLevel(),StrategicGovernor.foodResponse(colony),idle));
+       }
+ 
+       BlockPos stand = best.above();
+@@ -658,6 +663,7 @@ final class FoundingGrain {
+ 
+          String result = use(level, actor, owner, best, hoe, "tilled a founding wheat plot");
+          if (level.getBlockState(best).is(Blocks.FARMLAND)) {
++            if(irrigated(level,best))rack.getPersistentData().remove(REJECTED_BANKS);
+             plots.add(best.asLong());
+             rack.getPersistentData().putLongArray("colonyautopilot:founding_wheat_plots", plots.stream().mapToLong(Long::longValue).toArray());
+             rack.setChanged();
+@@ -683,6 +689,22 @@ final class FoundingGrain {
+       }
+    }
+ 
++    private static final String REJECTED_BANKS="colonyautopilot:rejected_banks";
++    private static final String LOCAL_CURSOR="colonyautopilot:local_grain_cursor";
++
++    // Vanilla planted wheat can grow slowly on unhydrated farmland. Try only
++    // near the Hall after repeated route failures, using the same paid actions.
++    private static boolean localFood(IColony colony,IBuilding hall,int plots,int rejected){
++        return LocalGrainPolicy.tryLocal(rejected,plots,hall.getBuildingLevel(),
++            colony.getCitizenManager().getCitizens().stream().filter(c->!c.isChild() && c.getSaturation()<6).limit(6).count())
++            && colony.getServerBuildingManager().getBuildings().values().stream().noneMatch(AdaptiveDevelopment::staffedFoodSource);
++    }
++
++    private static boolean localSoil(ServerLevel level,IBuilding hall,BlockPos soil){
++        return soil.distSqr(hall.getID())<=LocalGrainPolicy.RADIUS*LocalGrainPolicy.RADIUS && level.getMaxLocalRawBrightness(soil.above(),0)>=9
++            && level.getBlockState(soil).is(Blocks.GRASS_BLOCK);
++    }
++
+     private static Bank bank(IColony colony,ServerLevel level,IBuilding hall,TileEntityRack rack,
+         AbstractEntityCitizen actor,java.util.Set<Long> plots,java.util.function.Predicate<BlockPos> allowed){
+         var saved=actor.getPersistentData();
+@@ -696,7 +718,9 @@ final class FoundingGrain {
+                 clearHint(actor);return null;
+             }
+             soil=BlockPos.of(hint.getLong("soil"));
+-            if(!bankSoil(level,hall,soil,plots,allowed,hydrated)){
++            boolean localHint=hint.getBoolean("local");
++            if(!bankSoil(level,hall,soil,plots,allowed,p->hydrated.test(p) ||
++                localHint && localFood(colony,hall,plots.size(),rack.getPersistentData().getInt(REJECTED_BANKS)) && localSoil(level,hall,p))){
+                 clearHint(actor);return null;
+             }
+         }else{
+@@ -706,7 +730,21 @@ final class FoundingGrain {
+             if(offsets.length!=BANK_WINDOWS.length){offsets=new int[BANK_WINDOWS.length];}
+             int first=Math.floorMod(offsets[window],WINDOW_COLUMNS);
+             var center=hall.getID().offset(BANK_WINDOWS[window][0],0,BANK_WINDOWS[window][1]);
+-            for(int checked=0;checked<WINDOW_COLUMNS;checked++){
++            boolean local=false;
++            if(window%2==0 && site.getInt(REJECTED_BANKS)>=3 && localFood(colony,hall,plots.size(),site.getInt(REJECTED_BANKS))){
++                int cursor=site.getInt(LOCAL_CURSOR);
++                for(int n=0;n<64;n++){
++                    int cell=LocalGrainPolicy.cell(cursor,n);
++                    int x=hall.getID().getX()+LocalGrainPolicy.dx(cell),z=hall.getID().getZ()+LocalGrainPolicy.dz(cell);
++                    site.putInt(LOCAL_CURSOR,LocalGrainPolicy.cell(cell,1));
++                    if(!level.hasChunk(x>>4,z>>4))continue;
++                    var p=bankSurfaceSoil(level,x,z);
++                    if(!deferred(level,actor,p) && bankSoil(level,hall,p,plots,allowed,t->localSoil(level,hall,t))){
++                        soil=p;local=true;break;
++                    }
++                }
++            }
++            for(int checked=0;soil==null && checked<WINDOW_COLUMNS;checked++){
+                 int cell=(first+checked)%WINDOW_COLUMNS;
+                 int x=center.getX()+cell/WINDOW_WIDTH-32,z=center.getZ()+cell%WINDOW_WIDTH-32;
+                 // No chunk is loaded by survey, and a coordinate outside the
+@@ -721,10 +759,14 @@ final class FoundingGrain {
+             site.putInt(BANK_WINDOW,(window+1)%BANK_WINDOWS.length);site.putIntArray(BANK_OFFSETS,offsets);rack.setChanged();
+             if(soil==null){return null;}
+             hint=new net.minecraft.nbt.CompoundTag();hint.putInt("colony",colony.getID());
+-            hint.putLong("hall",hall.getID().asLong());hint.putLong("soil",soil.asLong());saved.put(BANK_HINT,hint);
++            hint.putBoolean("local",local);hint.putLong("hall",hall.getID().asLong());hint.putLong("soil",soil.asLong());saved.put(BANK_HINT,hint);
+         }
+         int ready=activeReturn(colony,level,hall,actor,soil,soil.above());
+         if(ready<0){
++            if(!hint.getBoolean("local")){
++                var site=rack.getPersistentData();
++                site.putInt(REJECTED_BANKS,Math.min(3,site.getInt(REJECTED_BANKS)+1));rack.setChanged();
++            }
+             defer(level,actor,soil);clearHint(actor);return null;
+         }
+         return ready==0?null:new Bank(soil,ready==2);
+@@ -1039,7 +1081,9 @@ final class FoundingGrain {
+                && hasHoe(actor)
+                && plots.size() < plotLimit(colony,level,hall)
+                && activeReturnReady(colony, level, hall, actor, journey.target())
+-               && bankSoil(level, hall, soil, plots, p -> allowed(colony, level, p));
++               && bankSoil(level,hall,soil,plots,p->allowed(colony,level,p),
++                   p->irrigated(level,p) || hint.getBoolean("local") && localSoil(level,hall,p)
++                       && localFood(colony,hall,plots.size(),rack.getPersistentData().getInt(REJECTED_BANKS)));
+          }
+ 
+          if (!plots.contains(soil.asLong()) || !level.getBlockState(soil).is(Blocks.FARMLAND)) {
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingTimber.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingTimber.java
+index fc9b292..2ebd529 100644
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingTimber.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingTimber.java
+@@ -536,6 +536,8 @@ final class FoundingTimber {
+ 
+             BlockPos protectedCandidate = null;
+             boolean continuingBest = false;
++            var reserve = raw == Raw.TIMBER && specificLog.isEmpty() && !withinReach && destination == null
++                ? new TimberReserve<Item,BlockPos>() : null;
+             double distance = Double.MAX_VALUE;
+             BlockPos home = storage;
+             long now = level.getGameTime();
+@@ -716,6 +718,9 @@ final class FoundingTimber {
+                                     site.contains("colonyautopilot:founding_next_trunk") && site.getLong("colonyautopilot:founding_next_trunk") == at.asLong()
+                                        || unfinished.contains(Long.toString(at.asLong()))
+                                  );
++                              if (reserve != null && !continuing) {
++                                  reserve.observe(level.getBlockState(at).getBlock().asItem(),at,candidate);
++                              }
+                               if (continuing && !continuingBest || continuing == continuingBest && candidate < distance) {
+                                  distance = candidate;
+                                  best = at;
+@@ -727,6 +732,9 @@ final class FoundingTimber {
+                   }
+                }
+             }
++            if (reserve != null && !continuingBest && best != null) {
++                best = reserve.select(best,distance);
++            }
+             String resource = switch (raw) {
+                case TIMBER -> "timber";
+                case STONE -> "surface stone";
+@@ -810,7 +818,12 @@ final class FoundingTimber {
+                      detours.putLong(Long.toString(best.asLong()), now + 400L);
+                      data.put("colonyautopilot:founding_detours", detours);
+                      if (!withinReach) {
+-                        site.putInt(surveyKey, (window + 1) % 9);
++                        if (raw == Raw.IRON) {
++                           int retries = OreSurvey.retryCount(now, site.getLong(surveyKey+"_blockedAt"), site.getInt(surveyKey+"_attempts"));
++                           site.putInt(surveyKey+"_attempts",retries);
++                           site.putLong(surveyKey+"_blockedAt",now);
++                           site.putInt(surveyKey, OreSurvey.next(window,retries));
++                        } else site.putInt(surveyKey, (window + 1) % 9);
+                         rack.setChanged();
+                      }
+ 
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingWool.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingWool.java
+index 240e7d2..7e738f5 100644
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingWool.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingWool.java
+@@ -33,6 +33,27 @@ final class FoundingWool {
+     record Trip(IBuilding hall,BuildingBuilder builder,WorkOrderBuilding order,IJob<?> job,
+         IBuilding workplace,java.util.List<Demand> demands,Sheep sheep){}
+ 
++    static AbstractEntityCitizen nearbyMiner(IColony colony,ServerLevel level,IBuilding hall,
++        java.util.List<AbstractEntityCitizen> candidates,AbstractEntityCitizen fallback){
++        // Moving an already paid batch needs access to the Hall and furnace,
++        // not a second mining trip. Keep all native movement and payment checks.
++        boolean paid=level.isLoaded(hall.getID()) && level.getBlockEntity(hall.getID()) instanceof com.minecolonies.core.tileentities.TileEntityRack rack
++            && rack.getInventory().getSlots()<=128 && FoundingSmelting.paidIronWork(level,hall,rack);
++        return candidates.stream().limit(64).filter(worker -> worker.getCitizenData().getJob()==null
++            && worker.getCitizenData().getSaturation()>=8 && !worker.getCitizenData().isPaused()
++            && !worker.getCitizenData().isAsleep() && !worker.getCitizenData().isChild()
++            && !CareerDirector.training(worker.getCitizenData())
++            && !WorkforceDirector.protectedEmployment(colony,worker.getCitizenData())
++            && !FoundingTimber.carrying(worker) && !HutRecipeProcurement.onDelivery(worker)
++            && !FoundingFood.hasSupplyErrand(worker,level.getGameTime())
++            && WorkstationWalk.activeDryFooting(level,worker)
++            && (paid || !FoundingTimber.ironMiningTool(worker).isEmpty())
++            && HutRecipeProcurement.mayFinishFoundingPickup(colony,level,hall,worker))
++            .min(java.util.Comparator.<AbstractEntityCitizen>comparingInt(w->paid
++                && HutRecipeProcurement.inReach(level,w,hall.getID())?0:1)
++                .thenComparingDouble(w->w.blockPosition().distSqr(hall.getID()))).orElse(fallback);
++    }
++
+     static AbstractEntityCitizen equippedWorker(IColony colony,ServerLevel level,IBuilding hall,
+         java.util.List<AbstractEntityCitizen> candidates,AbstractEntityCitizen fallback){
+         return candidates.stream().filter(worker->worker.getCitizenData().getSaturation()>=8
+@@ -66,6 +87,10 @@ final class FoundingWool {
+         if(sheep==null){return null;}
+         var shears=shears(helper);
+         if(shears.isEmpty()){
++            // A walking shearer is absent from the free-worker list. Do not
++            // mine replacement iron while the original paid tool is in use.
++            if(builder!=null && builder.getWorkOrder() instanceof WorkOrderBuilding order
++                    && FoundingFood.shearsCommitted(colony,level,order))return null;
+             var recovered=recoverUnusedShears(colony,level,helper);
+             return recovered!=null?recovered:HutRecipeProcurement.obtainFoundingShears(colony,level,hall,helper);
+         }
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/GroundBudget.java b/phase6/src/main/java/com/backwards/colonyautopilot/GroundBudget.java
+new file mode 100644
+index 0000000..b106a9d
+--- /dev/null
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/GroundBudget.java
+@@ -0,0 +1,19 @@
++// GPL-3.0
++package com.backwards.colonyautopilot;
++
++final class GroundBudget {
++    static final int REVIEWS = 24;
++    private static final int STANDARD = 32768;
++    private static final int LIMIT = 3 * STANDARD;
++    private GroundBudget() {}
++
++    static int volume(int x, int y, int z) {
++        if (x<=0 || y<=0 || z<=0 || x>LIMIT/y || x*y>LIMIT/z) return 0;
++        return x*y*z;
++    }
++
++    static int reviews(int x, int y, int z) {
++        int size=volume(x,y,z);
++        return size==0 ? 1 : Math.min(REVIEWS, REVIEWS*STANDARD/size);
++    }
++}
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/GrowthDirector.java b/phase6/src/main/java/com/backwards/colonyautopilot/GrowthDirector.java
+index a7bc97d..3715681 100644
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/GrowthDirector.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/GrowthDirector.java
+@@ -138,6 +138,7 @@ public class GrowthDirector {
+    private static final long BARRACKS_FOR_DRUIDS_COOLDOWN = 48000L;
+    private static final Map<ColonyId, Long> anticipationConversion = new HashMap<>();
+    private final Map<ColonyId, Long> blockedUntil = new HashMap<>();
++   private final Map<ColonyId, PlanningNotices<Block>> planningNotices = new HashMap<>();
+    private final Map<ColonyId, String> lastGateLogged = new HashMap<>();
+    private final Map<ColonyId, String> housingHoldLogged = new HashMap<>();
+    private final Map<ColonyId, Set<Block>> unavailableHuts = new HashMap<>();
+@@ -504,6 +505,10 @@ public class GrowthDirector {
+         this.housing = housing;
+     }
+ 
++   static void recheckSupplies(IColony colony) {
++      if(instance!=null && instance.planning!=null) instance.planning.invalidate(ColonyAutopilot.colonyKey(colony));
++   }
++
+    public static List<String> planningStatus(IColony colony) {
+       return instance != null && instance.planning != null ? instance.planning.status(colony) : List.of();
+    }
+@@ -1693,6 +1698,7 @@ public class GrowthDirector {
+       this.materialPlacements.clear();
+       this.reservedPlots.clear();
+       this.blockedUntil.clear();
++      this.planningNotices.clear();
+       this.lastGateLogged.clear();
+       this.housingHoldLogged.clear();
+       this.unavailableHuts.clear();
+@@ -1884,6 +1890,7 @@ public class GrowthDirector {
+          this.pendingSince,
+          this.reservedPlots,
+          this.blockedUntil,
++         this.planningNotices,
+          this.lastGateLogged,
+          this.housingHoldLogged,
+          this.unavailableHuts,
+@@ -2786,7 +2793,10 @@ public class GrowthDirector {
+                && BuilderCap.mayPlace(colony, level, hut)) {
+                GrowthDirector.ResolvedStep profile = focus.objectiveId() == null ? null : GrowthProfiles.placementStep(colony, hut, focus.objectiveId());
+                if (profile != null || GrowthProfiles.mayLegacyTarget(colony, hut)) {
+-                  ColonyAutopilot.LOGGER.info("[{}] planning {} to advance {}", new Object[]{colony.getName(), hut.getName().getString(), focus.goal()});
++                  if (planningNotices.computeIfAbsent(ColonyAutopilot.colonyKey(colony), ignored -> new PlanningNotices<>())
++                        .announce(hut, focus.goal(), level.getGameTime())) {
++                     ColonyAutopilot.LOGGER.info("[{}] planning {} to advance {}", colony.getName(), hut.getName().getString(), focus.goal());
++                  }
+                   this.beginPlacement(
+                      colony, level, profile == null ? new GrowthDirector.ResolvedStep(hut, hut.getName().getString(), 0, 1) : profile, hut, true
+                   );
+@@ -3513,7 +3523,7 @@ public class GrowthDirector {
+                         CoordinatedSites.townHallApron(colony, level)
+                      )
+                      : null;
+-                  ToIntFunction<SiteSelector.Result> approachCost = coordinated == null ? null : coordinated::score;
++                  ToIntFunction<SiteSelector.Result> approachCost = coordinated;
+                   BlockPos playerSite = DashboardSiteSettings.preferred(colony, hutId);
+                   if (constraint == null
+                      || playerSite == null
+@@ -7158,3 +7168,4 @@ public class GrowthDirector {
+    private record StagedFrontier(BlockPos frontier, long until) {
+    }
+ }
++
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/HousingCommutes.java b/phase6/src/main/java/com/backwards/colonyautopilot/HousingCommutes.java
+index 2887db8..390b755 100644
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/HousingCommutes.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/HousingCommutes.java
+@@ -114,6 +114,13 @@ final class HousingCommutes
+           && (floor.isFaceSturdy(level, support, Direction.UP) || floor.is(Blocks.DIRT_PATH));
+     }
+ 
++    static boolean dryStep(final net.minecraft.world.level.block.state.BlockState state)
++    {
++        return state.getBlock() instanceof net.minecraft.world.level.block.StairBlock
++          && state.getValue(net.minecraft.world.level.block.StairBlock.HALF) == net.minecraft.world.level.block.state.properties.Half.BOTTOM
++          && state.getFluidState().isEmpty() && !state.is(DANGEROUS);
++    }
++
+     static boolean headroom(final ServerLevel level, final BlockPos pos)
+     {
+         if (level.isOutsideBuildHeight(pos) || !level.isLoaded(pos))
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+index a1801ee..74f811d 100644
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+@@ -175,6 +175,11 @@ final class HutRecipeProcurement {
+    private static final Map<IColony, Long> WORKSHOP_SURVEYS = new WeakHashMap<>();
+    private static final List<HutRecipeProcurement.KitApproach> KIT_APPROACHES = new ArrayList<>();
+    private static ColonyEconomy economy;
++   static boolean queueSupplyReview(IColony colony, ServerLevel level) {
++      if(economy==null) return false;
++      economy.queueSupplyReview(colony,level);
++      return true;
++   }
+    static final String PARCEL = "colonyautopilot:first_builder_parcel";
+    private static final String FOUNDING_TABLE = "colonyautopilot:founding_table";
+    static final String NATIVE_DELIVERY_OWNERS = "colonyautopilot:founding_native_delivery_owners";
+@@ -657,6 +662,65 @@ final class HutRecipeProcurement {
+       }
+    }
+ 
++    static String gatherSpareSeeds(IColony colony, ServerLevel level, IBuilding hall, AbstractEntityCitizen actor, int plots) {
++        var person=actor.getCitizenData();
++        if (economy==null || hall.getBuildingLevel()<1 || !StrategicGovernor.foodResponse(colony)
++            || !LocalGrainPolicy.helper(person.getJob()!=null,person.getWorkBuilding()!=null,person.getSaturation(),
++                person.getCitizenDiseaseHandler().isSick()) || person.isChild() || person.isAsleep() || person.isPaused()
++            || WorkforceDirector.protectedEmployment(colony,person) || CareerDirector.training(person)
++            || !GovernorSettings.permits(colony,StrategicPolicy.Category.SPENDING)
++            || !AutopilotConfig.productionPlanning(colony) || !AutopilotConfig.hutProcurement(colony)
++            || GovernorSettings.mode(colony)!=GovernorSettings.Mode.AUTO || onDelivery(actor)
++            || actor.getTarget()!=null || !actor.isAlive() || actor.isPassenger()
++            || colony.getServerBuildingManager().getBuildings().values().stream().anyMatch(AdaptiveDevelopment::staffedFoodSource)) return null;
++        final String key="colonyautopilot:seed_pickup_start";
++        var data=actor.getPersistentData();
++        long now=level.getGameTime();
++        long elapsed=now-data.getLong(key);
++        if (data.contains(key) && elapsed>=1200 && elapsed<3600) return null;
++        var source=economy.spareSeed(colony,actor.blockPosition(),plots,false);
++        if(source==null) return null;
++        var pos=source.rack();
++        var owner=HutPlacement.owner(colony,level);
++        var zones=ProtectedZones.footprintsFor(colony);
++        if (pos.distSqr(hall.getID())>96*96 || !WorkstationWalk.entityActive(level,pos)
++            || !source.warehouse().getContainers().contains(pos)
++            || !allowed(colony,level,pos,null,zones) || !allowed(colony,level,source.warehouse().getID(),null,zones)
++            || !level.mayInteract(owner,pos) || !colony.getPermissions().hasPermission(owner,Action.OPEN_CONTAINER)
++            || ProviderMilitary.changeHold(person,MilitaryApi.CitizenOperation.ECONOMIC_WORK,null,pos)!=null
++            || !(level.getBlockEntity(pos) instanceof TileEntityRack rack)) return null;
++        var bag=person.getInventory();
++        var inv=rack.getInventory();
++        if(inv.getSlots()>256 || bag.getSlots()>128) return null;
++        for(int slot=0;slot<inv.getSlots();slot++){
++            var unit=inv.extractItem(slot,source.allowance(),true);
++            if(!unit.is(Items.WHEAT_SEEDS) || !SupplyAcquisitions.plain(unit)
++                || !ItemHandlerHelper.insertItemStacked(bag,unit.copy(),true).isEmpty())continue;
++            if(!inReach(level,actor,pos)) {
++                if(!data.contains(key) || elapsed<0 || elapsed>=3600) data.putLong(key,now);
++                FoundingFood.approachFoundingTask(level,actor,pos);
++                return "walking to unreserved warehouse seeds";
++            }
++            var live=economy.spareSeed(colony,pos,plots,true);
++            if(live==null || !live.rack().equals(pos) || live.warehouse()!=source.warehouse()
++                || live.allowance()<unit.getCount() || !ItemStack.matches(inv.extractItem(slot,unit.getCount(),true),unit)
++                || !WorkstationWalk.activeDryFooting(level,actor))return null;
++            var joined=new net.neoforged.neoforge.items.wrapper.CombinedInvWrapper(inv,bag);
++            var before=new Trial(joined,null);
++            var inserted=new Trial(bag,null);
++            if(!inserted.insert(unit.copy()))return null;
++            var after=java.util.Arrays.stream(before.slots).map(ItemStack::copy).toArray(ItemStack[]::new);
++            after[slot].shrink(unit.getCount());
++            for(int i=0;i<bag.getSlots();i++)after[inv.getSlots()+i]=inserted.slots[i].copy();
++            if(!before.commit(joined,new Step(unit,after)))return null;
++            rack.setChanged();
++            stockChanged(colony);
++            data.remove(key);
++            return "collected "+unit.getCount()+" unreserved warehouse seeds";
++        }
++        return null;
++    }
++
+     static boolean warehouseKitFree(final IColony colony, final ItemStack kit, final Region region)
+     {
+         return economy != null && economy.addonStock(colony, kit, region, null) > 0;
+@@ -2267,9 +2331,11 @@ final class HutRecipeProcurement {
+             if (localHauling && FoundingTimber.escapeCanopy(colony, level)) {
+                return "founder cleared natural leaves blocking the way to food";
+             }
+-            if (!cooldownActive(source, "colonyautopilot:reserve_meal_review", level.getGameTime(), 240)
++            MealClock.observe(colony,level,source);
++            int reserveInterval=MealClock.stage(colony,source,level.getGameTime())>=4 ? 120 : 240;
++            if (!cooldownActive(source, "colonyautopilot:reserve_meal_review", level.getGameTime(), reserveInterval)
+                   && FoundingFood.reserveMealDue(colony, level, hall)) {
+-               source.getPersistentData().putLong("colonyautopilot:reserve_meal_review", level.getGameTime() + 240L);
++               source.getPersistentData().putLong("colonyautopilot:reserve_meal_review", level.getGameTime() + reserveInterval);
+                String rescue = FoundingFood.serveReserve(colony, level, hall);
+                if (rescue != null) { return rescue; }
+             }
+@@ -2424,7 +2490,9 @@ final class HutRecipeProcurement {
+                && allowed(colony, level, hut.getID(), null, ProtectedZones.footprintsFor(colony))
+                && level.isLoaded(hut.getID())
+                && level.getBlockEntity(hut.getID()) instanceof TileEntityRack) {
+-               String receipt = acknowledgeDeliveredBill(colony, hut);
++               int recovery = BuilderRecovery.review(colony,level,hut,availableWorkers.stream().anyMatch(w ->
++                        !w.getCitizenData().isPaused() && !w.getCitizenData().isAsleep() && w.getCitizenData().getSaturation()>=8));
++                  String receipt = acknowledgeDeliveredBill(colony, hut);
+                if (receipt != null) {
+                   return receipt;
+                }
+@@ -2556,6 +2624,7 @@ final class HutRecipeProcurement {
+                                  }
+                               }
+ 
++                              if (recovery>=4) needs.sort(java.util.Comparator.comparingInt(item->item.is(ItemTags.BEDS)?0:1));
+                               IItemHandlerModifiable invx = source.getInventory();
+                               Map<ItemStorage, Integer> operating = foundingOperatingReserve(colony, level, hall, source, hut, helper, needs);
+                               rememberWoodProspectingDemand(colony, level, hall, source, hut, needs);
+@@ -2697,10 +2766,11 @@ final class HutRecipeProcurement {
+ 
+                               LinkedHashMap<Item, ItemStack> unpaidInputs = new LinkedHashMap<>();
+                               ArrayList<FoundingWool.Demand> woolDemands = new ArrayList<>();
+-                              int first = needs.isEmpty() ? 0 : Math.floorMod(source.getPersistentData().getInt("colonyautopilot:bill_cursor"), needs.size());
++                              var billWindow = new BillWindow(needs.size(),source.getPersistentData().getInt("colonyautopilot:bill_cursor"),
++                                  recovery>=4 && !needs.isEmpty() && needs.getFirst().is(ItemTags.BEDS));
+ 
+                               for (int offset = 0; offset < Math.min(8, needs.size()) && step == null; offset++) {
+-                                 ItemStack need = needs.get((first + offset) % needs.size());
++                                 ItemStack need = needs.get(billWindow.index(offset));
+                                  if (!need.is(Items.HAY_BLOCK) || FoundingFood.provision(colony, level, hall).mayMakeHay(
+                                        trial.count(new ItemStack(Items.BREAD)), trial.count(new ItemStack(Items.WHEAT)))) {
+                                     HutRecipeProcurement.Search search = new HutRecipeProcurement.Search(level);
+@@ -2723,7 +2793,7 @@ final class HutRecipeProcurement {
+                               }
+ 
+                               if (!needs.isEmpty()) {
+-                                 source.getPersistentData().putInt("colonyautopilot:bill_cursor", (first + 1) % needs.size());
++                                 source.getPersistentData().putInt("colonyautopilot:bill_cursor", billWindow.next());
+                               }
+ 
+                               boolean intermediateTimber = needsTimber(unpaidInputs.values());
+@@ -2734,7 +2804,7 @@ final class HutRecipeProcurement {
+                               LinkedHashSet<Item> wantedBoards = new LinkedHashSet<>();
+                               if (step == null) {
+                                  for (int offset = 0; offset < Math.min(8, needs.size()); offset++) {
+-                                    ItemStack need = needs.get((first + offset) % needs.size());
++                                    ItemStack need = needs.get(billWindow.index(offset));
+                                     if (need.is(ItemTags.PLANKS)) {
+                                        wantedBoards.add(need.getItem());
+                                     }
+@@ -2952,6 +3022,14 @@ final class HutRecipeProcurement {
+                                  }
+                               }
+ 
++                              // A bed accepts several plank species. Once one registered recipe has
++                              // its full plank bill, do not send workers for every alternative.
++                              if (!needsTool && rawToolInputs.isEmpty() && !needs.isEmpty()
++                                  && needs.stream().allMatch(item -> item.is(Items.WHITE_BED))
++                                  && economy.hutTableRecipes(level, new ItemStack(Items.WHITE_BED)).stream().limit(8)
++                                     .anyMatch(recipe -> stockedBedBoards(recipe,trial))) {
++                                  options.remove(FoundingTimber.Raw.TIMBER);
++                              }
+                               List<FoundingTimber.Raw> sources = List.copyOf(options);
+                               boolean unpaidWool = unpaidInputs.containsKey(Items.WHITE_WOOL)
+                                  || needs.stream()
+@@ -3017,7 +3095,8 @@ final class HutRecipeProcurement {
+                                  }
+ 
+                                  source.getPersistentData().putLong("colonyautopilot:next_bill_wool", level.getGameTime() + 160L);
+-                                 AbstractEntityCitizen shearer = FoundingWool.equippedWorker(colony, level, hall, availableWorkers, helper);
++                                 var offer = recovery>=3 ? FoundingWool.nearbyMiner(colony,level,hall,availableWorkers,helper) : helper;
++                                 AbstractEntityCitizen shearer = FoundingWool.equippedWorker(colony, level, hall, availableWorkers, offer);
+                                  String wool = FoundingWool.collectForBill(colony, level, hall, shearer, hut, woolDemands);
+                                  if (wool != null && !wool.startsWith("founding adult needs reachable ")) {
+                                     return wool;
+@@ -5595,6 +5674,15 @@ final class HutRecipeProcurement {
+       return largest;
+    }
+ 
++   private static boolean stockedBedBoards(RegistryRecipes.Template recipe, Trial trial) {
++      var slots = recipe.slots().stream().filter(slot -> !slot.isEmpty()).toList();
++      if (slots.size()!=6) return false;
++      var plankSlots=slots.stream().filter(slot->slot.stream().allMatch(item->item.is(ItemTags.PLANKS))).toList();
++      if(plankSlots.size()!=3 || slots.stream().filter(slot->slot.stream().allMatch(item->item.is(Items.WHITE_WOOL))).count()!=3) return false;
++      return plankSlots.getFirst().stream().anyMatch(board -> board.getCount()==1 && trial.count(board)>=3
++          && plankSlots.stream().allMatch(slot->slot.stream().anyMatch(option -> ItemStack.matches(option,board))));
++   }
++
+    static String obtainFoundingShears(IColony colony, ServerLevel level, IBuilding hall, AbstractEntityCitizen helper) {
+       String made = foundingMealCraft(colony, level, hall, helper, new ItemStack(Items.SHEARS));
+       if (made == null && level.getBlockEntity(hall.getID()) instanceof TileEntityRack rack) {
+@@ -6738,6 +6826,13 @@ final class HutRecipeProcurement {
+ 
+    static String foundingMealCraft(
+       IColony colony, ServerLevel level, IBuilding hall, AbstractEntityCitizen actor, ItemStack wanted, boolean collectStock, boolean establishStation
++   ) {
++      return foundingMealCraft(colony,level,hall,actor,wanted,collectStock,establishStation,false);
++   }
++
++   static String foundingMealCraft(
++      IColony colony, ServerLevel level, IBuilding hall, AbstractEntityCitizen actor, ItemStack wanted,
++      boolean collectStock, boolean establishStation, boolean plotTool
+    ) {
+       if (!(level.getBlockEntity(hall.getID()) instanceof TileEntityRack rack)) {
+          return null;
+@@ -6763,6 +6858,8 @@ final class HutRecipeProcurement {
+                      if (!FoundingFood.approachFoundingTask(level, actor, hall.getID())) {
+                         if (wanted.is(Items.BREAD)) {
+                            FoundingFood.walkForMeal(level, actor, hall.getID(), hall.getID(), false, false);
++                        } else if (plotTool) {
++                           FoundingFood.walkForPlotTool(level,actor,hall.getID(),hall.getID(),false);
+                         }
+ 
+                         return "walking to collect " + ingredientName(wanted);
+@@ -6773,6 +6870,7 @@ final class HutRecipeProcurement {
+                      }
+                      ItemStack paid = inv.extractItem(i, 1, false);
+                      if (!paid.isEmpty()) {
++                        if (paid.is(Items.BREAD) && hall.getBuildingLevel()>0) FoundingFood.receivedLoaf(rack,actor);
+                         if (full) {
+                            ItemStackUtils.consumeFood(paid, actor, null);
+                            rack.setChanged();
+@@ -6849,6 +6947,8 @@ final class HutRecipeProcurement {
+ 
+                if (wanted.is(Items.BREAD)) {
+                   FoundingFood.walkForMeal(level, actor, stand, hall.getID(), true, !collectStock);
++               } else if (plotTool) {
++                  FoundingFood.walkForPlotTool(level,actor,stand,hall.getID(),true);
+                } else {
+                   FoundingFood.walkToStand(level, actor, stand);
+                }
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/LocalGrainPolicy.java b/phase6/src/main/java/com/backwards/colonyautopilot/LocalGrainPolicy.java
+new file mode 100644
+index 0000000..fb6d7c8
+--- /dev/null
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/LocalGrainPolicy.java
+@@ -0,0 +1,28 @@
++// GPL-3.0
++package com.backwards.colonyautopilot;
++
++final class LocalGrainPolicy {
++    private LocalGrainPolicy() {}
++    static boolean toolTrip(int hallLevel, boolean foodResponse, boolean reserveReplant) {
++        return hallLevel>0 && foodResponse && !reserveReplant;
++    }
++
++    static boolean helper(boolean employed, boolean assigned, double saturation, boolean sick) {
++        return !employed && !assigned && saturation>=16 && !sick;
++    }
++
++    static final int RADIUS = 40;
++    private static final int WIDTH = RADIUS * 2 + 1;
++
++    static int cell(int cursor, int n) {
++        return Math.floorMod(cursor + n * 173, WIDTH * WIDTH);
++    }
++
++    static int dx(int cell) { return cell / WIDTH - RADIUS; }
++    static int dz(int cell) { return cell % WIDTH - RADIUS; }
++
++
++    static boolean tryLocal(int rejected, int plots, int hallLevel, long hungryAdults) {
++        return hallLevel > 0 && rejected >= 3 && hungryAdults >= 2 && plots < 8 * Math.min(6L,hungryAdults);
++    }
++}
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/MealClock.java b/phase6/src/main/java/com/backwards/colonyautopilot/MealClock.java
+new file mode 100644
+index 0000000..db5140e
+--- /dev/null
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/MealClock.java
+@@ -0,0 +1,84 @@
++// GPL-3.0
++package com.backwards.colonyautopilot;
++
++import com.minecolonies.api.colony.IColony;
++import com.minecolonies.core.tileentities.TileEntityRack;
++import net.minecraft.server.level.ServerLevel;
++
++/** One objective per Hall. Track hunger, not repeated planning or inventory churn. */
++final class MealClock {
++    private static final String KEY="colonyautopilot:meal_clock";
++    private MealClock() {}
++
++    static int deficit(double saturation) {
++        return Double.isFinite(saturation) ? 60 - (int)(Math.clamp(saturation,0d,6d)*10) : 60;
++    }
++
++    static ObjectiveClock restore(net.minecraft.nbt.CompoundTag n,int colony,int adults,long now,int missing,boolean active) {
++        if(!n.contains("last") || n.getInt("colony")!=colony || n.getInt("adults")!=adults
++            || n.getInt("stage")<0 || n.getInt("stage")>5 || n.getInt("best")<=0 || n.getInt("best")>60*adults)
++            return ObjectiveClock.start(now,missing,active);
++        return new ObjectiveClock(n.getLong("last"),n.getLong("ticks"),n.getInt("best"),n.getInt("stage"),n.getBoolean("running"));
++    }
++
++    static void observe(IColony colony,ServerLevel level,TileEntityRack rack) {
++        var data=rack.getPersistentData();
++        if(!data.contains(KEY) && !StrategicGovernor.foodResponse(colony))return;
++        var n=data.getCompound(KEY);
++        long now=level.getGameTime();
++        if(n.contains("last") && now>=n.getLong("last") && now-n.getLong("last")<100)return;
++        var people=colony.getCitizenManager().getCitizens();
++        if(people.size()>512)return;
++        int adults=0,missing=0;
++        boolean awake=false;
++        for(var person:people){
++            if(person.isChild())continue;
++            adults++;
++            missing+=deficit(person.getSaturation());
++            if(person.getSaturation()<6 && !person.isPaused() && !person.isAsleep() && person.getEntity().filter(e->e.isAlive() && e.level()==level
++                && level.isLoaded(e.blockPosition())).isPresent())awake=true;
++        }
++        if(missing==0){
++            if(data.contains(KEY)){data.remove(KEY);rack.setChanged();}
++            return;
++        }
++        boolean active=awake && level.isDay() && StrategicGovernor.foodResponse(colony)
++            && GovernorSettings.mode(colony)==GovernorSettings.Mode.AUTO && AutopilotConfig.productionPlanning(colony)
++            && GovernorSettings.permits(colony,StrategicPolicy.Category.SPENDING)
++            && !EmergencyDirector.active(colony,EmergencyDirector.Kind.DEFENSE)
++            && !EmergencyDirector.active(colony,EmergencyDirector.Kind.MEDICAL);
++        if(!active && !n.getBoolean("running"))return;
++        var prior=restore(n,colony.getID(),adults,now,missing,active);
++        var next=prior.observe(now,missing,active,
++            AutopilotConfig.get(colony,AutopilotConfig.RECHECK_MIN),AutopilotConfig.get(colony,AutopilotConfig.DIAGNOSE_MIN),
++            AutopilotConfig.get(colony,AutopilotConfig.ALTERNATE_MIN),AutopilotConfig.get(colony,AutopilotConfig.PRIORITY_MIN),
++            AutopilotConfig.get(colony,AutopilotConfig.REVIEW_MIN));
++        n.putInt("colony",colony.getID());n.putInt("adults",adults);n.putLong("last",now);
++        n.putInt("stage",next.stage());n.putLong("ticks",next.active());n.putInt("best",next.best());n.putBoolean("running",active);
++        data.put(KEY,n);rack.setChanged();
++        if(next.stage()>prior.stage()){
++            if(next.stage()==1 || next.stage()==5)GrowthDirector.recheckSupplies(colony);
++            if(next.stage()==3)data.remove("colonyautopilot:reserve_meal_review");
++            ColonyAutopilot.LOGGER.info("Meal review {} with {} adults and {} tenths missing. {}",next.stage(),adults,missing,action(next.stage()));
++        }
++    }
++
++    static int stage(IColony colony,TileEntityRack rack,long now){
++        if(!rack.getPersistentData().contains(KEY))return 0;
++        var n=rack.getPersistentData().getCompound(KEY);
++        long age=now-n.getLong("last");
++        return n.getInt("colony")==colony.getID() && n.getBoolean("running") && age>=0 && age<=ObjectiveClock.MAX_GAP
++            ? Math.clamp(n.getInt("stage"),0,5) : 0;
++    }
++
++    static String action(int stage){
++        return switch(stage){
++            case 1 -> "Recheck food supplies";
++            case 2 -> "Inspect mature crops, baking inputs and meal access";
++            case 3 -> "Recheck reserve pickup by an eligible adult";
++            case 4 -> "Review paid meals before unpaid gathering";
++            case 5 -> "Refresh planning and inspect producer sites and staffing limits";
++            default -> "";
++        };
++    }
++}
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/MealReport.java b/phase6/src/main/java/com/backwards/colonyautopilot/MealReport.java
+new file mode 100644
+index 0000000..184c24f
+--- /dev/null
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/MealReport.java
+@@ -0,0 +1,23 @@
++// GPL-3.0
++package com.backwards.colonyautopilot;
++
++final class MealReport {
++    private MealReport() {}
++
++    static String summary(int hungry, int adults, long producers, int planted, int ripe, int age, boolean partial) {
++        String crop = planted>0 ? " · "+planted+" wheat plots · "+ripe+" ripe · highest age "+age+"/7" : "";
++        return "Food · "+hungry+"/"+adults+" adults below 6 saturation · "+producers+" staffed sources"+crop
++            +(partial?" · partial observation":"");
++    }
++
++    static String next(boolean automatic, boolean production, boolean spending, boolean staffing,
++                       long producers, int planted, int ripe) {
++        if(!automatic) return "Automatic strategy is off. Review food production or supply meals manually.";
++        if(!production || !spending) return "Check Production, Growth, hut procurement and spending before requesting a supply review.";
++        if(ripe>0) return "Next food check · harvest mature wheat, retain seed and deliver grain for baking.";
++        if(planted>0) return "Wheat is growing. Check for acceptable meals before the crop matures.";
++        if(producers>0) return "Check the staffed producer for tools, processing inputs and outstanding deliveries.";
++        if(!staffing) return "No staffed source. Use native hiring or enable Smart Workforce when a producer is ready.";
++        return "No staffed source. Check the next producer site and eligible adult in Construction.";
++    }
++}
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/ObjectiveClock.java b/phase6/src/main/java/com/backwards/colonyautopilot/ObjectiveClock.java
+new file mode 100644
+index 0000000..2b90635
+--- /dev/null
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/ObjectiveClock.java
+@@ -0,0 +1,21 @@
++package com.backwards.colonyautopilot;
++
++/** Simulation time only. Missing samples break continuity, not progress. */
++record ObjectiveClock(long last, long active, int best, int stage, boolean eligible) {
++    static final int TICKS_PER_MINUTE = 1200;
++    static final int MAX_GAP = 400;
++    static final long LIMIT = 1440L * TICKS_PER_MINUTE;
++    static ObjectiveClock start(long now,int remaining,boolean eligible) {
++        return new ObjectiveClock(now,0,remaining,0,eligible);
++    }
++    ObjectiveClock observe(long now, int remaining, boolean running, int... minutes) {
++        if (remaining <= 0 || remaining < best || now < last || active < 0 || active > LIMIT)
++            return start(now,remaining,running);
++        long elapsed = now-last;
++        long ticks = Math.min(LIMIT,active + (eligible && running && elapsed <= MAX_GAP ? elapsed : 0));
++        int level = stage;
++        if (running && level < minutes.length && ticks >= (long)minutes[level]*TICKS_PER_MINUTE)
++            level++;
++        return new ObjectiveClock(now,ticks,best,level,running);
++    }
++}
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/OreSurvey.java b/phase6/src/main/java/com/backwards/colonyautopilot/OreSurvey.java
+new file mode 100644
+index 0000000..cdfcd6e
+--- /dev/null
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/OreSurvey.java
+@@ -0,0 +1,12 @@
++package com.backwards.colonyautopilot;
++
++/** Stay in the productive window briefly. Per-worker detours still exclude rejected blocks. */
++final class OreSurvey {
++    private OreSurvey() {}
++    static int retryCount(long now, long last, int prior) {
++        return last > 0 && now >= last && now-last <= 24000 && prior > 0 && prior < 3 ? prior+1 : 1;
++    }
++    static int next(int window, int failures) {
++        return failures >= 3 ? (window+1)%9 : window;
++    }
++}
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/PlanningNotices.java b/phase6/src/main/java/com/backwards/colonyautopilot/PlanningNotices.java
+new file mode 100644
+index 0000000..a23ca87
+--- /dev/null
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/PlanningNotices.java
+@@ -0,0 +1,19 @@
++package com.backwards.colonyautopilot;
++
++import java.util.HashMap;
++import java.util.Map;
++
++/** Limit identical log messages without delaying placement or hiding a changed objective. */
++final class PlanningNotices<T> {
++    private record Notice(String goal, long tick) {}
++    private final Map<T, Notice> byHut = new HashMap<>();
++
++    boolean announce(T hut, String goal, long now) {
++        var previous = byHut.get(hut);
++        if (previous != null && previous.goal().equals(goal) && now >= previous.tick()
++                && now - previous.tick() < 24000L) return false;
++        byHut.put(hut, new Notice(goal, now));
++        return true;
++    }
++}
++
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/RejectedSites.java b/phase6/src/main/java/com/backwards/colonyautopilot/RejectedSites.java
+new file mode 100644
+index 0000000..379595c
+--- /dev/null
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/RejectedSites.java
+@@ -0,0 +1,36 @@
++// GPL-3.0
++package com.backwards.colonyautopilot;
++
++import java.util.LinkedHashMap;
++
++/** Negative hints only. Successful placement always goes through fresh checks. */
++final class RejectedSites<K> {
++    private static final int FIRST=1200, MAX=9600, FORGET=24000;
++    private record Hold(long tick,int delay) {}
++    private final LinkedHashMap<K, Hold> observed = new LinkedHashMap<>();
++
++    void failed(K key,long now) {
++        Hold prior=observed.remove(key);
++        int delay=FIRST;
++        if(prior!=null && now>=prior.tick() && now-prior.tick()<FORGET){
++            // Same-pass duplicates and forced checks do not extend the delay.
++            if(now-prior.tick()<prior.delay()){
++                observed.put(key,prior);
++                return;
++            }
++            delay=Math.min(MAX,2*prior.delay());
++        }
++        observed.put(key,new Hold(now,delay));
++        if(observed.size()>96) observed.pollFirstEntry();
++    }
++
++    boolean recent(K key,long now) {
++        Hold hold=observed.get(key);
++        if(hold==null)return false;
++        if(now<hold.tick() || now-hold.tick()>=FORGET){
++            observed.remove(key);
++            return false;
++        }
++        return now>hold.tick() && now-hold.tick()<hold.delay();
++    }
++}
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/SeedAllowance.java b/phase6/src/main/java/com/backwards/colonyautopilot/SeedAllowance.java
+new file mode 100644
+index 0000000..8d6e858
+--- /dev/null
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/SeedAllowance.java
+@@ -0,0 +1,13 @@
++// GPL-3.0
++package com.backwards.colonyautopilot;
++
++/** The free view already subtracts operating floors. Require a physical
++ * replant reserve as well, without subtracting overlapping floors twice. */
++final class SeedAllowance {
++    private SeedAllowance() {}
++    static int pickup(int total,int free,int exported,int plots,int inRack,boolean complete) {
++        if (!complete || total<=0 || free<=0 || free>total || exported<=0 || plots<0 || inRack<=0 || inRack>total) return 0;
++        int reserve=Math.max(2,plots);
++        return Math.max(0, Math.min(Math.min(free,total-reserve),Math.min(Math.min(inRack,exported),4)));
++    }
++}
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/SiteSelector.java b/phase6/src/main/java/com/backwards/colonyautopilot/SiteSelector.java
+index a2381d8..9e9a3c2 100644
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/SiteSelector.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/SiteSelector.java
+@@ -549,6 +549,7 @@ public final class SiteSelector
+                     if (approachCost != null)
+                     {
+                         if (jointInRing >= 6 || jointReviewed >= 24 || !TickBudget.optional()) { break; }
++                        if (approachCost instanceof CoordinatedSites.Search search && search.defer(fit)) { continue; }
+                         jointInRing++;
+                         jointReviewed++;
+                         final int cost = approachCost.applyAsInt(fit);
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/StrategicGovernor.java b/phase6/src/main/java/com/backwards/colonyautopilot/StrategicGovernor.java
+index 2525bdc..48da1a2 100644
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/StrategicGovernor.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/StrategicGovernor.java
+@@ -290,6 +290,9 @@ public final class StrategicGovernor
+         ledger.propose(choices.values().stream().map(StrategicGovernor::proposal).toList(), level.getGameTime());
+         REVIEWS.put(key, new Review(level.getGameTime() + 3L * TickBudget.optionalInterval(CADENCE), policy, selected, ranked,
+           java.util.Collections.unmodifiableMap(new LinkedHashMap<>(choices)), forecast, response));
++        if (response.need() == SettlementResponse.Need.FOOD) {
++            FoundingFood.carriedMeal(colony, level, census.getCitizens().stream().toList());
++        }
+         final boolean advisory = GovernorSettings.mode(colony) == GovernorSettings.Mode.ADVISORY;
+         if (selected == null || selected.horizon() != Horizon.IMMEDIATE)
+         {
+@@ -859,3 +862,4 @@ public final class StrategicGovernor
+             ? Category.SPENDING : fallback;
+     }
+ }
++
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/TimberReserve.java b/phase6/src/main/java/com/backwards/colonyautopilot/TimberReserve.java
+new file mode 100644
+index 0000000..386ec23
+--- /dev/null
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/TimberReserve.java
+@@ -0,0 +1,37 @@
++// GPL-3.0
++package com.backwards.colonyautopilot;
++
++import java.util.LinkedHashMap;
++
++/** One survey only. Keep scarce species for exact bills when a common tree is nearby. */
++final class TimberReserve<K,P> {
++    private final LinkedHashMap<K,Stand<P>> stands = new LinkedHashMap<>();
++
++    void observe(K species, P position, double squaredDistance) {
++        Stand<P> stand = stands.computeIfAbsent(species, ignored -> new Stand<>());
++        stand.count++;
++        if (squaredDistance < stand.nearest) {
++            stand.nearest = squaredDistance;
++            stand.position = position;
++        }
++    }
++
++    P select(P fallback, double nearestSquared) {
++        int common = stands.values().stream().mapToInt(s -> s.count).max().orElse(0);
++        double best = Double.POSITIVE_INFINITY;
++        P choice = fallback;
++        for (Stand<P> stand : stands.values()) {
++            if (stand.count < 4 || stand.count * 2 < common || stand.nearest >= best
++                    || Math.sqrt(stand.nearest) > Math.sqrt(nearestSquared) + 12) continue;
++            best = stand.nearest;
++            choice = stand.position;
++        }
++        return choice;
++    }
++
++    private static final class Stand<P> {
++        int count;
++        double nearest = Double.POSITIVE_INFINITY;
++        P position;
++    }
++}
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/WaterSurvey.java b/phase6/src/main/java/com/backwards/colonyautopilot/WaterSurvey.java
+new file mode 100644
+index 0000000..2db0df0
+--- /dev/null
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/WaterSurvey.java
+@@ -0,0 +1,38 @@
++// GPL-3.0
++package com.backwards.colonyautopilot;
++
++import java.util.HashMap;
++
++/** Owned by one synchronous probe. No terrain observation survives a review. */
++final class WaterSurvey {
++    interface Wet { boolean at(int x, int y, int z); }
++    private final Wet wet;
++    private final HashMap<Long,Boolean> water = new HashMap<>();
++    private final HashMap<Long,Boolean> rows = new HashMap<>();
++    private final HashMap<Long,Boolean> plots = new HashMap<>();
++
++    WaterSurvey(Wet wet) { this.wet = wet; }
++
++    private static long key(int x,int y,int z) {
++        return ((x & 0x3ffffffL)<<38) | ((z & 0x3ffffffL)<<12) | (y & 0xfffL);
++    }
++
++    boolean hydrated(int x,int y,int z) {
++        return plots.computeIfAbsent(key(x,y,z), ignored -> {
++            for (int dx=-4;dx<=4;dx++) if (row(x+dx,y,z)) return true;
++            return false;
++        });
++    }
++
++    private boolean row(int x,int y,int z) {
++        return rows.computeIfAbsent(key(x,y,z), ignored -> {
++            for(int dz=-4;dz<=4;dz++) for(int dy=0;dy<=1;dy++)
++                if(cell(x,y+dy,z+dz)) return true;
++            return false;
++        });
++    }
++
++    private boolean cell(int x,int y,int z) {
++        return water.computeIfAbsent(key(x,y,z), ignored -> wet.at(x,y,z));
++    }
++}
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/WorkforceAssignments.java b/phase6/src/main/java/com/backwards/colonyautopilot/WorkforceAssignments.java
+index d3d57bf..cd6add8 100644
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/WorkforceAssignments.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/WorkforceAssignments.java
+@@ -15,8 +15,9 @@ import java.util.UUID;
+ 
+ final class WorkforceAssignments extends SavedData
+ {
+-    record Assignment(boolean protectedJob, BlockPos workplace, String job, long since)
++    record Assignment(boolean protectedJob, BlockPos workplace, String job, long since, BlockPos former, String formerJob)
+     {
++        Assignment(boolean locked, BlockPos site, String role, long time) {this(locked,site,role,time,null,"");}
+         static final Assignment EMPTY = new Assignment(false, null, "", -1);
+     }
+ 
+@@ -44,6 +45,12 @@ final class WorkforceAssignments extends SavedData
+         saveAssignment(colony, citizen, new Assignment(assignment(colony, citizen).protectedJob(), workplace.immutable(), job, now));
+     }
+ 
++    void cover(int colony, UUID citizen, BlockPos target, String job, long now) {
++        var old=assignment(colony,citizen);
++        if(old.protectedJob() || old.workplace()==null || old.former()!=null)return;
++        saveAssignment(colony,citizen,new Assignment(false,target.immutable(),job,now,old.workplace(),old.job()));
++    }
++
+     private void saveAssignment(final int colony, final UUID citizen, final Assignment assignment)
+     {
+         if (!assignment.equals(assignment(colony, citizen)))
+@@ -84,6 +91,10 @@ final class WorkforceAssignments extends SavedData
+                 row.putLong("workplace", assignment.workplace().asLong());
+                 row.putString("job", assignment.job());
+                 row.putLong("since", assignment.since());
++                if(assignment.former()!=null){
++                    row.putLong("coverOrigin",assignment.former().asLong());
++                    row.putString("coverRole",assignment.formerJob());
++                }
+             }
+             rows.add(row);
+         }));
+@@ -101,7 +112,9 @@ final class WorkforceAssignments extends SavedData
+                 final BlockPos workplace = row.contains("workplace") ? BlockPos.of(row.getLong("workplace")) : null;
+                 data.colonies.computeIfAbsent(row.getInt("colony"), ignored -> new HashMap<>())
+                   .put(row.getUUID("citizen"), new Assignment(row.getBoolean("protected"), workplace, row.getString("job"),
+-                    workplace == null ? -1 : row.getLong("since")));
++                    workplace == null ? -1 : row.getLong("since"),
++                    workplace!=null && row.contains("coverOrigin") && !row.getBoolean("protected") ?
++                        BlockPos.of(row.getLong("coverOrigin")) : null,row.getString("coverRole")));
+             }
+         }
+         return data;
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/WorkforceDirector.java b/phase6/src/main/java/com/backwards/colonyautopilot/WorkforceDirector.java
+index 5d7336a..543b88a 100644
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/WorkforceDirector.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/WorkforceDirector.java
+@@ -413,6 +413,10 @@ public final class WorkforceDirector
+     {
+         final List<ICitizenData> residents = colony.getCitizenManager().getCitizens().stream().limit(MAX_CITIZENS).toList();
+         final var saved = WorkforceAssignments.get(level);
++        boolean shortage = hire && allowed && AdaptiveDevelopment.enabled(colony)
++            && GovernorSettings.mode(colony) == GovernorSettings.Mode.AUTO && StrategicGovernor.foodResponse(colony)
++            && !EmergencyDirector.active(colony, EmergencyDirector.Kind.DEFENSE)
++            && !EmergencyDirector.active(colony, EmergencyDirector.Kind.MEDICAL);
+         final var idle = new ArrayList<>(residents.stream().filter(citizen -> availableAdult(citizen, saved, colony.getID())).toList());
+         final List<Vacancy> vacancies = vacancies(colony, level);
+         final List<String> details = new ArrayList<>();
+@@ -428,7 +432,8 @@ public final class WorkforceDirector
+             {
+                 continue;
+             }
+-            if (vacancy.module().isFull() || !vacancy.essential() && idle.size() <= reserve)
++            if (vacancy.module().isFull() || !vacancy.essential() && idle.size() <= reserve
++                || FoodRecovery.reserve(shortage, idle.size(), vacancy.module().getJobEntry().getKey().getPath()))
+             {
+                 continue;
+             }
+@@ -538,6 +543,11 @@ public final class WorkforceDirector
+     private static List<Vacancy> vacancies(final IColony colony, final ServerLevel level)
+     {
+         final List<Vacancy> result = new ArrayList<>();
++        boolean foodCover=enabled(colony) && GovernorSettings.enabled(colony) && StrategicGovernor.foodResponse(colony)
++            && GovernorSettings.mode(colony)==GovernorSettings.Mode.AUTO && AdaptiveDevelopment.enabled(colony)
++            && GovernorSettings.permits(colony,StrategicPolicy.Category.EMPLOYMENT)
++            && !EmergencyDirector.active(colony,EmergencyDirector.Kind.DEFENSE)
++            && !EmergencyDirector.active(colony,EmergencyDirector.Kind.MEDICAL);
+         for (final IBuilding building : colony.getServerBuildingManager().getBuildings().values().stream().limit(MAX_BUILDINGS).toList())
+         {
+             if (building.getBuildingLevel() <= 0 || !level.isLoaded(building.getID()) || UpgradeDirector.tornDown(building))
+@@ -552,7 +562,7 @@ public final class WorkforceDirector
+                     continue;
+                 }
+                 final var job = module.getJobEntry().getKey().getPath();
+-                final int essentialPriority = rolePriority(job) + EmergencyDirector.staffingBoost(colony, job);
++                final int essentialPriority = recoveryPriority(foodCover,job,rolePriority(job)+EmergencyDirector.staffingBoost(colony,job));
+                 result.add(new Vacancy(building, module, module.getAssignedCitizen().isEmpty() ? essentialPriority : 30));
+             }
+         }
+@@ -680,6 +690,10 @@ public final class WorkforceDirector
+         };
+     }
+ 
++    static int recoveryPriority(boolean food, String role, int base) {
++        return food && (role.equals("farmer") || role.equals("fisherman")) ? Math.max(92,base) : base;
++    }
++
+     private static boolean transfer(final IColony colony, final WorkforceAssignments saved, final List<ICitizenData> residents,
+       final Vacancy target, final long now)
+     {
+@@ -687,12 +701,23 @@ public final class WorkforceDirector
+         for (final var citizen : residents)
+         {
+             final var assignment = saved.assignment(colony.getID(), citizen.getUUID());
++            boolean restoring = assignment.former()!=null;
++            if(restoring && (!assignment.former().equals(target.building().getID())
++                || !assignment.formerJob().equals(target.module().getJobEntry().getKey().toString())
++                || StrategicGovernor.foodResponse(colony) || !GovernorSettings.enabled(colony)
++                || GovernorSettings.mode(colony)!=GovernorSettings.Mode.AUTO
++                || !GovernorSettings.permits(colony,StrategicPolicy.Category.EMPLOYMENT)
++                || EmergencyDirector.active(colony,EmergencyDirector.Kind.DEFENSE)
++                || EmergencyDirector.active(colony,EmergencyDirector.Kind.MEDICAL))) continue;
++            if (DashboardSiteSettings.protectedBuilding(colony,target.building().getID())
++                || citizen.isAsleep() || !qualified(citizen,target) || !assignmentAllowed(citizen,target.module())) continue;
+             if (!eligible(citizen, assignment) || citizen.getJob() == null
+                   || !(citizen.getJob().getWorkModule() instanceof WorkerBuildingModule origin) || !managed(origin)
+                   || !origin.hasAssignedCitizen(citizen) || origin.getAssignedCitizen().size() < 2 || citizen.getWorkBuilding() == null
+                   || !citizen.getWorkBuilding().getID().equals(assignment.workplace())
+                   || !origin.getJobEntry().getKey().toString().equals(assignment.job())
+-                  || now - assignment.since() < cooldown || rolePriority(origin.getJobEntry().getKey().getPath())
++                  || DashboardSiteSettings.protectedBuilding(colony,assignment.workplace())
++                  || now < assignment.since() || now - assignment.since() < cooldown || !restoring && rolePriority(origin.getJobEntry().getKey().getPath())
+                     + EmergencyDirector.staffingBoost(colony, origin.getJobEntry().getKey().getPath()) >= target.priority()
+                   || !citizen.isIdleAtJob() || !citizen.getJob().getAsyncRequests().isEmpty()
+                   || !BuildingUtils.canAutoHire(origin.getBuilding(), origin.getHiringMode(), origin.getJobEntry())
+@@ -709,7 +734,10 @@ public final class WorkforceDirector
+                       target.module().getJobEntry().getKey(), target.building().getID()) == null
+                       && target.module().assignCitizen(citizen))
+                 {
+-                    record(colony, saved, citizen, target, now);
++                    var role=target.module().getJobEntry().getKey();
++                    if(!restoring && StrategicGovernor.foodResponse(colony) && (role.getPath().equals("farmer") || role.getPath().equals("fisherman")))
++                        saved.cover(colony.getID(),citizen.getUUID(),target.building().getID(),role.toString(),now);
++                    else record(colony, saved, citizen, target, now);
+                     return true;
+                 }
+                 citizen.setJob(null);
+@@ -752,3 +780,4 @@ public final class WorkforceDirector
+         return List.copyOf(lines);
+     }
+ }
++
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/WorkstationWalk.java b/phase6/src/main/java/com/backwards/colonyautopilot/WorkstationWalk.java
+index 1d2a2fa..658df9a 100644
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/WorkstationWalk.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/WorkstationWalk.java
+@@ -557,14 +557,16 @@ final class WorkstationWalk {
+    static BlockPos standingCell(ServerLevel level, AbstractEntityCitizen worker) {
+       BlockPos cell = worker.blockPosition();
+       BlockState floor = level.getBlockState(cell);
+-      return !worker.onGround() || !floor.is(Blocks.FARMLAND) && !floor.is(Blocks.DIRT_PATH) ? cell : cell.above();
++      return !worker.onGround() || !floor.is(Blocks.FARMLAND) && !floor.is(Blocks.DIRT_PATH)
++          && !(worker.getY()-cell.getY()>=0.49 && HousingCommutes.dryStep(floor)) ? cell : cell.above();
+    }
+ 
+    static boolean standable(ServerLevel level, BlockPos feet) {
+       return HousingCommutes.standable(level, feet)
+          ? true
+          : level.isLoaded(feet)
+-            && level.getBlockState(feet.below()).is(Blocks.FARMLAND)
++            && (level.getBlockState(feet.below()).is(Blocks.FARMLAND)
++                || HousingCommutes.dryStep(level.getBlockState(feet.below())))
+             && HousingCommutes.headroom(level, feet)
+             && HousingCommutes.headroom(level, feet.above());
+    }
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/client/DashboardScreen.java b/phase6/src/main/java/com/backwards/colonyautopilot/client/DashboardScreen.java
+index a00ae69..64dc4b0 100644
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/client/DashboardScreen.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/client/DashboardScreen.java
+@@ -530,7 +530,9 @@ final class DashboardScreen extends Screen
+         }
+         if (!found && !search.isBlank()) { rows.add(label("no_matches")); }
+         text("overview", top, fullBodyHeight - 23, label("overview"), rows);
+-        rowButton("overview_detail", label(detailedOverview ? "show_summary" : "show_details"), 0, 1,
++        rowButton("fix_automatically",Component.translatableWithFallback(KEY+"fix_automatically","Fix Automatically"),1,2,
++          top+fullBodyHeight-BUTTON_HEIGHT,()->act("fix_automatically","construction")).active=canEdit();
++        rowButton("overview_detail", label(detailedOverview ? "show_summary" : "show_details"), 0, 2,
+           top + fullBodyHeight - BUTTON_HEIGHT, () -> { detailedOverview = !detailedOverview; rebuild(); }).active = search.isBlank();
+     }
+ 
+diff --git a/phase6/src/test/java/com/backwards/colonyautopilot/AdaptiveDevelopmentTest.java b/phase6/src/test/java/com/backwards/colonyautopilot/AdaptiveDevelopmentTest.java
+index 0c6aaa6..c148acb 100644
+--- a/phase6/src/test/java/com/backwards/colonyautopilot/AdaptiveDevelopmentTest.java
++++ b/phase6/src/test/java/com/backwards/colonyautopilot/AdaptiveDevelopmentTest.java
+@@ -184,4 +184,21 @@ class AdaptiveDevelopmentTest
+         return goals(new Observation(1, BASIC_BUILDERS, 2, HOUSED, FED, deliveries, false, false)).stream()
+           .filter(goal -> goal.id().equals("delivery")).findFirst().orElseThrow();
+     }
++
++    @org.junit.jupiter.api.Test
++    void hungryEmployedFoundersCanPlanFoodWithoutAnIdleWorker() {
++        var plan = goals(new Observation(1, BASIC_BUILDERS, 0, HOUSED, new Food(4,5,0), QUIET,false,false)).getFirst();
++        assertEquals("food",plan.id());
++        assertEquals(2,plan.choices().size());
++        assertTrue(goals(new Observation(1,BASIC_BUILDERS,0,HOUSED,new Food(4,5,1),QUIET,false,false)).getFirst().choices().isEmpty());
++        assertTrue(goals(new Observation(1,BASIC_BUILDERS,0,HOUSED,new Food(2,8,0),QUIET,false,false)).getFirst().choices().isEmpty());
++    }
++
++    @org.junit.jupiter.api.Test
++    void reserveLastAdultOnlyDuringFoodResponse() {
++        assertTrue(FoodRecovery.reserve(true,1,"researcher"));
++        assertFalse(FoodRecovery.reserve(false,1,"researcher"));
++        assertFalse(FoodRecovery.reserve(true,2,"researcher"));
++        assertFalse(FoodRecovery.reserve(true,1,"farmer"));
++    }
+ }
+diff --git a/phase6/src/test/java/com/backwards/colonyautopilot/BillWindowTest.java b/phase6/src/test/java/com/backwards/colonyautopilot/BillWindowTest.java
+new file mode 100644
+index 0000000..71e8847
+--- /dev/null
++++ b/phase6/src/test/java/com/backwards/colonyautopilot/BillWindowTest.java
+@@ -0,0 +1,29 @@
++// GPL-3.0
++package com.backwards.colonyautopilot;
++import org.junit.jupiter.api.Test;
++import static org.junit.jupiter.api.Assertions.*;
++class BillWindowTest {
++    @Test void priorityBedCannotFallOutsideAnEightRecipeSurvey(){
++        int cursor=10;
++        var seen=new java.util.HashSet<Integer>();
++        for(int round=0;round<19;round++){
++            var window=new BillWindow(20,cursor,true);
++            assertEquals(0,window.index(0));
++            var current=new java.util.HashSet<Integer>();
++            for(int i=0;i<8;i++)assertTrue(current.add(window.index(i)));
++            seen.add(window.index(1));
++            cursor=window.next();
++        }
++        assertEquals(19,seen.size());
++        assertFalse(seen.contains(0));
++    }
++    @Test void normalReviewAndDegenerateBillsKeepTheirOrdering(){
++        for(int cursor=-10;cursor<10;cursor++){
++            var window=new BillWindow(7,cursor,false);
++            for(int i=0;i<7;i++)assertEquals(Math.floorMod(cursor+i,7),window.index(i));
++            assertEquals(Math.floorMod(cursor+1,7),window.next());
++        }
++        assertEquals(0,new BillWindow(0,3,true).next());
++        assertEquals(0,new BillWindow(1,3,true).index(0));
++    }
++}
+diff --git a/phase6/src/test/java/com/backwards/colonyautopilot/GroundBudgetTest.java b/phase6/src/test/java/com/backwards/colonyautopilot/GroundBudgetTest.java
+new file mode 100644
+index 0000000..f38f910
+--- /dev/null
++++ b/phase6/src/test/java/com/backwards/colonyautopilot/GroundBudgetTest.java
+@@ -0,0 +1,18 @@
++// GPL-3.0
++package com.backwards.colonyautopilot;
++import org.junit.jupiter.api.Test;
++import static org.junit.jupiter.api.Assertions.*;
++
++class GroundBudgetTest {
++    @Test void largeDesignsFitWithoutIncreasingTheOriginalBatchBudget() {
++        for (int[] dims : new int[][]{{45,32,31},{53,32,43},{49,34,41},{32,32,32}}) {
++            int n = GroundBudget.volume(dims[0],dims[1],dims[2]);
++            assertTrue(n>0);
++            assertTrue(n*GroundBudget.reviews(dims[0],dims[1],dims[2])<=24*32768);
++        }
++        assertEquals(24,GroundBudget.reviews(32,32,32));
++        assertEquals(0,GroundBudget.volume(65536,65536,2));
++        assertEquals(0,GroundBudget.volume(0,32,32));
++        assertEquals(0,GroundBudget.volume(100,100,100));
++    }
++}
+diff --git a/phase6/src/test/java/com/backwards/colonyautopilot/LocalGrainPolicyTest.java b/phase6/src/test/java/com/backwards/colonyautopilot/LocalGrainPolicyTest.java
+new file mode 100644
+index 0000000..f6d4869
+--- /dev/null
++++ b/phase6/src/test/java/com/backwards/colonyautopilot/LocalGrainPolicyTest.java
+@@ -0,0 +1,50 @@
++// GPL-3.0
++package com.backwards.colonyautopilot;
++
++import org.junit.jupiter.api.Test;
++import static org.junit.jupiter.api.Assertions.*;
++
++class LocalGrainPolicyTest {
++    @Test void onlyAnActiveMealPlotGetsFoodNavigationForItsHoe() {
++        assertTrue(LocalGrainPolicy.toolTrip(1,true,false));
++        assertFalse(LocalGrainPolicy.toolTrip(0,true,false));
++        assertFalse(LocalGrainPolicy.toolTrip(1,false,false));
++        assertFalse(LocalGrainPolicy.toolTrip(1,true,true));
++    }
++
++    @Test void plotHelperMustBeHealthyFedAndFree() {
++        assertTrue(LocalGrainPolicy.helper(false,false,16,false));
++        assertFalse(LocalGrainPolicy.helper(false,false,15,false));
++        assertFalse(LocalGrainPolicy.helper(false,false,16,true));
++        assertFalse(LocalGrainPolicy.helper(true,false,16,false));
++        assertFalse(LocalGrainPolicy.helper(false,true,16,false));
++    }
++
++    @Test void firstWindowSamplesBeyondGreyhavenTownHallWithoutRepeatingCells() {
++        var visited = new java.util.HashSet<Integer>();
++        int outside = 0;
++        for (int i=0; i<64; i++) {
++            int cell = LocalGrainPolicy.cell(0,i);
++            assertTrue(visited.add(cell));
++            int x = LocalGrainPolicy.dx(cell), z = LocalGrainPolicy.dz(cell);
++            if (x*x+z*z<=1600 && (Math.abs(x)>26 || z < -19 || z > 20)) outside++;
++        }
++        assertTrue(outside>=10);
++        assertEquals(LocalGrainPolicy.cell(0,64), LocalGrainPolicy.cell(LocalGrainPolicy.cell(0,63),1));
++    }
++
++    @Test void establishedColonyCanTryNearbySoilAfterRepeatedRejections() {
++        assertTrue(LocalGrainPolicy.tryLocal(3,0,1,4));
++        assertFalse(LocalGrainPolicy.tryLocal(2,0,1,4));
++        assertFalse(LocalGrainPolicy.tryLocal(3,0,0,4));
++        assertFalse(LocalGrainPolicy.tryLocal(3,0,1,1));
++        assertTrue(LocalGrainPolicy.tryLocal(3,12,1,4));
++    }
++
++    @Test void localBridgeScalesOnlyWithHungryAdultsAndStopsAtNormalPlotCeiling() {
++        assertTrue(LocalGrainPolicy.tryLocal(3,39,1,5));
++        assertFalse(LocalGrainPolicy.tryLocal(3,40,1,5));
++        assertFalse(LocalGrainPolicy.tryLocal(3,16,1,2));
++        assertFalse(LocalGrainPolicy.tryLocal(3,48,1,512));
++    }
++}
+diff --git a/phase6/src/test/java/com/backwards/colonyautopilot/MealReportTest.java b/phase6/src/test/java/com/backwards/colonyautopilot/MealReportTest.java
+new file mode 100644
+index 0000000..71d4f39
+--- /dev/null
++++ b/phase6/src/test/java/com/backwards/colonyautopilot/MealReportTest.java
+@@ -0,0 +1,34 @@
++// GPL-3.0
++package com.backwards.colonyautopilot;
++
++import org.junit.jupiter.api.Test;
++import static org.junit.jupiter.api.Assertions.*;
++
++class MealReportTest {
++    @Test void shortageUsesActualSaturationAndNeverCreditsSurplusToOtherResidents(){
++        assertEquals(60,MealClock.deficit(0));
++        assertEquals(22,MealClock.deficit(3.8));
++        assertEquals(0,MealClock.deficit(55.8));
++        assertEquals(60,MealClock.deficit(Double.NaN));
++    }
++    @Test void savedRecoveryClockRejectsOtherColoniesAndPopulationChanges(){
++        var n=new net.minecraft.nbt.CompoundTag();
++        n.putInt("colony",2);n.putInt("adults",5);n.putInt("best",262);n.putInt("stage",2);
++        n.putLong("last",600);n.putLong("ticks",12000);n.putBoolean("running",true);
++        var clock=MealClock.restore(n,2,5,900,300,true);
++        assertEquals(2,clock.stage());
++        assertEquals(0,MealClock.restore(n,1,5,900,300,true).stage());
++        assertEquals(0,MealClock.restore(n,2,4,900,240,true).stage());
++        assertEquals(12000,clock.observe(1800,300,true,5,10,15,30,60).active());
++        assertEquals(0,clock.observe(900,261,true,5,10,15,30,60).stage());
++    }
++    @Test void partialCropsDoNotClaimHarvestOrOverrideOptOut() {
++        var line=MealReport.summary(4,5,0,9,0,4,true);
++        assertTrue(line.contains("4/5") && line.contains("0 ripe") && line.contains("4/7") && line.contains("partial"));
++        assertTrue(MealReport.next(false,true,true,true,0,9,1).contains("off"));
++        assertTrue(MealReport.next(true,true,false,true,0,9,1).contains("spending"));
++        assertTrue(MealReport.next(true,true,true,false,0,0,0).contains("native hiring"));
++        assertTrue(MealReport.next(true,true,true,true,0,9,0).contains("growing"));
++        assertTrue(MealReport.next(true,true,true,true,0,9,1).contains("harvest"));
++    }
++}
+diff --git a/phase6/src/test/java/com/backwards/colonyautopilot/ObjectiveClockTest.java b/phase6/src/test/java/com/backwards/colonyautopilot/ObjectiveClockTest.java
+new file mode 100644
+index 0000000..ef60c66
+--- /dev/null
++++ b/phase6/src/test/java/com/backwards/colonyautopilot/ObjectiveClockTest.java
+@@ -0,0 +1,30 @@
++package com.backwards.colonyautopilot;
++import org.junit.jupiter.api.Test;
++import static org.junit.jupiter.api.Assertions.*;
++
++class ObjectiveClockTest {
++    private static final int[] LIMITS={5,10,15,30,60};
++    @Test void advancesOnlyAtActiveThresholdsAndResetsAfterDelivery(){
++        var c=ObjectiveClock.start(0,4,true);
++        for(int t=200;t<=74000;t+=200){
++            c=c.observe(t,4,true,LIMITS);
++            int expected=0;
++            for(int m:LIMITS)if(t>=1200*m)expected++;
++            assertEquals(expected,c.stage());
++        }
++        assertEquals(0,c.observe(74200,3,true,LIMITS).active());
++    }
++    @Test void sleepUnloadedTimePauseAndRewindDoNotTriggerFalseRecovery(){
++        var c=ObjectiveClock.start(100,4,true).observe(200,4,true,LIMITS)
++            .observe(400,4,false,LIMITS).observe(6000,4,false,LIMITS)
++            .observe(6100,4,true,LIMITS).observe(90000,4,true,LIMITS);
++        assertEquals(100,c.active());
++        assertEquals(0,c.stage());
++        assertEquals(0,c.observe(12,4,true,LIMITS).active());
++    }
++    @Test void bouncingStockCannotResetTheBestDelivery(){
++        var c=ObjectiveClock.start(0,3,true).observe(200,4,true,LIMITS).observe(400,3,true,LIMITS);
++        assertEquals(400,c.active());
++        assertEquals(0,c.observe(600,2,true,LIMITS).active());
++    }
++}
+diff --git a/phase6/src/test/java/com/backwards/colonyautopilot/OreSurveyTest.java b/phase6/src/test/java/com/backwards/colonyautopilot/OreSurveyTest.java
+new file mode 100644
+index 0000000..3f002d3
+--- /dev/null
++++ b/phase6/src/test/java/com/backwards/colonyautopilot/OreSurveyTest.java
+@@ -0,0 +1,20 @@
++package com.backwards.colonyautopilot;
++import org.junit.jupiter.api.Test;
++import static org.junit.jupiter.api.Assertions.*;
++
++class OreSurveyTest {
++    @Test void rejectedWorkerDoesNotDiscardLocalOreForEightSearches() {
++        int first=OreSurvey.retryCount(508140,0,0);
++        assertEquals(0,OreSurvey.next(0,first));
++        int second=OreSurvey.retryCount(515220,508140,first);
++        assertEquals(0,OreSurvey.next(0,second));
++        int third=OreSurvey.retryCount(515380,515220,second);
++        assertEquals(1,OreSurvey.next(0,third));
++        assertEquals(0,OreSurvey.next(8,third));
++        assertEquals(1,OreSurvey.retryCount(515540,515380,third));
++    }
++    @Test void staleAndRewoundMeasurementsExpire() {
++        assertEquals(1,OreSurvey.retryCount(1,100,2));
++        assertEquals(1,OreSurvey.retryCount(24101,100,2));
++    }
++}
+diff --git a/phase6/src/test/java/com/backwards/colonyautopilot/PlanningNoticesTest.java b/phase6/src/test/java/com/backwards/colonyautopilot/PlanningNoticesTest.java
+new file mode 100644
+index 0000000..8d3f8fa
+--- /dev/null
++++ b/phase6/src/test/java/com/backwards/colonyautopilot/PlanningNoticesTest.java
+@@ -0,0 +1,17 @@
++package com.backwards.colonyautopilot;
++
++import org.junit.jupiter.api.Test;
++import static org.junit.jupiter.api.Assertions.*;
++
++class PlanningNoticesTest {
++    @Test void alternatingPlansDoNotRepeatUntilNextDayOrChange() {
++        var notices = new PlanningNotices<String>();
++        assertTrue(notices.announce("university", "research", 100));
++        assertTrue(notices.announce("forester", "timber", 200));
++        assertFalse(notices.announce("university", "research", 24099));
++        assertTrue(notices.announce("university", "research", 24100));
++        assertTrue(notices.announce("forester", "tools", 201));
++        assertTrue(notices.announce("forester", "tools", 1));
++    }
++}
++
+diff --git a/phase6/src/test/java/com/backwards/colonyautopilot/RejectedSitesTest.java b/phase6/src/test/java/com/backwards/colonyautopilot/RejectedSitesTest.java
+new file mode 100644
+index 0000000..60083ac
+--- /dev/null
++++ b/phase6/src/test/java/com/backwards/colonyautopilot/RejectedSitesTest.java
+@@ -0,0 +1,52 @@
++// GPL-3.0
++package com.backwards.colonyautopilot;
++import org.junit.jupiter.api.Test;
++import static org.junit.jupiter.api.Assertions.*;
++
++class RejectedSitesTest {
++    @Test void repeatedGreyhavenGroundFailuresBackOffButNeverBecomePermanent() {
++        var sites=new RejectedSites<Integer>();
++        int now=0;
++        for(int delay:new int[]{1200,2400,4800,9600,9600}) {
++            sites.failed(1,now);
++            sites.failed(1,now);
++            sites.failed(1,now+200);
++            assertTrue(sites.recent(1,now+delay-1));
++            assertFalse(sites.recent(2,now+delay-1));
++            now+=delay;
++            assertFalse(sites.recent(1,now));
++        }
++        sites.failed(1,now+24000);
++        assertFalse(sites.recent(1,now+25200));
++    }
++    @Test void retryAtSixHundredTicksMovesPastTheOriginalAlternatingPair() {
++        var sites=new RejectedSites<Integer>();
++        var reviewed=new java.util.HashSet<Integer>();
++        for(int now=0;now<7200;now+=600){
++            for(int index=0;index<96;index++){
++                if(sites.recent(index,now))continue;
++                reviewed.add(index);
++                sites.failed(index,now);
++                break;
++            }
++        }
++        assertTrue(reviewed.size()>2,"The original fixed lease repeatedly surveyed only the first two cells");
++    }
++    @Test void repeatDefersOnlyTheSameFailedPoseAndNeverExtendsItsOwnLease() {
++        var sites=new RejectedSites<String>();
++        sites.failed("farm/east/8",250);
++        assertFalse(sites.recent("farm/east/8",250));
++        assertTrue(sites.recent("farm/east/8",450));
++        assertFalse(sites.recent("farm/west/8",450));
++        assertFalse(sites.recent("farm/east/9",450));
++        assertFalse(sites.recent("farm/east/8",1450));
++    }
++    @Test void oldestEntryEvictedAndClockRollbackForgetsFailures() {
++        var sites=new RejectedSites<Integer>();
++        for(int i=0;i<=96;i++) sites.failed(i,250);
++        assertFalse(sites.recent(0,251));
++        assertTrue(sites.recent(1,251));
++        assertFalse(sites.recent(96,200));
++        assertFalse(sites.recent(96,260));
++    }
++}
+diff --git a/phase6/src/test/java/com/backwards/colonyautopilot/SeedAllowanceTest.java b/phase6/src/test/java/com/backwards/colonyautopilot/SeedAllowanceTest.java
+new file mode 100644
+index 0000000..cf68c53
+--- /dev/null
++++ b/phase6/src/test/java/com/backwards/colonyautopilot/SeedAllowanceTest.java
+@@ -0,0 +1,16 @@
++// GPL-3.0
++package com.backwards.colonyautopilot;
++import org.junit.jupiter.api.Test;
++import static org.junit.jupiter.api.Assertions.*;
++class SeedAllowanceTest {
++    @Test void replantAndDeliveryReservesAreBothProtected() {
++        assertEquals(3,SeedAllowance.pickup(5,5,5,0,5,true));
++        assertEquals(1,SeedAllowance.pickup(5,1,5,3,5,true));
++        assertEquals(0,SeedAllowance.pickup(5,5,5,5,5,true));
++        assertEquals(2,SeedAllowance.pickup(5,2,5,3,5,true));
++        assertEquals(1,SeedAllowance.pickup(5,4,1,1,5,true));
++        assertEquals(0,SeedAllowance.pickup(5,5,5,1,5,false));
++        assertEquals(0,SeedAllowance.pickup(5,6,5,1,5,true));
++        assertEquals(0,SeedAllowance.pickup(1,1,1,0,1,true));
++    }
++}
+diff --git a/phase6/src/test/java/com/backwards/colonyautopilot/TimberReserveTest.java b/phase6/src/test/java/com/backwards/colonyautopilot/TimberReserveTest.java
+new file mode 100644
+index 0000000..cd278d4
+--- /dev/null
++++ b/phase6/src/test/java/com/backwards/colonyautopilot/TimberReserveTest.java
+@@ -0,0 +1,23 @@
++// GPL-3.0
++package com.backwards.colonyautopilot;
++
++import org.junit.jupiter.api.Test;
++import static org.junit.jupiter.api.Assertions.assertEquals;
++
++class TimberReserveTest {
++    @Test void prefersNearbyCommonTreesAndStillWorksInScarceTerrain() {
++        var window = new TimberReserve<String,String>();
++        window.observe("birch","near",4);
++        for(int n=0;n<3;n++) window.observe("oak","oak"+n,100+n);
++        assertEquals("near",window.select("near",4));
++        window.observe("oak","oak3",121);
++        assertEquals("oak0",window.select("near",4));
++    }
++
++    @Test void avoidsExcessiveDetoursAndClearsObservationsBetweenWindows() {
++        var window = new TimberReserve<String,String>();
++        for(int n=0;n<6;n++) window.observe("oak","far",400+n);
++        assertEquals("near",window.select("near",9));
++        assertEquals("new",new TimberReserve<String,String>().select("new",0));
++    }
++}
+diff --git a/phase6/src/test/java/com/backwards/colonyautopilot/WaterSurveyTest.java b/phase6/src/test/java/com/backwards/colonyautopilot/WaterSurveyTest.java
+new file mode 100644
+index 0000000..2753af6
+--- /dev/null
++++ b/phase6/src/test/java/com/backwards/colonyautopilot/WaterSurveyTest.java
+@@ -0,0 +1,19 @@
++// GPL-3.0
++package com.backwards.colonyautopilot;
++
++import java.util.HashSet;
++import org.junit.jupiter.api.Test;
++import static org.junit.jupiter.api.Assertions.*;
++
++class WaterSurveyTest {
++    @Test void everyLoadedCellReadOncePerSurvey() {
++        var seen = new HashSet<String>();
++        var survey = new WaterSurvey((x,y,z)->{
++            assertTrue(seen.add(x+","+y+","+z));
++            return x == -1 && y == 0 && z == 1;
++        });
++        for(int x=-8;x<=8;x++) for(int y=-2;y<=1;y++) for(int z=-8;z<=8;z++)
++            assertEquals(Math.abs(x+1)<=4 && Math.abs(z-1)<=4 && (y==-1 || y==0),survey.hydrated(x,y,z));
++        assertFalse(new WaterSurvey((x,y,z)->false).hydrated(-1,0,1));
++    }
++}
+diff --git a/phase6/src/test/java/com/backwards/colonyautopilot/WorkforcePlanningTest.java b/phase6/src/test/java/com/backwards/colonyautopilot/WorkforcePlanningTest.java
+index c37eb31..b8b165d 100644
+--- a/phase6/src/test/java/com/backwards/colonyautopilot/WorkforcePlanningTest.java
++++ b/phase6/src/test/java/com/backwards/colonyautopilot/WorkforcePlanningTest.java
+@@ -19,6 +19,32 @@ import static org.junit.jupiter.api.Assertions.*;
+ 
+ class WorkforcePlanningTest
+ {
++    @Test void foodResponsePrioritizesExistingFisheriesWithoutOverridingHigherIncidents(){
++        assertEquals(92,WorkforceDirector.recoveryPriority(true,"fisherman",20));
++        assertEquals(20,WorkforceDirector.recoveryPriority(false,"fisherman",20));
++        assertEquals(150,WorkforceDirector.recoveryPriority(true,"farmer",150));
++        assertEquals(75,WorkforceDirector.recoveryPriority(true,"researcher",75));
++    }
++
++    @Test void temporaryCoverSurvivesReloadButNotManualProtectionOrNewAssignment(){
++        var records=new WorkforceAssignments();
++        var who=UUID.randomUUID();
++        var from=new BlockPos(1,2,3);
++        var to=new BlockPos(2,3,4);
++        records.assigned(4,who,from,"minecolonies:researcher",1);
++        records.cover(4,who,to,"minecolonies:fisherman",500);
++        var saved=WorkforceAssignments.load(records.save(new CompoundTag(),null),null);
++        assertEquals(from,saved.assignment(4,who).former());
++        assertEquals(to,saved.assignment(4,who).workplace());
++        assertNull(saved.assignment(5,who).former());
++        saved.protect(4,who,true);
++        assertNull(saved.assignment(4,who).former());
++        saved.cover(4,who,from,"minecolonies:researcher",600);
++        assertEquals(to,saved.assignment(4,who).workplace());
++        records.assigned(4,who,from,"minecolonies:researcher",700);
++        assertNull(records.assignment(4,who).former());
++    }
++
+     @Test
+     void managedCivilianJobsExcludeAddonAndMilitaryRolesEvenInNativeNamespace()
+     {

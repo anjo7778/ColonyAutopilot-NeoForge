@@ -1,0 +1,18 @@
+{
+  "branch": "colonyautopilot_development_intent:continuation",
+  "costs": [
+    {
+      "count": 4,
+      "item": "minecraft:echo_shard"
+    }
+  ],
+  "effects": [
+    {
+      "id": "minecolonies:effects/walkingmultiplier",
+      "level": 4
+    }
+  ],
+  "icon": "minecraft:book",
+  "researchLevel": 2,
+  "parentResearch": "colonyautopilot_development_intent:e_cap_bridge"
+}

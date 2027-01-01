@@ -1,0 +1,5 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "ingredients": [{"tag": "minecraft:oak_logs"}],
+  "result": {"id": "minecraft:oak_planks", "count": 4}
+}

@@ -1,0 +1,17 @@
+{
+  "branch": "colonyautopilot_development_intent:continuation",
+  "costs": [
+    {
+      "count": 3,
+      "item": "minecraft:amethyst_shard"
+    }
+  ],
+  "effects": [
+    {
+      "id": "minecolonies:effects/walkingmultiplier",
+      "level": 2
+    }
+  ],
+  "icon": "minecraft:book",
+  "researchLevel": 1
+}
