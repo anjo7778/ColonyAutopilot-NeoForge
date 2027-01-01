@@ -96,9 +96,7 @@ diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.jav
          var actor = mealCandidates(colony, level, hall, false, now)
              .filter(e -> e.getCitizenData().getJob() == null && e.getCitizenData().getWorkBuilding() == null
                  && e.getCitizenData().getSaturation() < 6 && !e.getCitizenData().getCitizenDiseaseHandler().isSick()
-@@ -420,14 +434,19 @@
-     }
- 
+@@ -422,12 +436,17 @@
      private static String consumeAtHall(IColony colony,ServerLevel level,IBuilding hall,AbstractEntityCitizen actor){
 +        return consumeAtHall(colony,level,hall,actor,false);
 +    }
