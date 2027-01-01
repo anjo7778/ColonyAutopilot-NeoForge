@@ -1,6 +1,11 @@
 name: Minecraft integration and endurance
 on:
   workflow_dispatch:
+    inputs:
+      endurance:
+        description: Run the independent 480000 tick readiness scenario only
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -14,14 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       max-parallel: 2
-      matrix:
-        include:
-          - tier: medium
-            scenario: controls
-            namespaces: colonyautopilot_gametest,colonyautopilot_emergency
-          - tier: heavy
-            scenario: founding
-            namespaces: colonyautopilot_founding
+      matrix: ${{ fromJSON(inputs.endurance && '{"include":[{"tier":"heavy","scenario":"day20","namespaces":"colonyautopilot_early_readiness"}]}' || '{"include":[{"tier":"medium","scenario":"controls","namespaces":"colonyautopilot_gametest,colonyautopilot_emergency"},{"tier":"heavy","scenario":"founding","namespaces":"colonyautopilot_founding"}]}') }}
     steps:
       - name: Select suite on a standard GitHub runner
         env:

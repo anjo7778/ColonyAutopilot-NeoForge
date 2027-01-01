@@ -388,8 +388,18 @@ public final class SyntheticFoodRecoveryGameTest {
             }
         }
         void household() {
-            require(colony.getCitizenManager().getCitizens().size()==5
-                && colony.getCitizenManager().getCitizens().containsAll(residents),"Population changed");
+            var people=colony.getCitizenManager().getCitizens();
+            if (people.size()!=5 || !people.containsAll(residents)) {
+                long retained=residents.stream().filter(people::contains).count();
+                long children=people.stream().filter(ICitizenData::isChild).count();
+                long newAdults=people.stream().filter(c->!residents.contains(c) && !c.isChild()).count();
+                long loaded=residents.stream().filter(c->c.getEntity().isPresent()).count();
+                long alive=residents.stream().filter(c->c.getEntity().map(e->e.isAlive()).orElse(false)).count();
+                throw new IllegalStateException("Population changed: size="+people.size()+" retained="+retained+
+                    " newAdults="+newAdults+" children="+children+" originalLoaded="+loaded+
+                    " originalAlive="+alive+" fifthPresent="+people.contains(fifth)+
+                    " workOrders="+colony.getWorkManager().getWorkOrders().size()+" next="+missing());
+            }
             for(var c:residents)require(c.getEntity().isPresent(),"Resident not loaded");
             for(var entry:original.entrySet())
                 require(!entry.getKey().isChild() && entry.getKey().getJob()!=null
