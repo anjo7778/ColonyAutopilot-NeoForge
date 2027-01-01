@@ -1,0 +1,113 @@
+diff --git a/phase6/build.gradle b/phase6/build.gradle
+--- a/phase6/build.gradle
++++ b/phase6/build.gradle
+@@ -92,6 +92,9 @@
+     from('src/gameTest/resources/data/colonyautopilot_gametest/structure/colony.nbt') {
+         into 'data/colonyautopilot_founding_order/structure'
+     }
++    from('src/gameTest/resources/data/colonyautopilot_gametest/structure/colony.nbt') {
++        into 'data/colonyautopilot_founding_shift/structure'
++    }
+     from('src/gameTest/resources/data/colonyautopilot_gametest/structure/colony.nbt') {
+         into 'data/colonyautopilot_founding_hills/structure'
+     }
+diff --git a/phase6/src/gameTest/java/fixture/FoundingShiftGameTest.java b/phase6/src/gameTest/java/fixture/FoundingShiftGameTest.java
+new file mode 100644
+--- /dev/null
++++ b/phase6/src/gameTest/java/fixture/FoundingShiftGameTest.java
+@@ -0,0 +1,107 @@
++// GPL-3.0. Separate fresh-world regression for the founding availability boundary.
++package fixture;
++
++import com.minecolonies.api.colony.ICitizenData;
++import com.minecolonies.api.colony.IColony;
++import com.minecolonies.api.colony.IColonyManager;
++import com.minecolonies.api.entity.citizen.AbstractEntityCitizen;
++import java.lang.reflect.Method;
++import java.util.HashSet;
++import java.util.Set;
++import java.util.UUID;
++import net.minecraft.core.BlockPos;
++import net.minecraft.gametest.framework.GameTest;
++import net.minecraft.gametest.framework.GameTestHelper;
++import net.minecraft.server.level.ServerLevel;
++import net.minecraft.world.level.block.Blocks;
++import net.neoforged.neoforge.gametest.GameTestHolder;
++import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
++
++@GameTestHolder("colonyautopilot_founding_shift")
++@PrefixGameTestTemplate(false)
++public final class FoundingShiftGameTest {
++    @GameTest(template="colony",timeoutTicks=48500)
++    public static void foundersLeaveAndReenterTheIdlePool(GameTestHelper test) {
++        // The existing claim control owns setup and its original final assertion.
++        // Never set time, change a job, grant materials or force a sleep transition.
++        TownHallFoundingGameTest.runFounding(test,true);
++        var seen=new HashSet<UUID>();
++        var returned=new HashSet<UUID>();
++        for(int tick=1500;tick<=46500;tick+=1000)
++            test.runAtTickTime(tick,()->sample(test,seen,returned));
++        test.runAtTickTime(47000,()->{
++            test.assertTrue(!seen.isEmpty(),"No native bed-search transition observed");
++            test.assertTrue(!returned.isEmpty(),"No resting founder returned to the awake candidate pool");
++        });
++    }
++
++    private static Method method(String type,String name,Class<?>... args)throws ReflectiveOperationException {
++        var m=Class.forName("com.backwards.colonyautopilot."+type).getDeclaredMethod(name,args);
++        m.setAccessible(true);
++        return m;
++    }
++    private static void sample(GameTestHelper test,Set<UUID> seen,Set<UUID> returned) {
++        try {
++            var level=test.getLevel();
++            var colonies=IColonyManager.getInstance().getAllColonies().stream()
++                .filter(c->c.getWorld()==level).toList();
++            test.assertTrue(colonies.size()==1,"Run the shift control in its own fresh world");
++            IColony colony=colonies.getFirst();
++            var state=method("DashboardReview","observe",IColony.class,ServerLevel.class).invoke(null,colony,level);
++            var idle=(Set<?>)method("DashboardReview$State","idle").invoke(state);
++            Method rest=method("FoundingFood","nativeResting",AbstractEntityCitizen.class);
++            Method awake=method("RecoveryWindow","awake",ICitizenData.class,ServerLevel.class);
++            Method pickup=method("PickupStock","current",IColony.class,ServerLevel.class,AbstractEntityCitizen.class);
++            int waiting=0,free=0,conflicts=0;
++            for(var c:colony.getCitizenManager().getCitizens()){
++                if(c.isChild() || c.getJob()!=null || c.getWorkBuilding()!=null)continue;
++                var actor=c.getEntity().orElse(null);
++                if(actor==null)continue;
++                free++;
++                boolean recovering=(boolean)awake.invoke(null,c,level);
++                boolean listed=idle.contains(c.getUUID());
++                if((boolean)rest.invoke(null,actor)){
++                    waiting++;
++                    if(!c.isPaused() && !c.isAsleep() && !actor.isSleeping())seen.add(c.getUUID());
++                    if(recovering || listed || (boolean)pickup.invoke(null,colony,level,actor))conflicts++;
++                } else if(seen.contains(c.getUUID()) && recovering && listed) {
++                    returned.add(c.getUUID());
++                }
++            }
++            // Observe only the five planted probes. No inference of route or harvest permission.
++            int trunks=0,active=0,inside=0,natural=0;
++            var center=test.absolutePos(new BlockPos(6,12,6));
++            var tree=method("ForesterGrove","isTree",ServerLevel.class,IColony.class,int.class,int.class,int.class);
++            for(int dx=-12;dx<=12;dx+=6){
++                var root=center.offset(dx,0,8);
++                var crown=root.above(3);
++                if(!level.isLoaded(root) || !level.getBlockState(root).is(Blocks.OAK_LOG)
++                    || !level.getBlockState(crown).is(Blocks.OAK_LOG))continue;
++                trunks++;
++                if(level.isPositionEntityTicking(root))active++;
++                if(colony.getServerBuildingManager().getBuildings().values().stream()
++                    .anyMatch(b->b.isInBuilding(root) || b.isInBuilding(crown)))inside++;
++                if((boolean)tree.invoke(null,level,colony,root.getX(),crown.getY(),root.getZ()))natural++;
++            }
++            System.out.println("FOUNDING_SHIFT test="+test.getTick()+" game="+level.getGameTime()
++                +" daytime="+level.getDayTime()+" day="+level.isDay()+" free="+free+" seeking="+waiting
++                +" idle="+idle.size()+" conflict="+conflicts+" returned="+returned.size()
++                +" intactOak="+trunks+" ticking="+active+" inBuildings="+inside+" treeProbe="+natural);
++            test.assertTrue(conflicts==0,"Native rest admitted to recovery, review or pickup");
++        } catch(ReflectiveOperationException ex) {
++            throw new IllegalStateException("Missing founding observation API",ex);
++        }
++    }
++}

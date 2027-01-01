@@ -1,0 +1,108 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -99,7 +99,19 @@
+     static boolean canTendFoundingPlot(ServerLevel level,com.minecolonies.api.colony.ICitizenData citizen){
+-        return citizen.getJob()==null || citizen.getWorkBuilding() instanceof com.minecolonies.core.colony.buildings.workerbuildings.BuildingFarmer farm
+-            && level.isLoaded(farm.getID()) && !DashboardSiteSettings.protectedBuilding(farm.getColony(),farm.getID())
+-            && !FoundingFieldSite.foodReady(level,farm);
++        if(citizen.getJob()==null)return true;
++        if(!(citizen.getWorkBuilding() instanceof BuildingFarmer farm) || !level.isLoaded(farm.getID())
++            || DashboardSiteSettings.protectedBuilding(farm.getColony(),farm.getID()))return false;
++        // Do not divert a manually staffed Farmer from an assigned native plot
++        // when the owner has also disabled automatic Farm field layout. This
++        // changes the worker decision only. It does not certify any food output.
++        if(!AutopilotConfig.get(farm.getColony(),AutopilotConfig.FARM_FIELDS)){
++            var seat=farm.getModule(com.minecolonies.core.colony.buildings.modules.WorkerBuildingModule.class);
++            if(seat!=null && seat.getAssignedCitizen().contains(citizen)
++                && (seat.getHiringMode()==com.minecolonies.api.colony.buildings.HiringMode.MANUAL
++                    || seat.getHiringMode()==com.minecolonies.api.colony.buildings.HiringMode.LOCKED)
++                && !FoodCommissioning.configuredFields(level,farm).isEmpty())return false;
++        }
++        return !FoundingFieldSite.foodReady(level,farm);
+     }
+ 
+     static boolean nativeResting(AbstractEntityCitizen actor){
+diff --git a/phase6/build.gradle b/phase6/build.gradle
+--- a/phase6/build.gradle
++++ b/phase6/build.gradle
+@@ -130,4 +130,7 @@
+     }
++    from('src/gameTest/resources/data/colonyautopilot_gametest/structure/colony.nbt') {
++        into 'data/colonyautopilot_manual_field/structure'
++    }
+     from('src/gameTest/resources/data/colonyautopilot_gametest/structure/colony.nbt') {
+         into 'data/colonyautopilot_field_hydration/structure'
+     }
+diff --git a/phase6/src/gameTest/java/fixture/ManualFieldHandoffGameTest.java b/phase6/src/gameTest/java/fixture/ManualFieldHandoffGameTest.java
+new file mode 100644
+--- /dev/null
++++ b/phase6/src/gameTest/java/fixture/ManualFieldHandoffGameTest.java
+@@ -0,0 +1,78 @@
++// GPL-3.0. Observe assignment and readiness independently without changing food or harvest counters.
++package fixture;
++
++import com.backwards.colonyautopilot.ColonySettings;
++import com.minecolonies.api.blocks.ModBlocks;
++import com.minecolonies.api.colony.ICitizenData;
++import com.minecolonies.api.colony.IColonyManager;
++import com.minecolonies.api.colony.buildings.HiringMode;
++import com.minecolonies.core.colony.Colony;
++import com.minecolonies.core.colony.buildings.modules.BuildingExtensionsModule;
++import com.minecolonies.core.colony.buildings.modules.WorkerBuildingModule;
++import com.minecolonies.core.colony.buildings.workerbuildings.BuildingFarmer;
++import net.minecraft.gametest.framework.GameTest;
++import net.minecraft.gametest.framework.GameTestHelper;
++import net.minecraft.server.level.ServerLevel;
++import net.neoforged.neoforge.gametest.GameTestHolder;
++import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
++
++@GameTestHolder("colonyautopilot_manual_field")
++@PrefixGameTestTemplate(false)
++public final class ManualFieldHandoffGameTest {
++    @GameTest(template="colony",timeoutTicks=1000)
++    public static void assignmentDoesNotCertifyFood(GameTestHelper test) {
++        FoundingFieldHydrationGameTest.withTickingMeadow(test,"FieldOwner",m->{
++            var level=m.level;
++            var center=m.center;
++            var manager=IColonyManager.getInstance();
++            var colony=(Colony)manager.createColony(level,center,m.owner,"Field handoff","Caledonia");
++            test.assertTrue(colony!=null,"Missing native colony");
++            try {
++                NativeCoordinatedSiteGameTests.prepareGround(test,colony,center);
++                NativeStrategicGovernorGameTests.hut(test,colony,ModBlocks.blockHutTownHall,
++                    center.west(12),"fundamentals/townhall",1);
++                var farm=(BuildingFarmer)NativeStrategicGovernorGameTests.hut(test,colony,
++                    ModBlocks.blockHutFarmer,center,"agriculture/horticulture/farmer",1);
++                var seat=farm.getModule(WorkerBuildingModule.class);
++                seat.setHiringMode(HiringMode.MANUAL);
++                NativeStrategicGovernorGameTests.staff(test,colony,farm,seat,center.south());
++                var worker=farm.getAllAssignedCitizen().iterator().next();
++                var fields=ColonySettings.key("growth.farmFields");
++                test.assertTrue(ColonySettings.set(colony,fields,"false","GameTest",false)==null,"Field opt-out failed");
++                var tend=Class.forName("com.backwards.colonyautopilot.FoundingFood")
++                    .getDeclaredMethod("canTendFoundingPlot",ServerLevel.class,ICitizenData.class);
++                var ready=Class.forName("com.backwards.colonyautopilot.FoundingFieldSite")
++                    .getDeclaredMethod("foodReady",ServerLevel.class,BuildingFarmer.class);
++                tend.setAccessible(true);
++                ready.setAccessible(true);
++                test.assertTrue((boolean)tend.invoke(null,level,worker),"Fieldless Farmer lost the fallback");
++                var plot=NativeFarmTeamGameTests.field(test,colony,center.east(7));
++                test.assertTrue(farm.getModule(BuildingExtensionsModule.class).assignExtension(plot),"Native assignment failed");
++                test.assertTrue(!(boolean)tend.invoke(null,level,worker),"Manual Farmer diverted from assigned field");
++                test.assertTrue(!(boolean)ready.invoke(null,level,farm),"An assigned field did not produce bread");
++                seat.setHiringMode(HiringMode.AUTO);
++                test.assertTrue((boolean)tend.invoke(null,level,worker),"Automatic Farmer needs the production fallback");
++                seat.setHiringMode(HiringMode.MANUAL);
++                test.assertTrue(ColonySettings.set(colony,fields,"true","GameTest",false)==null,"Field opt-in failed");
++                test.assertTrue((boolean)tend.invoke(null,level,worker),"Field management alone cannot certify a harvest");
++                test.assertTrue(worker.getWorkBuilding()==farm && farm.getAllAssignedCitizen().size()==1
++                    && !(boolean)ready.invoke(null,level,farm),"Role changed or food readiness fabricated");
++            } finally {
++                manager.deleteColonyByWorld(colony.getID(),false,level);
++                m.close();
++            }
++            test.succeed();
++        });
++    }
++}

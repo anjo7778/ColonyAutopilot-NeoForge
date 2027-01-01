@@ -1,0 +1,40 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/RecoveryWindow.java b/phase6/src/main/java/com/backwards/colonyautopilot/RecoveryWindow.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/RecoveryWindow.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/RecoveryWindow.java
+@@ -45,7 +45,10 @@
+     static boolean awake(ICitizenData c,ServerLevel level) {
+         if(c==null || c.isChild() || c.isPaused() || c.isAsleep())return false;
+         var e=c.getEntity().orElse(null);
+-        return e!=null && e.isAlive() && !e.isSleeping() && e.level()==level && level.isLoaded(e.blockPosition());
++        // A homeless founder can be in native bed search without either sleep
++        // bit. The supply worker filter already excludes this whole transition.
++        return e!=null && e.isAlive() && !e.isSleeping() && e.level()==level
++            && level.isLoaded(e.blockPosition()) && !FoundingFood.nativeResting(e);
+     }
+ 
+     static void tick(MinecraftServer server) {
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/PickupStock.java b/phase6/src/main/java/com/backwards/colonyautopilot/PickupStock.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/PickupStock.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/PickupStock.java
+@@ -74,7 +74,7 @@
+             || !actor.isAlive() || actor.isPassenger() || actor.getTarget()!=null || !level.isLoaded(actor.blockPosition()))return false;
+         var c=actor.getCitizenData();
+         return c!=null && c.getColony()==colony && c.getEntity().orElse(null)==actor
+-            && !c.isChild() && !c.isPaused() && !c.isAsleep() && !c.getCitizenDiseaseHandler().isSick()
++            && RecoveryWindow.awake(c,level) && !c.getCitizenDiseaseHandler().isSick()
+             && !CareerDirector.training(c) && !WorkforceDirector.protectedEmployment(colony,c)
+             && !HutRecipeProcurement.onDelivery(actor) && !FoundingTimber.carrying(actor)
+             && !actor.getPersistentData().contains("colonyautopilot:food_storage_transfer")
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/DashboardReview.java b/phase6/src/main/java/com/backwards/colonyautopilot/DashboardReview.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/DashboardReview.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/DashboardReview.java
+@@ -70,7 +70,7 @@
+                 if(record.protectedJob())continue;
+             }
+-            if(!person.isPaused() && !person.isAsleep() && person.getJob()==null && person.getWorkBuilding()==null
+-                && person.getEntity().isPresent() && !CareerDirector.training(person))idle.add(person.getUUID());
++            if(person.getJob()==null && person.getWorkBuilding()==null && RecoveryWindow.awake(person,level)
++                && !CareerDirector.training(person))idle.add(person.getUUID());
+         }
+         Need need=hungry>0?new Need(Items.BREAD,-1,null,null,hungry):null;
+         // Only the first observed plain input of a current level-one order. No forecast or inferred bill.
