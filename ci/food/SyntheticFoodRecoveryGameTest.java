@@ -248,6 +248,9 @@ public final class SyntheticFoodRecoveryGameTest {
             require(!minor || job==null,"Child assignment forbidden");
             var c=colony.getCitizenManager().createAndRegisterCivilianData();
             c.setIsChild(minor);
+            // Keep the founding cohort fixed for the staffing comparison. A random
+            // parent pair otherwise adds a sixth resident during the recovery window.
+            if(!minor)c.setGenderAndGenerateName(false);
             colony.getCitizenManager().spawnOrCreateCivilian(c,level,List.of(at),true);
             var actor=c.getEntity().orElseThrow();
             actor.setPos(at.getX()+.5,at.getY(),at.getZ()+.5);
@@ -528,6 +531,12 @@ public final class SyntheticFoodRecoveryGameTest {
                 stage=child?"restricted":missing();
                 if(!child && !done.contains("eligibility") && elapsed%20==0)staffing();
                 inspectFarm();
+                if(!child && (elapsed==200 || elapsed%12000==0)){
+                    var lines=com.backwards.colonyautopilot.GrowthDirector.planningStatus(colony);
+                    String plan=String.join(" | ",lines);
+                    LogUtils.getLogger().info("FOOD_PLAN t={} next={} orders={} plan={}",elapsed,missing(),
+                        colony.getWorkManager().getWorkOrders().size(),plan.substring(0,Math.min(1000,plan.length())));
+                }
                 if(child) {
                     if(elapsed%100==0)staffing();
                     if(elapsed>=2400) {
