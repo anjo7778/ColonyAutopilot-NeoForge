@@ -1,0 +1,35 @@
+name: Paired food and staffing
+on:
+  workflow_dispatch:
+    inputs:
+      climates:
+        description: Test additional climates after both plains cases pass
+        type: boolean
+        default: true
+permissions:
+  contents: read
+concurrency:
+  group: paired-food
+  cancel-in-progress: false
+jobs:
+  plains:
+    strategy:
+      fail-fast: false
+      matrix:
+        population: [adults, child]
+    uses: ./.github/workflows/food-case.yml
+    with:
+      population: ${{ matrix.population }}
+      climate: plains
+  climates:
+    needs: plains
+    if: ${{ inputs.climates && needs.plains.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        climate: [desert, snowy_plains]
+    uses: ./.github/workflows/food-case.yml
+    with:
+      population: adults
+      climate: ${{ matrix.climate }}
+

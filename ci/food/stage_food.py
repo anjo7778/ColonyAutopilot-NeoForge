@@ -42,7 +42,7 @@ def stage_sources():
 
 
 def stage(case):
-    if (os.environ.get("FOOD_EULA") != "true" or os.environ.get("FOOD_PREFLIGHT")
+    if (os.environ.get("GITHUB_EVENT_NAME") != "workflow_dispatch" or os.environ.get("FOOD_PREFLIGHT")
             or os.environ.get("AUTOPILOT_FOOD_CASE") != case):
         raise SystemExit("Only the approved gameplay job can stage a server")
     stage_sources()
@@ -66,8 +66,7 @@ def stage(case):
         marker.parent.mkdir(parents=True, exist_ok=True)
         with marker.open("xb") as out:
             out.write(content)
-    with (run / "eula.txt").open("x", encoding="ascii") as out:
-        out.write("eula=true\n")
+    # Leave any acceptance prompt to Minecraft. Never write or copy agreement files.
     print("Staged synthetic food case", case)
 
 

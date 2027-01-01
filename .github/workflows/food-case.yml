@@ -1,0 +1,87 @@
+name: Fresh paired GameTest
+on:
+  workflow_call:
+    inputs:
+      population:
+        type: string
+        required: true
+      climate:
+        type: string
+        required: true
+permissions:
+  contents: read
+jobs:
+  test:
+    name: ${{ inputs.population }} / ${{ inputs.climate }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      AUTOPILOT_FOOD_CASE: ${{ inputs.population }}
+      AUTOPILOT_FOOD_BIOME: ${{ inputs.climate }}
+      OH_BASE: 1cf7cd36ffb8e6e3d18dbf276f0711bbf2bc5ed2
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - name: Require an isolated hosted invocation
+        env:
+          HOST: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$HOST" = github-hosted
+          test "$GITHUB_EVENT_NAME" = workflow_dispatch
+          test "$GITHUB_REPOSITORY" = anjo7778/ColonyAutopilot-NeoForge
+          test "$GITHUB_REF" = refs/heads/main
+          case "$AUTOPILOT_FOOD_CASE/$AUTOPILOT_FOOD_BIOME" in
+            adults/plains|child/plains|adults/desert|adults/snowy_plains) ;;
+            *) exit 1 ;;
+          esac
+          echo "HQ_HOST=$HOST" >> "$GITHUB_ENV"
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_21_X64/bin" >> "$GITHUB_PATH"
+          echo "GRADLE_USER_HOME=$RUNNER_TEMP/food-gradle" >> "$GITHUB_ENV"
+          echo "FOOD_GRADLE=$RUNNER_TEMP/gradle-9.2.1/bin/gradle" >> "$GITHUB_ENV"
+          echo "Source $GITHUB_SHA with Overhaul $OH_BASE" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: anjo7778/ColonyOverhaul-NeoForge
+          ref: 1cf7cd36ffb8e6e3d18dbf276f0711bbf2bc5ed2
+          path: paired
+          persist-credentials: false
+      - name: Prepare the reviewed profiles
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C paired rev-parse HEAD)" = "$OH_BASE"
+          PYTHONPATH=ci/food python3 -c 'from public_gate import *; public_profiles(Path.cwd())'
+          for patch in ci/layers/*.patch; do git apply --whitespace=nowarn --recount "$patch"; done
+          cd "$RUNNER_TEMP"
+          curl --proto '=https' --proto-redir '=https' -fsSL --retry 2 https://services.gradle.org/distributions/gradle-9.2.1-bin.zip -o gradle.zip
+          echo '72f44c9f8ebcb1af43838f45ee5c4aa9c5444898b3468ab3f4af7b6076c5bc3f  gradle.zip' | sha256sum -c -
+          unzip -q gradle.zip
+      - name: Verify dependencies and build the companion core
+        working-directory: paired
+        run: |
+          set -euo pipefail
+          "$FOOD_GRADLE" --no-daemon --no-configuration-cache --no-parallel --max-workers=2 -I ci/hosted.gradle -I ../ci/food/food-profile.gradle verifyColonyMods jar
+          cd ..
+          PYTHONPATH=ci/food python3 -c 'from public_gate import *; jar(Path.cwd())'
+      - name: Stage the synthetic settlement
+        working-directory: phase6
+        run: python3 ../ci/food/stage_food.py "$AUTOPILOT_FOOD_CASE"
+      - name: Run the paired native GameTest
+        working-directory: phase6
+        run: |
+          set -euo pipefail
+          base="$RUNNER_TEMP/autopilot-food"
+          status=0
+          "$FOOD_GRADLE" --no-daemon --no-configuration-cache --no-parallel --max-workers=2 \
+            -I ci/hosted.gradle -I ../ci/food/food-profile.gradle \
+            "-PgameTestScratch=$base" "-PgameTestRun=food-$AUTOPILOT_FOOD_CASE" \
+            -PgameTestNamespaces=colonyautopilot_food_recovery verifyColonyMods compileGameTestJava runGameTestServer \
+            >"$base/$AUTOPILOT_FOOD_CASE.log" 2>&1 || status=$?
+          grep -Ei 'CAP_FOOD_JSON|Synthetic shortage stopped|ERROR|Exception|EULA|BUILD FAILED|What went wrong|^> ' "$base/$AUTOPILOT_FOOD_CASE.log" | tail -80 | cut -c1-600 || true
+          python3 ../ci/food/collect_food.py "$status"
+

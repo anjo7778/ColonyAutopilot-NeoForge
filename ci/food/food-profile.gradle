@@ -7,7 +7,7 @@ if (System.getenv('GITHUB_ACTIONS') != 'true' || System.getenv('HQ_HOST') != 'gi
     throw new GradleException('Hosted Actions required')
 }
 def preview = System.getenv('FOOD_PREFLIGHT') == 'compile'
-if (preview ? System.getenv('FOOD_EULA') != null : System.getenv('FOOD_EULA') != 'true') {
+if (System.getenv('FOOD_EULA') != null || System.getenv('GITHUB_EVENT_NAME') != 'workflow_dispatch') {
     throw new GradleException('Invalid food job boundary')
 }
 def digest = { File f ->
