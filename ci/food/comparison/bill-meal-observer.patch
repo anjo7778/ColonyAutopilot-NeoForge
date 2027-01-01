@@ -1,0 +1,33 @@
+diff --git a/ci/food/SyntheticFoodRecoveryGameTest.java b/ci/food/SyntheticFoodRecoveryGameTest.java
+--- a/ci/food/SyntheticFoodRecoveryGameTest.java
++++ b/ci/food/SyntheticFoodRecoveryGameTest.java
+@@ -660,6 +660,22 @@
+                 boolean walking=com.backwards.colonyautopilot.FoundingFood.ownsMealMovement(actor);
+                 long offer=data.getLong("colonyautopilot:last_ration_walk");
+                 int stock=count(rack.getInventory(),Items.BREAD);
++                if(stock>0 && current<6 && elapsed>=billSample && billEvents<40){
++                    billSample=elapsed+1200;
++                    billEvents++;
++                    var due=method("FoundingFood","reserveMealDue",IColony.class,ServerLevel.class,IBuilding.class)
++                        .invoke(null,colony,level,hall);
++                    var eligible=method("FoundingFood","rationEligible",IColony.class,ServerLevel.class,IBuilding.class,
++                        com.minecolonies.api.entity.citizen.AbstractEntityCitizen.class).invoke(null,colony,level,hall,actor);
++                    var live=method("FoundingFood","offered",ServerLevel.class,IBuilding.class).invoke(null,level,hall);
++                    var held=method("FoundingFood","waitingFarmBuilder",ICitizenData.class).invoke(null,worker);
++                    var supply=rack.getInventory();
++                    LogUtils.getLogger().info("FOOD_PLAN t={} billMeal waiting={} ration={} due={} offered={} walk={} food={} spare={} loaves={} planks={} slab={} log={} hands={}",
++                        elapsed,held,eligible,due,live,walking,current,fifth.getSaturation(),stock,count(supply,Items.OAK_PLANKS),
++                        count(supply,Items.OAK_SLAB),count(supply,Items.OAK_LOG),count(worker.getInventory(),Items.BREAD));
++                }
+                 if(elapsed%12000==0 || builderEvents<24 && (current>previousFood || walking!=onTrip || offer!=lastOffer)){
+                     builderEvents++;
+                     var allowed=method("FoundingFood","canCollectRation",ICitizenData.class).invoke(null,worker);
+@@ -705,6 +721,8 @@
+         }
+ 
+         int builderEvents;
++        long billSample;
++        int billEvents;
+         boolean fieldReceived;
+         double previousFood;
+         boolean onTrip;

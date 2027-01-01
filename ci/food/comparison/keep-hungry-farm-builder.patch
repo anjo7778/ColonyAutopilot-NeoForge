@@ -1,0 +1,30 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -279,12 +279,16 @@
+     // Only a stalled first-level Farm build. Keep the same worker, job,
+     // claim, native AI and order. No hauling, reassignment or forced eating.
+     static boolean waitingFarmBuilder(ICitizenData c) {
+         if(!(c.getJob() instanceof JobBuilder job) || job.getWorkerAI()==null
+-            || !"INIT".equals(String.valueOf(job.getWorkerAI().getState()))
+             || !(c.getWorkBuilding() instanceof BuildingBuilder hut) || !hut.hasWorkOrder()
+             || hut.getManualMode() || hut.isDeconstructed() || !hut.getAllAssignedCitizen().contains(c)
+-            || !hut.getNeededResources().isEmpty() || c.getColony()==null || hut.getColony()!=c.getColony()
++            || c.getColony()==null || hut.getColony()!=c.getColony()
+             || !(c.getColony().getWorld() instanceof ServerLevel level) || !level.isLoaded(hut.getID())) return false;
++        // Opening the first material bill must not strand a starving worker.
++        // The native waiting state already permits founding food work.
++        var state=job.getWorkerAI().getState();
++        if(hut.getNeededResources().isEmpty() ? !"INIT".equals(String.valueOf(state))
++            : state!=com.minecolonies.api.entity.ai.statemachine.states.AIWorkerState.NEEDS_ITEM)return false;
+         var order=hut.getWorkOrder();
+         return order!=null && order.getWorkOrderType()==com.minecolonies.api.colony.workorders.WorkOrderType.BUILD
+             && order.getTargetLevel()==1 && hut.getID().equals(order.getClaimedBy())
+@@ -538,6 +542,7 @@
+                       && !e.isPassenger()
+                       && e.getTarget() == null
+                       && !nativeResting(e)
++                      && !fieldWalk(e,now)
+                       && !HutRecipeProcurement.onDelivery(e)
+                       && !FoundingTimber.carrying(e)
+                       && !FoundingTimber.dryCargoReturnPending(e)
