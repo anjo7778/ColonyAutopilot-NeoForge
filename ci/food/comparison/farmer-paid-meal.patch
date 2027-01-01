@@ -1,0 +1,64 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -301,6 +301,23 @@
+             && !farm.isDeconstructed() && farm.getBuildingLevel()==0;
+     }
+ 
++    // A new Farmer needs food to carry out paid field commissioning.
++    // Never interrupt an assigned plot, paid kit delivery or manual workplace.
++    private static boolean waitingFarmer(ICitizenData c){
++        if(!(c.getJob() instanceof com.minecolonies.core.colony.jobs.JobFarmer)
++            || !(c.getWorkBuilding() instanceof BuildingFarmer farm) || farm.getBuildingLevel()!=1
++            || farm.getColony()!=c.getColony() || farm.isDeconstructed()
++            || !(c.getColony().getWorld() instanceof ServerLevel level) || !level.isLoaded(farm.getID())
++            || !AutopilotConfig.live(c.getColony(),AutopilotConfig.FOUNDING_PAID_FIELD)
++            || !HutRecipeProcurement.withoutWarehouse(c.getColony())
++            || DashboardSiteSettings.protectedBuilding(c.getColony(),farm.getID()))return false;
++        var seat=farm.getModule(com.minecolonies.core.colony.buildings.modules.WorkerBuildingModule.class);
++        var fields=farm.getModule(com.minecolonies.core.colony.buildings.modules.BuildingExtensionsModule.class);
++        return seat!=null && seat.getAssignedCitizen().contains(c)
++            && seat.getHiringMode()!=com.minecolonies.api.colony.buildings.HiringMode.MANUAL
++            && seat.getHiringMode()!=com.minecolonies.api.colony.buildings.HiringMode.LOCKED
++            && fields!=null && !fields.assignManually() && fields.getOwnedExtensions().isEmpty();
++    }
++
+     static boolean canCollectRation(ICitizenData c) {
+         if(c.getJob()==null || c.getInventory().getSlots()>128)return false;
+         boolean research=c.getJob() instanceof com.minecolonies.core.colony.jobs.JobResearch
+             && c.getWorkBuilding() instanceof com.minecolonies.core.colony.buildings.workerbuildings.BuildingUniversity;
+         boolean builder=waitingFarmBuilder(c);
++        boolean farmer=waitingFarmer(c);
+         for(int i=0;i<c.getInventory().getSlots();i++){
+             var held=c.getInventory().getStackInSlot(i);
+             // Founding grain work can leave planting supplies in the bag.
+             // Never consume or move these. The delivery and live task gates still apply.
+-            if(builder && (held.is(Items.WHEAT_SEEDS) || held.is(Items.WHEAT) || held.is(Items.WOODEN_HOE))
++            if((builder || farmer) && (held.is(Items.WHEAT_SEEDS) || held.is(Items.WHEAT) || held.is(Items.WOODEN_HOE)
++                || farmer && held.is(ModBlocks.blockScarecrow.asItem()))
+                 && !FoodUtils.EDIBLE.test(held))continue;
+             if(!held.isEmpty() && (!research || FoodUtils.EDIBLE.test(held)
+                 && FoodUtils.canEat(held,c.getHomeBuilding(),c.getWorkBuilding())))return false;
+         }
+         // Items rejected by native dining rules stay untouched. A courier
+         // must still have no cargo, pending delivery or legacy custody marker.
+-        if(research || builder)return true;
++        if(research || builder || farmer)return true;
+         if(!(c.getJob() instanceof com.minecolonies.core.colony.jobs.JobDeliveryman courier)
+             || !(courier instanceof CourierMealCustody.NativeJob access) || !courier.getTaskQueue().isEmpty())return false;
+         var state=access.colonyautopilot$mealCustody();
+@@ -356,11 +375,12 @@
+     // issue a second trip, or take anything the citizen could eat from the bag.
+     static void growerMeal(IColony colony,ServerLevel level,IBuilding hall,AbstractEntityCitizen actor){
+         var c=actor.getCitizenData();
+-        if(c==null || c.getJob()!=null || c.getWorkBuilding()!=null || c.getSaturation()>=6
++        if(c==null || c.getSaturation()>=6
++            || (c.getJob()!=null || c.getWorkBuilding()!=null) && (!waitingFarmer(c) || !rationEligible(colony,level,hall,actor))
+             || hall.getBuildingLevel()<1 || !PickupStock.current(colony,level,actor)
+             || !HutRecipeProcurement.inReach(level,actor,hall.getID()) || !NativeFarmerDump.allowed(colony,level,actor.blockPosition())
+             || FoundingTimber.dryCargoReturnPending(actor) || c.getInventory().getSlots()>128
+-            || !FoodUtils.canEat(new ItemStack(Items.BREAD),c.getHomeBuilding(),null)
++            || !FoodUtils.canEat(new ItemStack(Items.BREAD),c.getHomeBuilding(),c.getWorkBuilding())
+             || IntStream.range(0,c.getInventory().getSlots()).anyMatch(i->FoodUtils.EDIBLE.test(c.getInventory().getStackInSlot(i)))
+             || !reserveMealDue(colony,level,hall) || yieldLoaf(colony,level,hall,actor))return;
+         if(EmergencySupplies.count(hall,s->s.is(Items.BREAD))==1 && (offered(level,hall) || lastCollector(level,hall,actor)))return;

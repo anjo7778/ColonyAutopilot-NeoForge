@@ -1,0 +1,33 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -372,6 +372,25 @@
+     // issue a second trip, or take anything the citizen could eat from the bag.
+     static void growerMeal(IColony colony,ServerLevel level,IBuilding hall,AbstractEntityCitizen actor){
+         var c=actor.getCitizenData();
++        if(c!=null && (c.getJob()==null || c.getWorkBuilding() instanceof BuildingFarmer)
++            && c.getSaturation()<8 && c.getInventory().getSlots()<=128){
++            int stock=EmergencySupplies.count(hall,s->s.is(Items.BREAD));
++            int bucket=(c.getJob()==null?0:2)+(stock>0?1:0);
++            if(probes[bucket]++<10){
++                ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} growerGate farmer={} role={} food={} health={} sick={} current={} inReach={} allowed={} eat={} edible={} bread={} due={} offered={} last={} rest={}",
++                    level.getGameTime(),c.getJob()!=null,waitingFarmer(c),c.getSaturation(),actor.getHealth(),
++                    c.getCitizenDiseaseHandler().isSick(),PickupStock.current(colony,level,actor),
++                    HutRecipeProcurement.inReach(level,actor,hall.getID()),NativeFarmerDump.allowed(colony,level,actor.blockPosition()),
++                    FoodUtils.canEat(new ItemStack(Items.BREAD),c.getHomeBuilding(),c.getWorkBuilding()),
++                    IntStream.range(0,c.getInventory().getSlots()).anyMatch(i->FoodUtils.EDIBLE.test(c.getInventory().getStackInSlot(i))),
++                    stock,reserveMealDue(colony,level,hall),offered(level,hall),lastCollector(level,hall,actor),nativeResting(actor));
++            }
++        }
+         if(c==null || c.getSaturation()>=6
+             || (c.getJob()!=null || c.getWorkBuilding()!=null) && (!waitingFarmer(c) || !rationEligible(colony,level,hall,actor))
+             || hall.getBuildingLevel()<1 || !PickupStock.current(colony,level,actor)
+@@ -402,6 +421,8 @@
+             level.getGameTime(),before,after,food,c.getSaturation());
+     }
+ 
++    private static final int[] probes=new int[4];
++
+     private static String consumeAtHall(IColony colony,ServerLevel level,IBuilding hall,AbstractEntityCitizen actor){
+         if(!reserveMealDue(colony,level,hall)
+             || !HutRecipeProcurement.inReach(level,actor,hall.getID())
