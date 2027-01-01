@@ -1,0 +1,37 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFarmField.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFarmField.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFarmField.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFarmField.java
+@@ -403,8 +403,26 @@
+             bag.setStackInSlot(slot,stack.copyWithCount(stack.getCount()-1));
+             try{
+                 owner.setItemInHand(InteractionHand.MAIN_HAND,offered);
+-                owner.gameMode.useItemOn(owner,level,offered,InteractionHand.MAIN_HAND,
+-                    new BlockHitResult(Vec3.atCenterOf(soil).add(0,.49,0),Direction.UP,soil,false));
++                var hit=new BlockHitResult(Vec3.atCenterOf(soil).add(0,.49,0),Direction.UP,soil,false);
++                var ground=level.getBlockState(soil);
++                var ctx=new net.minecraft.world.item.context.BlockPlaceContext(owner,InteractionHand.MAIN_HAND,offered,hit);
++                var preview=((net.minecraft.world.level.block.Block)ModBlocks.blockScarecrow).getStateForPlacement(ctx);
++                boolean survives=preview!=null && preview.canSurvive(level,pos);
++                boolean clear=preview!=null && level.isUnobstructed(preview,pos,
++                    net.minecraft.world.phys.shapes.CollisionContext.of(owner));
++                boolean inside=worker.getBoundingBox().intersects(new AABB(pos).expandTowards(0,1,0));
++                boolean solid=ground.isFaceSturdy(level,soil,Direction.UP);
++                boolean replace=ctx.canPlace();
++                boolean expected=ctx.getClickedPos().equals(pos);
++                var result=owner.gameMode.useItemOn(owner,level,offered,InteractionHand.MAIN_HAND,hit);
++                if(fieldAttempts++<24){
++                    ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} fieldPlace base={} solid={} replace={} expected={} preview={} survives={} clear={} inside={} result={} spent={} lower={} upper={}",
++                        level.getGameTime(),net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(ground.getBlock()),solid,replace,expected,
++                        preview!=null,survives,clear,inside,result,offered.isEmpty(),level.getBlockState(pos).is(ModBlocks.blockScarecrow),
++                        level.getBlockState(pos.above()).is(ModBlocks.blockScarecrow));
++                }
+             }finally{
+                 owner.setItemInHand(InteractionHand.MAIN_HAND,previous);
+                 if(level.getBlockState(pos).is(ModBlocks.blockScarecrow)){
+@@ -424,4 +442,6 @@
+         }
+         return "waiting for the Farmer's actual paid scarecrow item";
+     }
++
++    private static int fieldAttempts;
+ }
