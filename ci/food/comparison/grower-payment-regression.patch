@@ -1,0 +1,24 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -362,7 +362,19 @@
+             || IntStream.range(0,c.getInventory().getSlots()).anyMatch(i->FoodUtils.EDIBLE.test(c.getInventory().getStackInSlot(i)))
+             || !reserveMealDue(colony,level,hall) || yieldLoaf(colony,level,hall,actor))return;
+         if(EmergencySupplies.count(hall,s->s.is(Items.BREAD))==1 && (offered(level,hall) || lastCollector(level,hall,actor)))return;
+-        consumeAtHall(colony,level,hall,actor);
++        var stock=((TileEntityRack)level.getBlockEntity(hall.getID())).getInventory();
++        java.util.function.IntSupplier bread=()->IntStream.range(0,stock.getSlots()).map(i->{
++            var item=stock.getStackInSlot(i);
++            return item.is(Items.BREAD)?item.getCount():0;
++        }).sum();
++        int before=bread.getAsInt();
++        double food=c.getSaturation();
++        boolean ate=consumeAtHall(colony,level,hall,actor)!=null;
++        int after=bread.getAsInt();
++        if(ate!=(c.getSaturation()>food) || before-after!=(ate?1:0))
++            throw new IllegalStateException("Unbalanced paid grower meal");
++        if(ate)ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} growerMeal stock={} after={} food={} fed={}",
++            level.getGameTime(),before,after,food,c.getSaturation());
+     }
+ 
+     private static String consumeAtHall(IColony colony,ServerLevel level,IBuilding hall,AbstractEntityCitizen actor){

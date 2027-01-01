@@ -1,0 +1,67 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -288,8 +288,8 @@
+         // Opening the first material bill must not strand a starving worker.
+         // The native waiting state already permits founding food work.
+         var state=job.getWorkerAI().getState();
+-        if(hut.getNeededResources().isEmpty() ? !"INIT".equals(String.valueOf(state))
+-            : state!=com.minecolonies.api.entity.ai.statemachine.states.AIWorkerState.NEEDS_ITEM)return false;
++        if(!"INIT".equals(String.valueOf(state)) && (hut.getNeededResources().isEmpty()
++            || state!=com.minecolonies.api.entity.ai.statemachine.states.AIWorkerState.NEEDS_ITEM))return false;
+         var order=hut.getWorkOrder();
+         return order!=null && order.getWorkOrderType()==com.minecolonies.api.colony.workorders.WorkOrderType.BUILD
+             && order.getTargetLevel()==1 && hut.getID().equals(order.getClaimedBy())
+@@ -347,6 +347,27 @@
+     }
+ 
+     private static String takeRation(IColony colony,ServerLevel level,IBuilding hall,AbstractEntityCitizen actor){
+-        if(!rationEligible(colony,level,hall,actor) || !reserveMealDue(colony,level,hall)
++        if(!rationEligible(colony,level,hall,actor))return null;
++        return consumeAtHall(colony,level,hall,actor);
++    }
++
++    // Called only on an actual harvest deposit or committed bread recipe.
++    // The idle grower is already here. Do not interrupt a reserved walk,
++    // issue a second trip, or take anything the citizen could eat from the bag.
++    static void growerMeal(IColony colony,ServerLevel level,IBuilding hall,AbstractEntityCitizen actor){
++        var c=actor.getCitizenData();
++        if(c==null || c.getJob()!=null || c.getWorkBuilding()!=null || c.getSaturation()>=6
++            || hall.getBuildingLevel()<1 || !PickupStock.current(colony,level,actor)
++            || !HutRecipeProcurement.inReach(level,actor,hall.getID()) || !NativeFarmerDump.allowed(colony,level,actor.blockPosition())
++            || FoundingTimber.dryCargoReturnPending(actor) || c.getInventory().getSlots()>128
++            || !FoodUtils.canEat(new ItemStack(Items.BREAD),c.getHomeBuilding(),null)
++            || IntStream.range(0,c.getInventory().getSlots()).anyMatch(i->FoodUtils.EDIBLE.test(c.getInventory().getStackInSlot(i)))
++            || !reserveMealDue(colony,level,hall) || yieldLoaf(colony,level,hall,actor))return;
++        if(EmergencySupplies.count(hall,s->s.is(Items.BREAD))==1 && (offered(level,hall) || lastCollector(level,hall,actor)))return;
++        consumeAtHall(colony,level,hall,actor);
++    }
++
++    private static String consumeAtHall(IColony colony,ServerLevel level,IBuilding hall,AbstractEntityCitizen actor){
++        if(!reserveMealDue(colony,level,hall)
+             || !HutRecipeProcurement.inReach(level,actor,hall.getID())
+             || !(level.getBlockEntity(hall.getID()) instanceof TileEntityRack rack))return null;
+         var stock=rack.getInventory();
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -355,6 +355,7 @@
+                      if (count(actor, Items.WHEAT) == 0) {
+                         actor.getPersistentData().remove("colonyautopilot:founding_grain_route");
++                        FoundingFood.growerMeal(colony,level,hall,actor);
+                      }
+ 
+                      return "stored paid founding wheat for bread";
+                   }
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+@@ -6947,6 +6947,7 @@
+                recordFoundingTool(rack, next.result());
+                actor.swing(InteractionHand.MAIN_HAND);
+                rack.setChanged();
+                stockChanged(colony);
++               if(next.result().is(Items.BREAD))FoundingFood.growerMeal(colony,level,hall,actor);
+                if (!collectStock && next.result().is(Items.BREAD)) {
+                   FoundingFood.continueBaking(level, actor, WorkstationWalk.standingCell(level, actor), hall);
+                }
