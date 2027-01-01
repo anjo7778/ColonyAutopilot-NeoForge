@@ -98,11 +98,18 @@ jobs:
           set -euo pipefail
           base="$RUNNER_TEMP/autopilot-food"
           status=0
+          host_args=()
+          if [ "$COMPARISON" = seeds ]; then
+            host_args+=("-Pneo_version=21.1.265")
+            echo 'Paired GameTest host and companion both target NeoForge 21.1.265' >> "$GITHUB_STEP_SUMMARY"
+          fi
           "$FOOD_GRADLE" --no-daemon --no-configuration-cache --no-parallel --max-workers=2 \
             -I ci/hosted.gradle -I ../ci/food/food-profile.gradle \
-            "-PgameTestScratch=$base" "-PgameTestRun=food-$AUTOPILOT_FOOD_CASE" \
+            "${host_args[@]}" "-PgameTestScratch=$base" "-PgameTestRun=food-$AUTOPILOT_FOOD_CASE" \
             -PgameTestNamespaces=colonyautopilot_food_recovery verifyColonyMods compileGameTestJava runGameTestServer \
             >"$base/$AUTOPILOT_FOOD_CASE.log" 2>&1 || status=$?
+          grep -E -A 22 'NoSuchMethodError|Caused by:|Encountered an unexpected exception' "$base/$AUTOPILOT_FOOD_CASE.log" | head -85 | cut -c1-500 || true
+          grep -E 'CAP_FOOD_JSON.*"result":"(pass|fail)"' "$base/$AUTOPILOT_FOOD_CASE.log" | cut -c1-500 || true
           grep -F 'FOOD_PLAN t=' "$base/$AUTOPILOT_FOOD_CASE.log" | cut -c1-1250 || true
           grep -Ei 'error: |CAP_FOOD_JSON|Synthetic shortage stopped|ERROR|Exception|EULA|BUILD FAILED|What went wrong|^> ' "$base/$AUTOPILOT_FOOD_CASE.log" | tail -80 | cut -c1-600 || true
           python3 ../ci/food/collect_food.py "$status"
