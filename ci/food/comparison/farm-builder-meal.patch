@@ -1,23 +1,7 @@
 diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
 --- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
 +++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
-@@ -264,22 +264,42 @@
--    // Only the previous collector yields a single remaining loaf to a live
--    // authorized trip. Never extend a deadline or move the item remotely.
-+    // A single loaf can also be held for the live walk of a food-blocked
-+    // Builder. Never create a reservation or extend the existing trip timer.
-     static boolean waitForDiner(IColony colony,ServerLevel level,IBuilding hall,AbstractEntityCitizen actor){
--        if(hall.getBuildingLevel()<1 || !lastCollector(level,hall,actor)
-+        boolean previous=lastCollector(level,hall,actor);
-+        if(hall.getBuildingLevel()<1 || (!previous && !offered(level,hall))
-                 || EmergencySupplies.count(hall,s->s.is(Items.BREAD))!=1)return false;
-         long now=level.getGameTime();
-         return colony.getCitizenManager().getCitizens().stream().limit(512)
-             .flatMap(c->c.getEntity().stream()).filter(e->e!=actor)
-             .anyMatch(e->e.goalSelector.getAvailableGoals().stream().anyMatch(g->
-                 g.getGoal() instanceof ForageTrip trip && trip.reserveWork!=null
-                 && hall.getID().equals(trip.bush) && now<=trip.expires
-+                && (previous || trip.reserveWork instanceof BuildingBuilder)
+@@ -273,8 +273,27 @@
                  && trip.canUse() && rationEligible(colony,level,hall,e) && reserveMealDue(colony,level,hall)));
      }
  
