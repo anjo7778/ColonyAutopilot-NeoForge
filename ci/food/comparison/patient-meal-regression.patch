@@ -1,0 +1,47 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -194,7 +194,25 @@
+                 if(patient==null || patient.level()!=level || !HutRecipeProcurement.inReach(level,patient,hall.getID())
+                     || !RecoveryWindow.awake(citizen,level) || !EarlyCitizenCare.waitingForMeal(colony,level,patient)
+                     || lastCollector(level,hall,patient) && EmergencySupplies.count(hall,s->s.is(Items.BREAD))==1)continue;
++                var illness=citizen.getCitizenDiseaseHandler().getDisease();
++                var original=citizen.getJob();
++                var bag=((TileEntityRack)level.getBlockEntity(hall.getID())).getInventory();
++                java.util.function.IntSupplier bread=()->IntStream.range(0,bag.getSlots()).map(i->{
++                    var s=bag.getStackInSlot(i);
++                    return s.is(Items.BREAD)?s.getCount():0;
++                }).sum();
++                int before=bread.getAsInt();
++                double hunger=citizen.getSaturation();
+                 var result=consumeAtHall(colony,level,hall,patient,true);
++                int after=bread.getAsInt();
++                if((result!=null)!=(citizen.getSaturation()>hunger) || before-after!=(result==null?0:1)
++                    || !citizen.getCitizenDiseaseHandler().isSick() || illness!=citizen.getCitizenDiseaseHandler().getDisease()
++                    || original!=citizen.getJob() || PickupStock.current(colony,level,patient))
++                    throw new IllegalStateException("Patient meal changed illness, job, pickup rights or stock unexpectedly");
++                if(result!=null)ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} patientMeal before={} after={} hunger={} fed={} illness={}",
++                    now,before,after,hunger,citizen.getSaturation(),illness.id());
+                 if(result!=null)return result;
+                 break;
+             }
+diff --git a/ci/food/SyntheticFoodRecoveryGameTest.java b/ci/food/SyntheticFoodRecoveryGameTest.java
+--- a/ci/food/SyntheticFoodRecoveryGameTest.java
++++ b/ci/food/SyntheticFoodRecoveryGameTest.java
+@@ -666,6 +666,16 @@
+                 LogUtils.getLogger().info("FOOD_PLAN t={} mealGates courier,builder,research,guard,grower={} bread={}",
+                     elapsed,residents.stream().map(c->com.backwards.colonyautopilot.FoundingFood.mealAudit(colony,level,hall,c)).toList(),
+                     count(rack.getInventory(),Items.BREAD));
++                if(elapsed%24000==2400){
++                    var bills=residents.stream().filter(c->c.getCitizenDiseaseHandler().isSick())
++                        .map(c->c.getCitizenDiseaseHandler().getDisease()).filter(java.util.Objects::nonNull).distinct()
++                        .map(d->d.id()+" needs "+d.cureItems().stream().limit(8).map(line->{
++                            var item=line.getItemStack().getItem();
++                            return net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(item)+" x"+line.getAmount()+" physical="+available(item);
++                        }).toList()).toList();
++                    LogUtils.getLogger().info("FOOD_PLAN t={} careStock sick={} bills={}",elapsed,
++                        residents.stream().filter(c->c.getCitizenDiseaseHandler().isSick()).count(),bills);
++                }
+             }
+             if(!child && elapsed%20==0 && !done.contains("built")){
+                 var worker=residents.get(1);

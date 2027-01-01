@@ -1,0 +1,119 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java b/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java
+@@ -134,6 +134,29 @@
+       return !food.isEmpty() && com.minecolonies.api.util.FoodUtils.canEat(food, person.getHomeBuilding(), person.getWorkBuilding());
+    }
+ 
++   // A personal meal is not a cure or a release to work. Never walk the
++   // patient, change its AI, interrupt a remedy visit or open a courier parcel.
++   static boolean waitingForMeal(IColony colony,ServerLevel level,AbstractEntityCitizen actor){
++      var person=actor.getCitizenData();
++      if(!(actor instanceof EntityCitizen patient) || person==null || person.getSaturation()>2.5
++          || !person.getCitizenDiseaseHandler().isSick() || person.justAte() || person.isWorking()
++          || VISITS.containsKey(patient) || !supplyAuthority(colony) || !coveredResident(colony,level,person)
++          || person.getJob()!=null && !person.getJob().canAIBeInterrupted()
++          || person.getInventory().getSlots()>128 || FoundingTimber.dryCargoReturnPending(actor))return false;
++      var illness=person.getCitizenDiseaseHandler().getDisease();
++      var bread=new ItemStack(net.minecraft.world.item.Items.BREAD);
++      if(!supported(illness) || illness.cureItems().stream().anyMatch(cure->Disease.hasCureItem(cure).test(bread))
++          || !com.minecolonies.api.util.FoodUtils.canEat(bread,person.getHomeBuilding(),person.getWorkBuilding()))return false;
++      var parcel=cargo(person);
++      if(parcel==null || !parcel.isEmpty())return false;
++      var bag=person.getInventory();
++      for(int i=0;i<bag.getSlots();i++){
++         var held=bag.getStackInSlot(i);
++         if(!held.isEmpty() && (com.minecolonies.api.util.FoodUtils.canEat(held,person.getHomeBuilding(),person.getWorkBuilding())
++             || illness.cureItems().stream().anyMatch(cure->Disease.hasCureItem(cure).test(held))))return false;
++      }
++      return true;
++   }
++
+    public static IState goToWorkHut(EntityCitizen patient) {
+       EarlyCitizenCare.Context context = context(patient);
+ 
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/PickupStock.java b/phase6/src/main/java/com/backwards/colonyautopilot/PickupStock.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/PickupStock.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/PickupStock.java
+@@ -74,10 +74,14 @@
+     private static final View UNKNOWN=new View(0,0,0,0,0,false,false,false,0);
+     static boolean current(IColony colony,ServerLevel level,AbstractEntityCitizen actor){
++        return present(colony,level,actor) && !actor.getCitizenData().getCitizenDiseaseHandler().isSick();
++    }
++
++    private static boolean present(IColony colony,ServerLevel level,AbstractEntityCitizen actor){
+         if(!level.getServer().isSameThread() || colony.getWorld()!=level || actor.level()!=level
+             || !actor.isAlive() || actor.isPassenger() || actor.getTarget()!=null || !level.isLoaded(actor.blockPosition()))return false;
+         var c=actor.getCitizenData();
+         return c!=null && c.getColony()==colony && c.getEntity().orElse(null)==actor
+-            && RecoveryWindow.awake(c,level) && !c.getCitizenDiseaseHandler().isSick()
++            && RecoveryWindow.awake(c,level)
+             && !CareerDirector.training(c) && !WorkforceDirector.protectedEmployment(colony,c)
+             && !HutRecipeProcurement.onDelivery(actor) && !FoundingTimber.carrying(actor)
+             && !actor.getPersistentData().contains("colonyautopilot:food_storage_transfer")
+@@ -241,7 +245,21 @@
+     }
+     static boolean authorize(IColony colony,ServerLevel level,IBuilding source,TileEntityRack rack,
+                              AbstractEntityCitizen actor,ItemStack unit,int limit,int expectedWarehouse,IBuilding intended){
+-        if(!current(colony,level,actor) || !AutopilotConfig.masterOn() || !AutopilotConfig.productionPlanning(colony)
++        return current(colony,level,actor) && available(colony,level,source,rack,actor,unit,limit,expectedWarehouse,intended);
++    }
++
++    static boolean patientLoaf(IColony colony,ServerLevel level,IBuilding hall,TileEntityRack rack,
++                               AbstractEntityCitizen actor,ItemStack unit){
++        return present(colony,level,actor) && unit.getCount()==1 && unit.is(net.minecraft.world.item.Items.BREAD)
++            && hall==colony.getServerBuildingManager().getTownHall() && hall.getID().equals(rack.getBlockPos())
++            && EarlyCitizenCare.waitingForMeal(colony,level,actor) && !FoundingFood.offered(level,hall)
++            && NativeFarmerDump.allowed(colony,level,actor.blockPosition())
++            && available(colony,level,hall,rack,actor,unit,1,-1,null);
++    }
++
++    private static boolean available(IColony colony,ServerLevel level,IBuilding source,TileEntityRack rack,
++                                     AbstractEntityCitizen actor,ItemStack unit,int limit,int expectedWarehouse,IBuilding intended){
++        if(!AutopilotConfig.masterOn() || !AutopilotConfig.productionPlanning(colony)
+             || !AutopilotConfig.hutProcurement(colony) || !AutopilotConfig.live(colony,AutopilotConfig.GROWTH_ENABLED)
+             || GovernorSettings.mode(colony)!=GovernorSettings.Mode.AUTO
+             || !GovernorSettings.permits(colony,StrategicPolicy.Category.SPENDING)
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -190,6 +190,20 @@
+     static String serveReserve(IColony colony, ServerLevel level, IBuilding hall) {
+         if(!reserveMealDue(colony,level,hall))return null;
+         long now = level.getGameTime();
++        if(hall.getBuildingLevel()>0 && !offered(level,hall) && HutRecipeProcurement.withoutWarehouse(colony)){
++            for(var citizen:colony.getCitizenManager().getCitizens().stream().limit(128).toList()){
++                if(!citizen.getCitizenDiseaseHandler().isSick() || citizen.getSaturation()>2.5)continue;
++                var patient=citizen.getEntity().orElse(null);
++                if(patient==null || patient.level()!=level || !HutRecipeProcurement.inReach(level,patient,hall.getID())
++                    || !RecoveryWindow.awake(citizen,level) || !EarlyCitizenCare.waitingForMeal(colony,level,patient)
++                    || lastCollector(level,hall,patient) && EmergencySupplies.count(hall,s->s.is(Items.BREAD))==1)continue;
++                var result=consumeAtHall(colony,level,hall,patient,true);
++                if(result!=null)return result;
++                break;
++            }
++        }
+         var actor = mealCandidates(colony, level, hall, false, now)
+             .filter(e -> e.getCitizenData().getJob() == null && e.getCitizenData().getWorkBuilding() == null
+                 && e.getCitizenData().getSaturation() < 6 && !e.getCitizenData().getCitizenDiseaseHandler().isSick()
+@@ -420,14 +434,19 @@
+     }
+ 
+     private static String consumeAtHall(IColony colony,ServerLevel level,IBuilding hall,AbstractEntityCitizen actor){
++        return consumeAtHall(colony,level,hall,actor,false);
++    }
++
++    private static String consumeAtHall(IColony colony,ServerLevel level,IBuilding hall,AbstractEntityCitizen actor,boolean patient){
+         if(!reserveMealDue(colony,level,hall)
+             || !HutRecipeProcurement.inReach(level,actor,hall.getID())
+             || !(level.getBlockEntity(hall.getID()) instanceof TileEntityRack rack))return null;
+         var stock=rack.getInventory();
+         for(int i=0;i<stock.getSlots();i++){
+             var item=stock.extractItem(i,1,true);
+             if(!item.is(Items.BREAD) || !SupplyAcquisitions.plain(item) || FoodUtils.getFoodValue(item,actor)<=0)continue;
+-            if(!PickupStock.authorize(colony,level,hall,rack,actor,item,1,-1)
++            if(!(patient?PickupStock.patientLoaf(colony,level,hall,rack,actor,item)
++                        :PickupStock.authorize(colony,level,hall,rack,actor,item,1,-1))
+                 || !ItemStack.matches(item,stock.extractItem(i,1,true)))return null;
+             var loaf=stock.extractItem(i,1,false);
+             if(loaf.isEmpty())return null;
