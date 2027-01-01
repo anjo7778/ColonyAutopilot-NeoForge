@@ -12,7 +12,9 @@ diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.jav
 +        // Do not divert a manually staffed Farmer from an assigned native plot
 +        // when the owner has also disabled automatic Farm field layout. This
 +        // changes the worker decision only. It does not certify any food output.
-+        if(!AutopilotConfig.get(farm.getColony(),AutopilotConfig.FARM_FIELDS)){
++        // Read the configured preference here, not permission to generate new
++        // fields. Survival disables generation even when the preference is on.
++        if(Boolean.FALSE.equals(ColonySettings.effective(farm.getColony(),ColonySettings.key("growth.farmFields")))){
 +            var seat=farm.getModule(com.minecolonies.core.colony.buildings.modules.WorkerBuildingModule.class);
 +            if(seat!=null && seat.getAssignedCitizen().contains(citizen)
 +                && (seat.getHiringMode()==com.minecolonies.api.colony.buildings.HiringMode.MANUAL
@@ -60,6 +62,11 @@ new file mode 100644
 +@GameTestHolder("colonyautopilot_manual_field")
 +@PrefixGameTestTemplate(false)
 +public final class ManualFieldHandoffGameTest {
++    @GameTest(template="colony",batch="original_farmer_handoff",timeoutTicks=1000)
++    public static void originalFarmerHandoff(GameTestHelper test) {
++        NativeAdaptivePlanningGameTests.adaptiveFoodGoalExplainsVacancyFieldEquipmentAndOperatingState(test);
++    }
++
 +    @GameTest(template="colony",timeoutTicks=1000)
 +    public static void assignmentDoesNotCertifyFood(GameTestHelper test) {
 +        FoundingFieldHydrationGameTest.withTickingMeadow(test,"FieldOwner",m->{

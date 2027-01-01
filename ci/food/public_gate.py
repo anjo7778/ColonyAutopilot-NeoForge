@@ -45,8 +45,8 @@ def verification(source, project):
 def public_profiles(root):
     ap, oh = root / "phase6", root / "paired"
     layers = sorted((root / "ci/layers").glob("*.patch"))
-    need([p.name.split("-", 1)[0] for p in layers] == [f"{i:02d}" for i in range(1, 12)],
-         "Expected exactly the public eleven-layer stack")
+    need([p.name.split("-", 1)[0] for p in layers] == [f"{i:02d}" for i in range(1, 15)],
+         "Expected exactly the public fourteen-layer stack")
     need("return enabled ? ADAPTIVE.percent() : 100;" in layers[7].read_text(),
          "Expected the public layer 08 context")
     common = "com.ldtteam:minecolonies:1.1.1403-1.21.1"

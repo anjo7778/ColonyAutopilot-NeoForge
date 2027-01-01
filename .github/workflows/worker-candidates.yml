@@ -16,10 +16,9 @@ jobs:
       max-parallel: 2
       matrix:
         include:
-          - {tier: baseline, scenario: shift-before, namespaces: colonyautopilot_founding_shift}
-          - {tier: candidate, scenario: shift-after, namespaces: colonyautopilot_founding_shift}
-          - {tier: candidate, scenario: manual, namespaces: colonyautopilot_manual_field}
-          - {tier: candidate, scenario: hydration, namespaces: colonyautopilot_field_hydration}
+          - {tier: integrated, scenario: shift-after, namespaces: colonyautopilot_founding_shift}
+          - {tier: integrated, scenario: manual, namespaces: colonyautopilot_manual_field}
+          - {tier: integrated, scenario: hydration, namespaces: colonyautopilot_field_hydration}
     steps:
       - name: Select suite on a standard GitHub runner
         env:
@@ -37,19 +36,9 @@ jobs:
         with:
           persist-credentials: false
       - name: Prepare the source and Gradle
-        env:
-          SCENARIO: ${{ matrix.scenario }}
         run: |
           set -euo pipefail
           for patch in ci/layers/*.patch; do git apply --whitespace=nowarn --recount "$patch"; done
-          case "$SCENARIO" in
-            shift-before) git apply --recount ci/candidates/founding-shift-regression.patch ;;
-            shift-after)
-              git apply --recount ci/candidates/founding-shift-regression.patch
-              git apply --recount ci/candidates/founding-rest-after-11.patch ;;
-            manual|hydration) git apply --recount ci/candidates/manual-field-after-11.patch ;;
-            *) exit 2 ;;
-          esac
           cd "$RUNNER_TEMP"
           mkdir native-suite
           curl --proto '=https' --proto-redir '=https' -fsSL --retry 2 https://services.gradle.org/distributions/gradle-9.2.1-bin.zip -o gradle.zip
