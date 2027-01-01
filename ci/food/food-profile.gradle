@@ -1,0 +1,99 @@
+// Loaded alongside the unmodified public ci/hosted.gradle. Use a separate
+// classpath for Overhaul's source build and one runtime file in Autopilot.
+import groovy.json.JsonSlurper
+import java.security.MessageDigest
+
+if (System.getenv('GITHUB_ACTIONS') != 'true' || System.getenv('HQ_HOST') != 'github-hosted') {
+    throw new GradleException('Hosted Actions required')
+}
+def preview = System.getenv('FOOD_PREFLIGHT') == 'compile'
+if (preview ? System.getenv('FOOD_EULA') != null : System.getenv('FOOD_EULA') != 'true') {
+    throw new GradleException('Invalid food job boundary')
+}
+def digest = { File f ->
+    def md = MessageDigest.getInstance('SHA-256')
+    f.withInputStream { input ->
+        byte[] bytes = new byte[65536]
+        int size
+        while ((size = input.read(bytes)) != -1) md.update(bytes, 0, size)
+    }
+    md.digest().encodeHex().toString()
+}
+def workspace = new File(System.getenv('GITHUB_WORKSPACE')).canonicalFile
+def core = new File(workspace, 'paired/build/libs/colonyoverhaul-0.7.0-alderwatch-preview.jar').canonicalFile
+def expected = System.getenv('FOOD_OH_DIGEST')
+def companion = { p -> p.projectDir.canonicalFile == new File(workspace, 'paired') }
+allprojects { p ->
+    if (p != p.rootProject) throw new GradleException('Unexpected subproject')
+    if (companion(p)) return
+    if (p.projectDir.canonicalFile != new File(workspace,'phase6'))
+        throw new GradleException('Unexpected food host')
+    if (!core.isFile() || !expected || digest(core) != expected) throw new GradleException('Overhaul handoff mismatch')
+    def foodRun = preview ? 'food-preflight' : 'food-' + System.getenv('AUTOPILOT_FOOD_CASE')
+    if (p.providers.gradleProperty('gameTestNamespaces').orNull != 'colonyautopilot_food_recovery' ||
+        p.providers.gradleProperty('gameTestRun').orNull != foodRun)
+        throw new GradleException('Unexpected food selection')
+    p.pluginManager.withPlugin('java') {
+        p.dependencies.add('runtimeOnly', p.files(core))
+    }
+    p.tasks.matching { it.name == 'processGameTestResources' }.configureEach { task ->
+        task.exclude 'data/*/recipe/**', 'data/*/researches/**', 'data/*/colonyautopilot/growth_profiles/**'
+    }
+}
+gradle.projectsEvaluated {
+    def p = gradle.rootProject
+    def pins = new JsonSlurper().parse(p.file('ci/mods.sha256.json'))
+    def runtime = pins.keySet().findAll { !it.startsWith('curse.maven:') }.toSet()
+    def checkMods = { String name, Set required ->
+        def cp = p.configurations.getByName(name)
+        def seen = new HashSet()
+        def files = new HashSet()
+        cp.resolvedConfiguration.resolvedArtifacts.each { artifact ->
+            def id = artifact.moduleVersion.id
+            if (id.group in ['com.ldtteam', 'curse.maven']) {
+                def key = [id.group,id.name,id.version,artifact.classifier].findAll { it }.join(':')
+                if (!seen.add(key) || digest(artifact.file) != pins[key])
+                    throw new GradleException("Unexpected public mod on ${name}: ${key}")
+                files.add(artifact.file.canonicalFile)
+            }
+        }
+        if (seen != required) throw new GradleException("Public mod set differs on ${name}")
+        files
+    }
+    // The public gate checks a detached configuration. Also check the selected
+    // source set's artifacts and their presence on the actual compiler input.
+    def sets = companion(p) ? ['sdk','main'] : ['main','gameTest']
+    sets.each { source ->
+        def set = p.sourceSets.getByName(source)
+        p.tasks.named(set.compileJavaTaskName).configure { task ->
+            dependsOn 'verifyColonyMods'
+            doFirst {
+                def mods = checkMods(set.compileClasspathConfigurationName, pins.keySet())
+                def actual = task.classpath.files.collect { it.canonicalFile }.toSet()
+                if (!actual.containsAll(mods) || actual.contains(core))
+                    throw new GradleException("Wrong compiler inputs for ${source}")
+            }
+        }
+    }
+    if (companion(p)) return
+    def gate = p.tasks.register('verifyFoodInputs') {
+        dependsOn 'verifyColonyMods', 'compileGameTestJava', 'processGameTestResources'
+        doLast {
+            if (digest(core) != expected) throw new GradleException('Overhaul changed after staging')
+            ['gameTestCompileClasspath', 'gameTestRuntimeClasspath', 'runtimeClasspath'].each { name ->
+                def cp = p.configurations.getByName(name)
+                def compile = name == 'gameTestCompileClasspath'
+                checkMods(name, compile ? pins.keySet() : runtime)
+                if (cp.files.count { it.canonicalFile == core } != (compile ? 0 : 1))
+                    throw new GradleException("Overhaul scope differs on ${name}")
+            }
+            def fixture = 'fixture/SyntheticFoodRecoveryGameTest.class'
+            if (!p.sourceSets.gameTest.output.classesDirs.files.any { new File(it,fixture).isFile() })
+                throw new GradleException('Missing compiled food fixture')
+            def template = new File(p.sourceSets.gameTest.output.resourcesDir,'data/colonyautopilot_food_recovery/structure/colony.nbt')
+            if (!template.isFile() || digest(template) != digest(p.file('src/gameTest/resources/data/colonyautopilot_gametest/structure/colony.nbt')))
+                throw new GradleException('Missing or changed test template')
+        }
+    }
+    p.tasks.named('runGameTestServer').configure { dependsOn gate }
+}

@@ -1,0 +1,112 @@
+name: Compile synthetic food fixture and propose dependency pins
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: hq-food-preflight-${{ github.repository }}
+  cancel-in-progress: false
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    env:
+      FOOD_PREFLIGHT: compile
+      PYTHONDONTWRITEBYTECODE: '1'
+      AP_BASE: d9025479a9efc8f155691f45ab6c575711312687
+      OH_BASE: 1cf7cd36ffb8e6e3d18dbf276f0711bbf2bc5ed2
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Observe the hosted JDK without approving it
+        env:
+          HOST: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$HOST" = github-hosted
+          test "$RUNNER_OS" = Linux
+          test "$GITHUB_REPOSITORY" = anjo7778/ColonyAutopilot-NeoForge
+          test "$GITHUB_EVENT_NAME" = workflow_dispatch
+          test -z "${FOOD_EULA+x}"
+          cd "$JAVA_HOME_21_X64"
+          version=$(sed -n 's/^JAVA_VERSION="\([^"]*\)"$/\1/p' release)
+          [[ "$version" =~ ^21\.[0-9]+\.[0-9]+([.][0-9]+)?$ ]]
+          digest=$(sha256sum release bin/java bin/javac lib/modules | sha256sum | cut -d' ' -f1)
+          {
+            echo '### Food preflight · compilation only'
+            echo "Draft $GITHUB_SHA · Autopilot $AP_BASE · Overhaul $OH_BASE"
+            echo "Unapproved hosted Java candidate $version · $digest"
+            echo 'No EULA action, Minecraft launch, gameplay evidence or artifact uploads.'
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_21_X64/bin" >> "$GITHUB_PATH"
+          echo "HQ_HOST=$HOST" >> "$GITHUB_ENV"
+          echo "GRADLE_USER_HOME=$RUNNER_TEMP/food-preflight-gradle" >> "$GITHUB_ENV"
+          echo "FOOD_GRADLE=$RUNNER_TEMP/gradle-9.2.1/bin/gradle" >> "$GITHUB_ENV"
+      - name: Check out the public Autopilot baseline
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: d9025479a9efc8f155691f45ab6c575711312687
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Check out the public Overhaul companion
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: anjo7778/ColonyOverhaul-NeoForge
+          ref: 1cf7cd36ffb8e6e3d18dbf276f0711bbf2bc5ed2
+          path: paired
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Obtain only the reviewed food workflow sources from the dispatch revision
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          path: draft
+          sparse-checkout: ci/food
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Prepare reviewed sources and verify the Gradle distribution
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$AP_BASE"
+          test "$(git -C paired rev-parse HEAD)" = "$OH_BASE"
+          test "$(git -C draft rev-parse HEAD)" = "$GITHUB_SHA"
+          mkdir ci/food
+          for file in preflight.py public_gate.py stage_food.py compact_farm.py services.py pack.json SyntheticFoodRecoveryGameTest.java no-launch.gradle food-profile.gradle; do
+            test -f "draft/ci/food/$file" && test ! -L "draft/ci/food/$file" || exit 1
+            cp "draft/ci/food/$file" "ci/food/$file"
+          done
+          python3 ci/food/preflight.py profiles
+          for change in ci/layers/*.patch; do
+            git apply --whitespace=nowarn --recount "$change"
+          done
+          python3 ci/food/preflight.py stage
+          cd "$RUNNER_TEMP"
+          curl --proto '=https' --proto-redir '=https' -fLsS https://services.gradle.org/distributions/gradle-9.2.1-bin.zip -o food-gradle.zip
+          echo '72f44c9f8ebcb1af43838f45ee5c4aa9c5444898b3468ab3f4af7b6076c5bc3f  food-gradle.zip' | sha256sum -c -
+          unzip -q food-gradle.zip
+      - name: Build only the required companion core and inspect its published mod pins
+        working-directory: paired
+        run: |
+          set -euo pipefail
+          "$FOOD_GRADLE" --no-daemon --no-configuration-cache --no-parallel --no-build-cache --max-workers=2 \
+            -I ../ci/food/no-launch.gradle -I ci/hosted.gradle -I ../ci/food/food-profile.gradle \
+            --write-verification-metadata sha256 \
+            verifyColonyMods jar
+          cd ..
+          python3 ci/food/preflight.py companion
+      - name: Compile the staged fixture, inspect actual classpaths and list unapproved hashes
+        working-directory: phase6
+        run: |
+          set -euo pipefail
+          "$FOOD_GRADLE" --no-daemon --no-configuration-cache --no-parallel --no-build-cache --max-workers=2 \
+            -I ../ci/food/no-launch.gradle -I ci/hosted.gradle -I ../ci/food/food-profile.gradle \
+            --write-verification-metadata sha256 "-PgameTestScratch=$RUNNER_TEMP/unused-food-scratch" \
+            -PgameTestRun=food-preflight -PgameTestNamespaces=colonyautopilot_food_recovery \
+            verifyColonyMods compileGameTestJava processGameTestResources verifyFoodInputs
+          cd ..
+          python3 ci/food/preflight.py finish
+      - name: Record incomplete preflight
+        if: ${{ failure() || cancelled() }}
+        run: echo 'Incomplete preflight. No candidate is an approved dependency pin.' >> "$GITHUB_STEP_SUMMARY"
