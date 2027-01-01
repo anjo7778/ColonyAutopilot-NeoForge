@@ -1,0 +1,96 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -597,6 +597,8 @@
+                BlockPos best = null;
+                double distance = Double.MAX_VALUE;
+                FoundingGrain.Bank bank = null;
+                if (seed<0) {
++                  var local=collectHallSeeds(colony,level,hall,rack,actor,plots.size());
++                  if(local!=null)return local;
+                   var pickup=HutRecipeProcurement.gatherSpareSeeds(colony,level,hall,actor,plots.size());
+                   if(pickup!=null)return pickup;
+@@ -1142,6 +1144,86 @@
+         }finally{owner.setItemInHand(InteractionHand.MAIN_HAND,old);}
+     }
+ 
++    // A hungry unassigned adult may already forage and plant in work().
++    // Before looking for wild grass, try the actual Hall rack. Never relax the
++    // well-fed helper requirement for warehouse exports or for idle work.
++    private static boolean hallGrower(IColony colony, ServerLevel level, IBuilding hall, TileEntityRack rack,
++                                      AbstractEntityCitizen actor) {
++        if (!PickupStock.current(colony,level,actor) || !AutopilotConfig.masterOn()
++            || !AutopilotConfig.live(colony,AutopilotConfig.GROWTH_ENABLED)
++            || !AutopilotConfig.live(colony,AutopilotConfig.FOUNDING_PAID_FIELD)
++            || !AutopilotConfig.hutProcurement(colony) || !AutopilotConfig.productionPlanning(colony)
++            || !StrategicGovernor.foodResponse(colony) || GovernorSettings.mode(colony)!=GovernorSettings.Mode.AUTO
++            || !GovernorSettings.permits(colony,StrategicPolicy.Category.SPENDING)
++            || EmergencyDirector.active(colony,EmergencyDirector.Kind.DEFENSE)
++            || EmergencyDirector.active(colony,EmergencyDirector.Kind.MEDICAL)) return false;
++        var c=actor.getCitizenData();
++        if (c.getJob()!=null || c.getWorkBuilding()!=null || c.getSaturation()>=6 || FoundingFood.nativeResting(actor)
++            || FoundingFood.hasSupplyErrand(actor,level.getGameTime()) || FoundingTimber.dryCargoReturnPending(actor)
++            || CitizenWoodConversion.carrying(actor) || CarpenterPrerequisite.carrying(actor)
++            || c.getInventory().getSlots()>128 || hall.getBuildingLevel()<1
++            || colony.getServerBuildingManager().getTownHall()!=hall || !HutRecipeProcurement.withoutWarehouse(colony)
++            || !PickupStock.accessible(colony,level,hall,hall.getID()) || level.getBlockEntity(hall.getID())!=rack
++            || !WorkstationWalk.entityActive(level,hall.getID()) || !WorkstationWalk.entityActive(level,actor.blockPosition())
++            || ProviderMilitary.changeHold(c,MilitaryApi.CitizenOperation.ECONOMIC_WORK,null,hall.getID())!=null
++            || colony.getServerBuildingManager().getBuildings().values().stream().anyMatch(AdaptiveDevelopment::staffedFoodSource)
++            || EmergencySupplies.count(hall,s->s.is(Items.BREAD))>0 || EmergencySupplies.count(hall,s->s.is(Items.WHEAT))>=3)
++            return false;
++        var owner=HutPlacement.owner(colony,level);
++        if (!colony.getPermissions().hasPermission(owner,Action.BREAK_BLOCKS)
++            || !colony.getPermissions().hasPermission(owner,Action.PLACE_BLOCKS)) return false;
++        for(int i=0;i<c.getInventory().getSlots();i++){
++            var stack=c.getInventory().getStackInSlot(i);
++            if(stack.is(Items.WHEAT_SEEDS) || stack.is(Items.WHEAT) || stack.is(Items.BREAD))return false;
++        }
++        return true;
++    }
++
++    private static int hallAllowance(IColony colony, ServerLevel level, IBuilding hall, TileEntityRack rack,
++                                     ItemStack unit,int plots) {
++        var view=PickupStock.inspect(colony,level,hall,rack,unit);
++        int count=view.sourceUnits();
++        if(view.spendable(count)<=0 || view.transit()!=0)return 0;
++        int recorded=rack.getPersistentData().getLongArray(PLOTS).length;
++        return SeedAllowance.pickup(count,view.spendable(count),StockPolicyPickup.exportable(hall,unit),
++            Math.max(plots,recorded),count,view.complete());
++    }
++
++    private static String collectHallSeeds(IColony colony, ServerLevel level, IBuilding hall, TileEntityRack rack,
++                                           AbstractEntityCitizen actor,int plots) {
++        if(!hallGrower(colony,level,hall,rack,actor) || rack.getInventory().getSlots()>256)return null;
++        var bag=actor.getCitizenData().getInventory();
++        var inv=rack.getInventory();
++        var sample=new ItemStack(Items.WHEAT_SEEDS);
++        int cap=hallAllowance(colony,level,hall,rack,sample,plots);
++        if(cap<=0)return null;
++        for(int slot=0;slot<inv.getSlots();slot++){
++            var unit=inv.extractItem(slot,cap,true);
++            if(!ItemStack.isSameItemSameComponents(unit,sample) || unit.getCount()>cap)continue;
++            var move=PickupTransaction.quote(inv,slot,bag,unit,level.getGameTime());
++            if(move==null)continue;
++            if(!HutRecipeProcurement.inReach(level,actor,hall.getID())){
++                FoundingFood.approachGrainTask(level,actor,hall.getID());
++                return "walking to collect unreserved Hall seeds";
++            }
++            var result=move.commit(level.getGameTime(),()->{
++                if(!hallGrower(colony,level,hall,rack,actor) || !WorkstationWalk.activeDryFooting(level,actor)
++                    || rack.getInventory()!=inv || actor.getCitizenData().getInventory()!=bag)return false;
++                int live=hallAllowance(colony,level,hall,rack,sample,plots);
++                return live>=unit.getCount() && PickupStock.authorize(colony,level,hall,rack,actor,unit,live,-1);
++            },rest->Block.popResource(level,hall.getID(),rest));
++            if(result==PickupTransaction.Result.MOVED || result==PickupTransaction.Result.RETURNED){
++                rack.setChanged();
++                HutRecipeProcurement.stockChanged(colony);
++            }
++            return result==PickupTransaction.Result.MOVED ? "collected "+move.arrived()+" paid Hall seeds" : null;
++        }
++        return null;
++    }
++
+     private static String relieveSeedStorage(ServerLevel level,IColony colony,AbstractEntityCitizen actor,TileEntityRack rack,ItemStack seedStack){
+         var storage=rack.getInventory();
+         int seeds=0,empty=0;

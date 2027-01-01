@@ -63,13 +63,17 @@ jobs:
           for patch in ci/layers/*.patch; do git apply --whitespace=nowarn --recount "$patch"; done
           case "$COMPARISON" in
             base) ;;
-            hall|support)
+            hall|support|seeds)
               for patch in site-trace hall-approach; do
                 git apply --recount "ci/food/comparison/$patch.patch"
               done
-              if [ "$COMPARISON" = support ]; then
+              if [ "$COMPARISON" != hall ]; then
                 git apply --recount ci/food/comparison/farm-support-after-14.patch
                 git apply --recount ci/food/comparison/farm-support-regression.patch
+              fi
+              if [ "$COMPARISON" = seeds ]; then
+                git apply --recount ci/food/comparison/paid-hall-seeds.patch
+                git apply --recount ci/food/comparison/hall-seed-observer.patch
               fi ;;
             *) exit 1 ;;
           esac
@@ -100,6 +104,6 @@ jobs:
             -PgameTestNamespaces=colonyautopilot_food_recovery verifyColonyMods compileGameTestJava runGameTestServer \
             >"$base/$AUTOPILOT_FOOD_CASE.log" 2>&1 || status=$?
           grep -F 'FOOD_PLAN t=' "$base/$AUTOPILOT_FOOD_CASE.log" | cut -c1-1250 || true
-          grep -Ei 'CAP_FOOD_JSON|Synthetic shortage stopped|ERROR|Exception|EULA|BUILD FAILED|What went wrong|^> ' "$base/$AUTOPILOT_FOOD_CASE.log" | tail -80 | cut -c1-600 || true
+          grep -Ei 'error: |CAP_FOOD_JSON|Synthetic shortage stopped|ERROR|Exception|EULA|BUILD FAILED|What went wrong|^> ' "$base/$AUTOPILOT_FOOD_CASE.log" | tail -80 | cut -c1-600 || true
           python3 ../ci/food/collect_food.py "$status"
 

@@ -1,0 +1,60 @@
+diff --git a/ci/food/SyntheticFoodRecoveryGameTest.java b/ci/food/SyntheticFoodRecoveryGameTest.java
+--- a/ci/food/SyntheticFoodRecoveryGameTest.java
++++ b/ci/food/SyntheticFoodRecoveryGameTest.java
+@@ -345,6 +345,9 @@
+             stage="paid_meal";
+             paidMeal();
+             stage="eligibility";
+             staffing();
++            require(count(rack.getInventory(),Items.WHEAT_SEEDS)==48
++                && residents.stream().allMatch(c->count(c.getInventory(),Items.WHEAT_SEEDS)==0),
++                "Expect all starting seed at the Hall before native reviews");
+             start=level.getGameTime();
+             test.runAfterDelay(1L,this::tick);
+@@ -500,6 +503,35 @@
++        // No direct call to the grower or inventory mutation. The first Hall
++        // debit, if observed before a staffed Farm, must be fully accounted for.
++        boolean firstSeed;
++        void observeSeeds() throws Exception {
++            if(!firstSeed && !done.contains("staffed")){
++                int hallSeeds=count(rack.getInventory(),Items.WHEAT_SEEDS);
++                int grower=count(fifth.getInventory(),Items.WHEAT_SEEDS);
++                if(child)require(grower==0,"Child received seed work");
++                if(hallSeeds<48){
++                    int debit=48-hallSeeds;
++                    require(!child && fifth.getJob()==null && fifth.getWorkBuilding()==null
++                        && debit>=1 && debit<=4 && grower==debit && available(Items.WHEAT_SEEDS)==48
++                        && original.keySet().stream().allMatch(c->count(c.getInventory(),Items.WHEAT_SEEDS)==0),
++                        "First seed debit must conserve 48 and reach only the free adult");
++                    firstSeed=true;
++                    LogUtils.getLogger().info("FOOD_PLAN t={} paidSeed={} hallSeeds={} total=48",elapsed,debit,hallSeeds);
++                }
++            }
++            if(!child && (elapsed==200 || elapsed%12000==0)){
++                var last=method("FoundingFood","lastAttempt",ServerLevel.class,IBuilding.class).invoke(null,level,hall);
++                var plots=method("FoundingGrain","status",ServerLevel.class,IBuilding.class).invoke(null,level,hall);
++                LogUtils.getLogger().info("FOOD_PLAN t={} grainTrace hallSeeds={} grower={} hoe={} heldWheat={} plots={} last={}",
++                    elapsed,count(rack.getInventory(),Items.WHEAT_SEEDS),count(fifth.getInventory(),Items.WHEAT_SEEDS),
++                    count(fifth.getInventory(),Items.WOODEN_HOE),available(Items.WHEAT),plots,last);
++                var crew=builder.getAllAssignedCitizen().stream().limit(4).map(c->c.getJob()==null
++                    || c.getJob().getWorkerAI()==null?"unknown":String.valueOf(c.getJob().getWorkerAI().getState())).toList();
++                var needs=builder instanceof com.minecolonies.core.colony.buildings.workerbuildings.BuildingBuilder b
++                    && b.hasWorkOrder()?b.getNeededResources().values().stream()
++                    .filter(line->line.getAmount()>line.getAvailable()+line.getAmountInDelivery()).limit(8)
++                    .map(line->line.getItemStack().getItem()+"="+(line.getAmount()-line.getAvailable()-line.getAmountInDelivery())).toList():List.of();
++                LogUtils.getLogger().info("FOOD_PLAN t={} next={} crew={} open={} meals={} hallField={} saturation={}",
++                    elapsed,missing(),crew,needs,count(rack.getInventory(),Items.BREAD),
++                    count(rack.getInventory(),ModBlocks.blockScarecrow.asItem()),
++                    residents.stream().map(c->(int)c.getSaturation()).toList());
++            }
++        }
++
+         void observeFood() {
+             bread=available(Items.BREAD);
+             seedStock=available(Items.WHEAT_SEEDS);
+@@ -531,4 +563,5 @@
+                 stage=child?"restricted":missing();
+                 if(!child && !done.contains("eligibility") && elapsed%20==0)staffing();
+                 inspectFarm();
++                observeSeeds();
+                 traceSite();
