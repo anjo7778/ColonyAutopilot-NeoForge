@@ -1,0 +1,52 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -278,7 +278,7 @@
+ 
+     // Only a stalled first-level Farm build. Keep the same worker, job,
+     // claim, native AI and order. No hauling, reassignment or forced eating.
+-    private static boolean waitingFarmBuilder(ICitizenData c) {
++    static boolean waitingFarmBuilder(ICitizenData c) {
+         if(!(c.getJob() instanceof JobBuilder job) || job.getWorkerAI()==null
+             || !"INIT".equals(String.valueOf(job.getWorkerAI().getState()))
+             || !(c.getWorkBuilding() instanceof BuildingBuilder hut) || !hut.hasWorkOrder()
+@@ -286,7 +286,7 @@
+             || !hut.getNeededResources().isEmpty() || c.getColony()==null || hut.getColony()!=c.getColony()
+             || !(c.getColony().getWorld() instanceof ServerLevel level) || !level.isLoaded(hut.getID())) return false;
+         var order=hut.getWorkOrder();
+-        return order.getWorkOrderType()==com.minecolonies.api.colony.workorders.WorkOrderType.BUILD
++        return order!=null && order.getWorkOrderType()==com.minecolonies.api.colony.workorders.WorkOrderType.BUILD
+             && order.getTargetLevel()==1 && hut.getID().equals(order.getClaimedBy())
+             && c.getColony().getWorkManager().getWorkOrder(order.getID())==order
+             && level.isLoaded(order.getLocation()) && !DashboardSiteSettings.protectedBuilding(c.getColony(),order.getLocation())
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -273,6 +273,17 @@
+       return null;
+    }
+ 
++   // The hungry Builder can already pick ripe wheat while its first Farm is
++   // waiting in INIT. Allow only the outstanding, attributable return, never
++   // a new cooking, harvest or construction assignment.
++   private static boolean returningFarmHarvest(IColony colony, ServerLevel level, IBuilding hall, AbstractEntityCitizen actor) {
++      var person=actor.getCitizenData();
++      if(person.getSaturation()>=8 || !FoundingFood.waitingFarmBuilder(person)
++         || !PickupStock.current(colony,level,actor) || !AutopilotConfig.masterOn())return false;
++      var paid=harvest(level,actor);
++      return paid!=null && paid.hall().equals(hall.getID());
++   }
++
+    private static boolean harvestReturnAllowed(IColony colony, ServerLevel level, IBuilding hall, AbstractEntityCitizen actor) {
+       ICitizenData person = actor.getCitizenData();
+       if (person != null
+@@ -285,7 +296,8 @@
+          && !FoundingFood.nativeResting(actor)
+          && !actor.isPassenger()
+          && actor.getTarget() == null
+-         && (FoundingFood.canPrepareFoundingFood(level, person) || FoundingFood.canSelfProvision(level, person))
++         && (FoundingFood.canPrepareFoundingFood(level, person) || FoundingFood.canSelfProvision(level, person)
++             || returningFarmHarvest(colony,level,hall,actor))
+          && !WorkforceDirector.protectedEmployment(colony, person)
+          && !CareerDirector.training(person)
+          && ProviderMilitary.changeHold(person, MilitaryApi.CitizenOperation.ECONOMIC_WORK, null, hall.getID()) == null

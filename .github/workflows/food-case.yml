@@ -63,7 +63,7 @@ jobs:
           for patch in ci/layers/*.patch; do git apply --whitespace=nowarn --recount "$patch"; done
           case "$COMPARISON" in
             base) ;;
-            hall|support|seeds|builder|custody|arrival)
+            hall|support|seeds|builder|custody|arrival|wheat)
               for patch in site-trace hall-approach; do
                 git apply --recount "ci/food/comparison/$patch.patch"
               done
@@ -71,21 +71,26 @@ jobs:
                 git apply --recount ci/food/comparison/farm-support-after-14.patch
                 git apply --recount ci/food/comparison/farm-support-regression.patch
               fi
-              if [[ "$COMPARISON" == seeds || "$COMPARISON" == builder || "$COMPARISON" == custody || "$COMPARISON" == arrival ]]; then
+              if [[ "$COMPARISON" == seeds || "$COMPARISON" == builder || "$COMPARISON" == custody || "$COMPARISON" == arrival || "$COMPARISON" == wheat ]]; then
                 git apply --recount ci/food/comparison/paid-hall-seeds.patch
                 git apply --recount ci/food/comparison/hall-seed-observer.patch
               fi
-              if [[ "$COMPARISON" == builder || "$COMPARISON" == custody || "$COMPARISON" == arrival ]]; then
+              if [[ "$COMPARISON" == builder || "$COMPARISON" == custody || "$COMPARISON" == arrival || "$COMPARISON" == wheat ]]; then
                 git apply --recount ci/food/comparison/farm-builder-meal.patch
                 git apply --recount ci/food/comparison/builder-meal-observer.patch
               fi
-              if [[ "$COMPARISON" == custody || "$COMPARISON" == arrival ]]; then
+              if [[ "$COMPARISON" == custody || "$COMPARISON" == arrival || "$COMPARISON" == wheat ]]; then
                 git apply --recount ci/food/comparison/builder-planting-stock.patch
                 git apply --recount ci/food/comparison/field-custody-observer.patch
               fi
-              if [ "$COMPARISON" = arrival ]; then
+              if [[ "$COMPARISON" == arrival || "$COMPARISON" == wheat ]]; then
                 git apply --recount ci/food/comparison/paid-field-arrival.patch
                 git apply --recount ci/food/comparison/field-receipt-regression.patch
+              fi
+              if [ "$COMPARISON" = wheat ]; then
+                git apply --recount ci/food/comparison/return-builder-wheat.patch
+                # Synthetic arm only. Never included in a production build.
+                git apply --recount ci/food/comparison/return-receipt-regression.patch
               fi ;;
             *) exit 1 ;;
           esac
@@ -111,7 +116,7 @@ jobs:
           base="$RUNNER_TEMP/autopilot-food"
           status=0
           host_args=()
-          if [[ "$COMPARISON" == seeds || "$COMPARISON" == builder || "$COMPARISON" == custody || "$COMPARISON" == arrival ]]; then
+          if [[ "$COMPARISON" == seeds || "$COMPARISON" == builder || "$COMPARISON" == custody || "$COMPARISON" == arrival || "$COMPARISON" == wheat ]]; then
             host_args+=("-Pneo_version=21.1.265")
             echo 'Paired GameTest host and companion both target NeoForge 21.1.265' >> "$GITHUB_STEP_SUMMARY"
           fi
@@ -122,7 +127,7 @@ jobs:
             >"$base/$AUTOPILOT_FOOD_CASE.log" 2>&1 || status=$?
           grep -E -A 22 'NoSuchMethodError|Caused by:|Encountered an unexpected exception' "$base/$AUTOPILOT_FOOD_CASE.log" | head -85 | cut -c1-500 || true
           grep -E 'CAP_FOOD_JSON.*"result":"(pass|fail)"' "$base/$AUTOPILOT_FOOD_CASE.log" | cut -c1-500 || true
-          grep -F 'FOOD_PLAN t=' "$base/$AUTOPILOT_FOOD_CASE.log" | cut -c1-1250 || true
+          grep -E 'FOOD_PLAN (t=|builderReturn )' "$base/$AUTOPILOT_FOOD_CASE.log" | cut -c1-1250 || true
           grep -Ei 'error: |CAP_FOOD_JSON|Synthetic shortage stopped|ERROR|Exception|EULA|BUILD FAILED|What went wrong|^> ' "$base/$AUTOPILOT_FOOD_CASE.log" | tail -80 | cut -c1-600 || true
           python3 ../ci/food/collect_food.py "$status"
 

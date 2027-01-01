@@ -1,0 +1,44 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -342,12 +342,24 @@
+             for (int slot = 0; available > 0 && slot < bag.getSlots(); slot++) {
+                ItemStack stack = bag.getStackInSlot(slot);
+                if (ItemStack.isSameItemSameComponents(stack, paid.sample())) {
+                   int offered = Math.min(stack.getCount(), available);
++                  // Synthetic GameTest arm only. Read both inventories within this call.
++                  boolean watch=FoundingFood.waitingFarmBuilder(actor.getCitizenData());
++                  int origin=watch?matching(actor,paid.sample()):0;
++                  int destination=watch?wheatIn(rack,paid.sample()):0;
+                   ItemStack rest = ItemHandlerHelper.insertItemStacked(rack.getInventory(), stack.copyWithCount(offered), false);
+                   int moved = offered - rest.getCount();
+                   if (moved > 0) {
+                      bag.setStackInSlot(slot, stack.copyWithCount(stack.getCount() - moved));
+                      deliveredHarvest(level, actor, stack, moved);
++                     if(watch){
++                        int bagAfter=matching(actor,paid.sample()),hallAfter=wheatIn(rack,paid.sample());
++                        if(moved>paid.count() || moved>available || origin-bagAfter!=moved || hallAfter-destination!=moved)
++                           throw new IllegalStateException("Unbalanced Builder harvest return");
++                        ColonyAutopilot.LOGGER.info("FOOD_PLAN builderReturn moved={} bagBefore={} bagAfter={} hallBefore={} hallAfter={}",
++                           moved,origin,bagAfter,destination,hallAfter);
++                     }
+                      rack.setChanged();
+                      HutRecipeProcurement.stockChanged(colony);
+                      if (count(actor, Items.WHEAT) == 0) {
+@@ -365,5 +377,14 @@
+          return null;
+       }
+    }
++
++   private static int wheatIn(TileEntityRack rack,ItemStack sample){
++      int count=0;
++      var inv=rack.getInventory();
++      for(int i=0;i<inv.getSlots();i++){
++         var stack=inv.getStackInSlot(i);
++         if(ItemStack.isSameItemSameComponents(stack,sample))count+=stack.getCount();
++      }
++      return count;
++   }
+ 
+     static String status(ServerLevel level,IBuilding hall){
+         var tile=level.getBlockEntity(hall.getID());
