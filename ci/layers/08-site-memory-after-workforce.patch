@@ -428,7 +428,7 @@ diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/TickBudget.java 
 +
      static int optionalPercent()
      {
-         return ADAPTIVE.percent();
+         return enabled ? ADAPTIVE.percent() : 100;
 diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/GrowthDirector.java b/phase6/src/main/java/com/backwards/colonyautopilot/GrowthDirector.java
 --- a/phase6/src/main/java/com/backwards/colonyautopilot/GrowthDirector.java
 +++ b/phase6/src/main/java/com/backwards/colonyautopilot/GrowthDirector.java
