@@ -2,7 +2,7 @@ diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.ja
 --- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
 +++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
 @@ -496,4 +496,4 @@
-    private static int stepEligible,stepStart,stepCut,stepPaid;
+    private static final WeakHashMap<AbstractEntityCitizen,TrialStand> trialStands=new WeakHashMap<>();
 -   private record SowVisit(BlockPos crop,long tick){}
 +   private record SowVisit(BlockPos crop,long tick,int batch){}
     private static final WeakHashMap<AbstractEntityCitizen,SowVisit> sowVisits=new WeakHashMap<>();
