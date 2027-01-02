@@ -1,0 +1,51 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -1440,4 +1440,31 @@
+         actor.getPersistentData().put(GRAIN_ROUTE,data);
+     }
+ 
++    // The original 16-tick, one-cell approach is also useful on the
++    // second cut of the same local harvest. Never detour a payable load.
++    private static boolean partialBatch(ServerLevel level,AbstractEntityCitizen actor,IBuilding hall,int held){
++        var c=actor.getCitizenData();
++        var tags=actor.getPersistentData();
++        if(held<1 || held>2 || !tags.contains(HARVEST) || tags.getCompound(HARVEST).getInt("count")!=held
++            || tags.contains(GRAIN_ROUTE) || tags.contains(BANK_HINT) || !level.isDay()
++            || FoundingTimber.carrying(actor) || FoundingTimber.dryCargoReturnPending(actor)
++            || HutRecipeProcurement.onDelivery(actor) || !RecoveryWindow.awake(c,level)
++            || !PickupStock.accessible(c.getColony(),level,hall,hall.getID())
++            || HutRecipeProcurement.inReach(level,actor,hall.getID())
++            || EmergencySupplies.count(hall,s->s.is(Items.WHEAT))+held>=3
++            || EmergencySupplies.count(hall,s->s.is(Items.BREAD))>0)return false;
++        if(c.getJob()!=null){
++            var residents=c.getColony().getCitizenManager().getCitizens();
++            if(residents.size()>128 || residents.stream().anyMatch(p->!p.isChild()
++                && (p.getJob()==null || p.getWorkBuilding()==null)))return false;
++            if(c.getWorkBuilding()==null)return false;
++            var seat=c.getWorkBuilding().getModule(com.minecolonies.core.colony.buildings.modules.WorkerBuildingModule.class);
++            if(seat==null || !seat.getAssignedCitizen().contains(c))return false;
++        }
++        var paid=harvest(level,actor);
++        return paid!=null && paid.count()==held && paid.hall().equals(hall.getID()) && !dryPlot(actor,hall,paid.soil())
++            && SupplyAcquisitions.plain(paid.sample()) && HutRecipeProcurement.exportableFoundingGrain(actor,paid.sample())==held;
++    }
++
+     // This is only a route preference. Harvest, payment, soil reach and
+     // permission are checked again from the actual position in work().
+     static BlockPos sowingStep(ServerLevel level,AbstractEntityCitizen actor,BlockPos expected,BlockPos crop,BlockPos prior){
+@@ -1453,6 +1480,6 @@
+         if(c==null || c.getColony()==null || c.getInventory().getSlots()>128 || c.isWorking()
+-            || c.getCitizenDiseaseHandler().isSick() || count(actor,Items.WHEAT_SEEDS)<2 || count(actor,Items.WHEAT)!=0
+-            || actor.getPersistentData().contains(HARVEST) || FoundingFood.hasSupplyErrand(actor,level.getGameTime())
++            || c.getCitizenDiseaseHandler().isSick() || count(actor,Items.WHEAT_SEEDS)<2
++            || FoundingFood.hasSupplyErrand(actor,level.getGameTime())
+             || CitizenWoodConversion.carrying(actor) || CarpenterPrerequisite.carrying(actor))return null;
+         var colony=c.getColony();
+@@ -1478,5 +1505,7 @@
+         if(areas==null || assigned(areas,soil))return null;
++        int batch=count(actor,Items.WHEAT);
++        if(batch==0?actor.getPersistentData().contains(HARVEST):!partialBatch(level,actor,hall,batch))return null;
+         var feet=WorkstationWalk.standingCell(level,actor);
+         if(prior==null){stepEligible++;sowVisits.remove(actor);}
+         for(var direction:Direction.Plane.HORIZONTAL){

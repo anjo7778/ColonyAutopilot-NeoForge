@@ -1,0 +1,37 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -496,4 +496,4 @@
+    private static int stepEligible,stepStart,stepCut,stepPaid;
+-   private record SowVisit(BlockPos crop,long tick){}
++   private record SowVisit(BlockPos crop,long tick,int batch){}
+    private static final WeakHashMap<AbstractEntityCitizen,SowVisit> sowVisits=new WeakHashMap<>();
+@@ -875,5 +875,12 @@
+                         stepPaid++;
+                      }
++                     if(visit.batch()>0){
++                        if(visit.batch()>2 || count(actor,Items.WHEAT)<visit.batch())
++                            throw new IllegalStateException("Partial batch lost paid wheat");
++                        ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} batchCut prior={} held={} planted={} age={}",
++                            level.getGameTime(),visit.batch(),count(actor,Items.WHEAT),
++                            level.getBlockState(ripe).is(Blocks.WHEAT),level.getGameTime()-visit.tick());
++                     }
+                   }
+                   if(level.getBlockState(ripe).is(Blocks.WHEAT)){
+@@ -1520,7 +1520,14 @@
+                 || !level.isLoaded(at) || assigned(areas,at) || !WorkstationWalk.activeDryFooting(level,actor)
+-                || cutRole(c)>1 || count(actor,Items.WHEAT)!=0)
++                || cutRole(c)>1 || count(actor,Items.WHEAT)!=batch)
+                 throw new IllegalStateException("Unexpected sowing step");
+-            if(prior==null){stepStart++;sowVisits.put(actor,new SowVisit(crop.immutable(),level.getGameTime()));}
++            if(batch!=0 && (batch>2 || !partialBatch(level,actor,hall,batch) || dryPlot(actor,hall,soil)
++                || EmergencySupplies.count(hall,s->s.is(Items.WHEAT))+batch>=3
++                || HutRecipeProcurement.inReach(level,actor,hall.getID()) || FoundingTimber.carrying(actor)))
++                throw new IllegalStateException("Step diverted a payable return");
++            if(prior==null){
++                stepStart++;
++                sowVisits.put(actor,new SowVisit(crop.immutable(),level.getGameTime(),batch));
++            }
+             return at;
+         }
+         return null;

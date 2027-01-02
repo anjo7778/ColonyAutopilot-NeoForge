@@ -1,0 +1,47 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -1130,5 +1130,32 @@
+         return true;
+     }
+ 
++    // A survey for ordinary tilling can be stranded when harvesting or
++    // refilling takes over. An edge selection never consumes that hint.
++    // Track repeated observations, with no lifetime credit across reload.
++    private record WaitingBank(CompoundTag hint,long noticed,java.lang.ref.WeakReference<IBuilding> hall){}
++    private static final WeakHashMap<AbstractEntityCitizen,WaitingBank> waitingBanks=new WeakHashMap<>();
++
++    private static void retireBank(IColony colony,ServerLevel level,IBuilding hall,TileEntityRack rack,
++                                   AbstractEntityCitizen actor){
++        var hint=actor.getPersistentData().getCompound(BANK_HINT);
++        if(hint.contains("edgeStart") || !hint.contains("soil") || hint.getInt("colony")!=colony.getID()
++            || hint.getLong("hall")!=hall.getID().asLong() || !level.getServer().isSameThread())return;
++        long now=level.getGameTime();
++        var seen=waitingBanks.get(actor);
++        if(seen==null || seen.hint()!=hint || seen.hall().get()!=hall || now<seen.noticed()){
++            waitingBanks.put(actor,new WaitingBank(hint,now,new java.lang.ref.WeakReference<>(hall)));
++            return;
++        }
++        if(now-seen.noticed()<1200 || !TickBudget.optional() || !rowWorker(actor,colony,level)
++            || !RecoveryWindow.awake(actor.getCitizenData(),level) || actor.isUsingItem()
++            || !actor.getNavigation().isDone() || FoundingFood.ownsMovement(actor) || FoundingTimber.carrying(actor)
++            || HutRecipeProcurement.onDelivery(actor) || !edgeReady(colony,level,hall,rack,actor))return;
++        // A hint is neither a registered field nor a claim. Discard only
++        // the unused survey. Any replacement needs a fresh route and bill.
++        clearHint(actor);
++    }
++
+     private static String extendRow(IColony colony,ServerLevel level,IBuilding hall,TileEntityRack rack,
+             AbstractEntityCitizen actor,FakePlayer owner,java.util.Set<Long> plots,Predicate<BlockPos> allowed,
+             BlockPos empty,int seed,int hoe){
+         var saved=actor.getPersistentData();
+@@ -1155,4 +1182,5 @@
+         rowGate[gate]++;
++        if(saved.contains(BANK_HINT))retireBank(colony,level,hall,rack,actor);
+         if(!saved.contains(BANK_HINT)){
+             long now=level.getGameTime(),since=now-saved.getLong(ROW_TIME);
+@@ -1280,4 +1308,5 @@
+     private static void clearHint(AbstractEntityCitizen actor){
++        waitingBanks.remove(actor);
+         rowWalks.remove(actor);
+         if(actor.getPersistentData().getCompound(BANK_HINT).contains("edgeStart"))rowPath[10]++;

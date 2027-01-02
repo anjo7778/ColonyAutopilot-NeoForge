@@ -1,0 +1,38 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -1145,4 +1145,5 @@
+     private static final WeakHashMap<AbstractEntityCitizen,WaitingBank> waitingBanks=new WeakHashMap<>();
++    private static int bankDelaySamples;
+ 
+     private static void retireBank(IColony colony,ServerLevel level,IBuilding hall,TileEntityRack rack,
+@@ -1159,4 +1160,9 @@
+             waitingBanks.put(actor,new WaitingBank(hint,now,new java.lang.ref.WeakReference<>(hall)));
+             return;
+         }
++        if(now-seen.noticed()>=1200 && cutRole(actor.getCitizenData())<=1 && bankDelaySamples++<32)
++            ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} bankDelay age={} role={} stationary={} active={} working={} seed={}",
++                now,now-seen.noticed(),cutRole(actor.getCitizenData()),actor.getNavigation().isDone(),
++                RecoveryWindow.awake(actor.getCitizenData(),level),actor.getCitizenData().isWorking(),count(actor,Items.WHEAT_SEEDS));
+         if(now-seen.noticed()<1200 || !TickBudget.optional() || !rowWorker(actor,colony,level)
+@@ -1162,6 +1162,23 @@
+         // A hint is neither a registered field nor a claim. Discard only
+         // the unused survey. Any replacement needs a fresh route and bill.
++        var prior=rack.getPersistentData().getLongArray(PLOTS).clone();
++        int seeds=count(actor,Items.WHEAT_SEEDS);
++        var job=actor.getCitizenData().getJob();
++        if(hint.contains("edgeStart") || seen.hint()!=hint || seen.hall().get()!=hall || now-seen.noticed()<1200
++            || !actor.getNavigation().isDone() || FoundingFood.ownsMovement(actor)
++            || actor.getCitizenData().isWorking() || actor.getCitizenData().isChild() || cutRole(actor.getCitizenData())>1
++            || count(actor,Items.WHEAT)!=0 || actor.getPersistentData().contains(HARVEST))
++            throw new IllegalStateException("Active row or return in ordinary survey retirement");
+         clearHint(actor);
++        if(waitingBanks.containsKey(actor) || actor.getPersistentData().contains(BANK_HINT) || bankReturns.containsKey(actor)
++            || !Arrays.equals(prior,rack.getPersistentData().getLongArray(PLOTS))
++            || job!=actor.getCitizenData().getJob() || count(actor,Items.WHEAT_SEEDS)!=seeds)
++            throw new IllegalStateException("Discarded survey changed field, worker or stock");
++        ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} bankRetired age={} plots={} role={} local={}",
++            now,now-seen.noticed(),prior.length,cutRole(actor.getCitizenData()),hint.getBoolean("local"));
+     }
+ 
+     private static String extendRow(IColony colony,ServerLevel level,IBuilding hall,TileEntityRack rack,

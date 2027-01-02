@@ -92,6 +92,9 @@ on:
       first_ripe_serving:
         type: boolean
         default: false
+      mid_batch_stand:
+        type: boolean
+        default: false
       initial_kit_visit:
         type: boolean
         default: false
@@ -209,6 +212,7 @@ jobs:
       PAID_KIT_DEPARTURE: ${{ inputs.paid_kit_departure }}
       FARMER_RESIDENCE_CARE: ${{ inputs.farmer_residence_care }}
       RESIDENCE_GATE_OBSERVER: ${{ inputs.residence_gate_observer }}
+      MID_BATCH_STAND: ${{ inputs.mid_batch_stand }}
       INITIAL_KIT_VISIT: ${{ inputs.initial_kit_visit }}
       FIELD_NET_AREA: ${{ inputs.field_net_area }}
       KIT_AFTER_LOAF: ${{ inputs.kit_after_loaf }}
@@ -331,6 +335,9 @@ jobs:
           fi
           if [ "$RESIDENCE_GATE_OBSERVER" = true ]; then
             test "$FARMER_RESIDENCE_CARE" = true
+          fi
+          if [ "$MID_BATCH_STAND" = true ]; then
+            test "$INITIAL_KIT_VISIT" = true
           fi
           if [ "$INITIAL_KIT_VISIT" = true ]; then
             test "$FIELD_NET_AREA" = true
@@ -774,6 +781,12 @@ jobs:
                                                                                                                                       if [ "$INITIAL_KIT_VISIT" = true ]; then
                                                                                                                                         git apply --recount ci/food/comparison/initial-kit-visit.patch
                                                                                                                                         git apply --recount ci/food/comparison/initial-kit-visit-regression.patch
+                                                                                                                                        if [ "$MID_BATCH_STAND" = true ]; then
+                                                                                                                                          git apply --recount ci/food/comparison/retire-old-bank.patch
+                                                                                                                                          git apply --recount ci/food/comparison/retire-old-bank-regression.patch
+                                                                                                                                          git apply --recount ci/food/comparison/mid-batch-stand.patch
+                                                                                                                                          git apply --recount ci/food/comparison/mid-batch-stand-regression.patch
+                                                                                                                                        fi
                                                                                                                                       fi
                                                                                                                                     fi
                                                                                                                                   fi
