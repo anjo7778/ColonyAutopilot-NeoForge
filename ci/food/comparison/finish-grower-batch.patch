@@ -1,0 +1,81 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -738,4 +738,35 @@
+     }
+ 
++    // A committed bake or deposit can feed the returning grower but still
++    // leave them unable to harvest. Only finish an existing eligible field
++    // meal from a second real recipe, never from a promised crop.
++    static void grainTransactionMeal(IColony colony,ServerLevel level,IBuilding hall,AbstractEntityCitizen actor){
++        var c=actor.getCitizenData();
++        if(c==null)return;
++        double initial=c.getSaturation();
++        var job=c.getJob();
++        var work=c.getWorkBuilding();
++        growerMeal(colony,level,hall,actor);
++        if(!(work instanceof BuildingFarmer farm) || c.getWorkBuilding()!=work || c.getJob()!=job
++            || !(job instanceof com.minecolonies.core.colony.jobs.JobFarmer)
++            || c.getSaturation()<=initial || c.getSaturation()>=6 || !level.getServer().isSameThread()
++            || !lastCollector(level,hall,actor) || offered(level,hall) || !GovernorSettings.enabled(colony)
++            || !AutopilotConfig.masterOn() || !AutopilotConfig.live(colony,AutopilotConfig.FOUNDING_PAID_FIELD)
++            || !reserveContext(colony,level,hall) || !RecoveryWindow.awake(c,level) || !PickupStock.current(colony,level,actor)
++            || !HutRecipeProcurement.withoutWarehouse(colony) || !colony.getWorkManager().getWorkOrders().isEmpty()
++            || !HutRecipeProcurement.inReach(level,actor,hall.getID()) || !WorkstationWalk.activeDryFooting(level,actor)
++            || hall!=colony.getServerBuildingManager().getTownHall() || !level.isLoaded(farm.getID())
++            || !PickupStock.accessible(colony,level,farm,farm.getID()) || !PickupStock.accessible(colony,level,hall,hall.getID())
++            || !rationEligible(colony,level,hall,actor,true) || !TickBudget.optional()
++            || !fieldMeal(colony,level,hall,actor) || !ripeFieldMeal(level,c)
++            || c.getSaturation()+FoodUtils.getFoodValue(new ItemStack(Items.BREAD),actor)<8
++            || !(level.getBlockEntity(hall.getID()) instanceof TileEntityRack desk)
++            || ProviderMilitary.changeHold(c,MilitaryApi.CitizenOperation.ECONOMIC_WORK,null,farm.getID())!=null)return;
++        if(HutRecipeProcurement.bakeFieldServing(level,hall,desk,actor))
++            growerMeal(colony,level,hall,actor);
++    }
++
+     // Called only on an actual harvest deposit or committed bread recipe.
+     // The idle grower is already here. Do not interrupt a reserved walk,
+     // issue a second trip, or take anything the citizen could eat from the bag.
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -355,5 +355,5 @@
+                         actor.getPersistentData().remove("colonyautopilot:founding_grain_route");
+-                        FoundingFood.growerMeal(colony,level,hall,actor);
++                        FoundingFood.grainTransactionMeal(colony,level,hall,actor);
+                      }
+ 
+                      return "stored paid founding wheat for bread";
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+@@ -4670,4 +4670,20 @@
+       return bakeAtReceipt(level,hall,rack,actor,true);
+    }
+ 
++   static boolean bakeFieldServing(ServerLevel level,IBuilding hall,TileEntityRack rack,AbstractEntityCitizen actor){
++      var c=actor.getCitizenData();
++      var colony=hall.getColony();
++      if(c.getInventory().getSlots()>128 || rack.getInventory().getSlots()>128
++          || FoundingTimber.carrying(actor) || farmLoads.containsKey(actor) || onDelivery(actor)
++          || !colony.getPermissions().hasPermission(HutPlacement.owner(colony,level),Action.RIGHTCLICK_BLOCK)
++          || EmergencySupplies.count(hall,s->s.is(Items.BREAD))!=0
++          || FoundingFood.grainNeededElsewhere(colony,level,hall)
++          || StockPolicyPickup.exportable(hall,new ItemStack(Items.WHEAT))<3)return false;
++      for(int i=0;i<c.getInventory().getSlots();i++){
++         var held=c.getInventory().getStackInSlot(i);
++         if(held.is(Items.WHEAT) || FoodUtils.EDIBLE.test(held))return false;
++      }
++      return bakeAtReceipt(level,hall,rack,actor,false).equals("baked");
++   }
++
+    private static String bakeAtReceipt(ServerLevel level,IBuilding hall,TileEntityRack rack,AbstractEntityCitizen actor,boolean serve){
+       var colony=hall.getColony();
+       var c=actor.getCitizenData();
+@@ -6500,4 +6516,4 @@
+                stockChanged(colony);
+                if(next.result().is(Items.BREAD))testBreadCommits.merge(rack,next.result().getCount(),Integer::sum);
+-               if(next.result().is(Items.BREAD))FoundingFood.growerMeal(colony,level,hall,actor);
++               if(next.result().is(Items.BREAD))FoundingFood.grainTransactionMeal(colony,level,hall,actor);
+                if (!collectStock && next.result().is(Items.BREAD)) {
+                   FoundingFood.continueBaking(level, actor, WorkstationWalk.standingCell(level, actor), hall);

@@ -92,6 +92,9 @@ on:
       first_ripe_serving:
         type: boolean
         default: false
+      nearby_drop:
+        type: boolean
+        default: false
       sow_new_bank:
         type: boolean
         default: false
@@ -161,6 +164,7 @@ jobs:
       PAID_KIT_DEPARTURE: ${{ inputs.paid_kit_departure }}
       FARMER_RESIDENCE_CARE: ${{ inputs.farmer_residence_care }}
       RESIDENCE_GATE_OBSERVER: ${{ inputs.residence_gate_observer }}
+      NEARBY_DROP: ${{ inputs.nearby_drop }}
       SOW_NEW_BANK: ${{ inputs.sow_new_bank }}
       RECEIPT_RESERVE: ${{ inputs.receipt_reserve }}
       DRY_SOWING_STAND: ${{ inputs.dry_sowing_stand }}
@@ -267,6 +271,9 @@ jobs:
           fi
           if [ "$RESIDENCE_GATE_OBSERVER" = true ]; then
             test "$FARMER_RESIDENCE_CARE" = true
+          fi
+          if [ "$NEARBY_DROP" = true ]; then
+            test "$SOW_NEW_BANK" = true
           fi
           if [ "$SOW_NEW_BANK" = true ]; then
             test "$RECEIPT_RESERVE" = true
@@ -598,6 +605,12 @@ jobs:
                                                                                                         git apply --recount ci/food/comparison/sow-new-bank-regression.patch
                                                                                                         git apply --recount ci/food/comparison/last-diner-observer.patch
                                                                                                         git apply --recount ci/food/comparison/worn-ration-observer.patch
+                                                                                                        if [ "$NEARBY_DROP" = true ]; then
+                                                                                                          git apply --recount ci/food/comparison/finish-grower-batch.patch
+                                                                                                          git apply --recount ci/food/comparison/finish-grower-batch-regression.patch
+                                                                                                          git apply --recount ci/food/comparison/nearby-drop.patch
+                                                                                                          git apply --recount ci/food/comparison/nearby-drop-regression.patch
+                                                                                                        fi
                                                                                                       fi
                                                                                                     fi
                                                                                                   fi

@@ -1,0 +1,46 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -804,5 +804,24 @@
+             || ProviderMilitary.changeHold(c,MilitaryApi.CitizenOperation.ECONOMIC_WORK,null,farm.getID())!=null)return;
+-        if(HutRecipeProcurement.bakeFieldServing(level,hall,desk,actor))
++        long old=desk.getPersistentData().getLong(FIELD_MEAL);
++        var bag=c.getInventory();
++        var snapshot=IntStream.range(0,bag.getSlots()).mapToObj(i->bag.getStackInSlot(i).copy()).toList();
++        double partial=c.getSaturation();
++        if(HutRecipeProcurement.bakeFieldServing(level,hall,desk,actor)){
++            if(EmergencySupplies.count(hall,s->s.is(Items.BREAD))!=1 || offered(level,hall)
++                || old>0 && level.getGameTime()-old<24000L || !lastCollector(level,hall,actor)
++                || !ripeFieldMeal(level,c) || !fieldMeal(colony,level,hall,actor) || c.getSaturation()!=partial)
++                throw new IllegalStateException("Unverified field serving");
+             growerMeal(colony,level,hall,actor);
++            int spent=1-EmergencySupplies.count(hall,s->s.is(Items.BREAD));
++            if(spent!=(c.getSaturation()>partial?1:0) || spent==1 && c.getSaturation()<8
++                || desk.getPersistentData().getLong(FIELD_MEAL)!=(spent==1?level.getGameTime():old)
++                || c.getJob()!=job || c.getWorkBuilding()!=work || bag.getSlots()!=snapshot.size()
++                || IntStream.range(0,bag.getSlots()).anyMatch(i->!ItemStack.matches(snapshot.get(i),bag.getStackInSlot(i))))
++                throw new IllegalStateException("Field serving debit or job mismatch");
++            ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} finishField used=3 produced=1 spent={} from={} partial={} fed={}",
++                level.getGameTime(),spent,initial,partial,c.getSaturation());
++        }
+     }
+ 
+     // Called only on an actual harvest deposit or committed bread recipe.
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+@@ -4702,5 +4702,13 @@
+          if(held.is(Items.WHEAT) || FoodUtils.EDIBLE.test(held))return false;
+       }
+-      return bakeAtReceipt(level,hall,rack,actor,false).equals("baked");
++      int prior=testGrain(rack.getInventory());
++      String decision=bakeAtReceipt(level,hall,rack,actor,false);
++      int made="baked".equals(decision)?1:0;
++      if(prior-testGrain(rack.getInventory())!=3*made || EmergencySupplies.count(hall,s->s.is(Items.BREAD))!=made)
++          throw new IllegalStateException("Field bake did not balance");
++      if(made==1)testBreadCommits.merge(rack,1,Integer::sum);
++      ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} finishOven decision={} wheat={} made={}",level.getGameTime(),decision,prior,made);
++      return made==1;
+    }
+ 
+    private static String bakeAtReceipt(ServerLevel level,IBuilding hall,TileEntityRack rack,AbstractEntityCitizen actor,boolean serve){

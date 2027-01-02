@@ -1,0 +1,25 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -1350,5 +1350,23 @@
+                 || count(actor,Items.WHEAT_SEEDS)<=prior || !PickupStock.current(colony,level,actor))return;
++            int held=count(actor,Items.WHEAT_SEEDS),load=count(actor,Items.WHEAT);
++            var original=c.getJob();
++            var boundaries=nativeAreas(colony);
++            if(faces>6 || !level.isEmptyBlock(soil.above()) || !level.getBlockState(soil).is(Blocks.FARMLAND)
++                || boundaries==null || assigned(boundaries,soil) || held<=prior || held<2
++                || !paidWorkReady(level,actor,soil,false) || !hit.getBlockPos().equals(soil)
++                || hit.getDirection()!=Direction.UP || eyes.distanceToSqr(hit.getLocation())>13.0
++                || cutRole(c)!=1 && cutRole(c)!=2 || !work.getAllAssignedCitizen().contains(c))
++                throw new IllegalStateException("Unproved nearby drop");
+             interactPlot(level,actor,HutPlacement.owner(colony,level),hit,slot,"sowed a harvested seed on exposed farmland");
++            var crop=level.getBlockState(soil.above());
++            int debit=held-count(actor,Items.WHEAT_SEEDS);
++            if(debit!=(crop.is(Blocks.WHEAT)?1:0) || held-debit<prior || count(actor,Items.WHEAT)!=load
++                || debit>0 && crop.getValue(CropBlock.AGE)!=0 || c.getJob()!=original || c.getWorkBuilding()!=work)
++                throw new IllegalStateException("Nearby seed debit or duty changed");
++            ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} dropFace role={} paid={} gained={} faces={}",
++                level.getGameTime(),cutRole(c),debit,held-prior,faces);
+             return;
+         }
+     }

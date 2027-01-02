@@ -1,0 +1,50 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -900,4 +900,4 @@
+                   if(planting==null && seed>=0 && level.isEmptyBlock(ripe) && count(actor,Items.WHEAT_SEEDS)>priorSeed
+                       && count(actor,Items.WHEAT_SEEDS)>=2 && actor.getCitizenData().getJob()!=null)
+-                     spendDrop(colony,level,hall,rack,actor,plots,seed,priorSeed);
++                     spendDrop(colony,level,hall,rack,actor,plots,seed,priorSeed,ripe);
+                   if (empty != null && seed >= 0 && level.isEmptyBlock(ripe)
+@@ -1200,4 +1200,4 @@
+     private static void spendDrop(IColony colony,ServerLevel level,IBuilding hall,TileEntityRack rack,
+-                                  AbstractEntityCitizen actor,java.util.Set<Long> plots,int slot,int prior){
++                                  AbstractEntityCitizen actor,java.util.Set<Long> plots,int slot,int prior,BlockPos harvestedCrop){
+         var c=actor.getCitizenData();
+         if(!PickupStock.current(colony,level,actor) || !harvestReturnAllowed(colony,level,hall,actor)
+@@ -1303,6 +1303,37 @@
+             return;
+         }
++        // No local centre was reachable. Still on the original paid
++        // harvest stand, try one exposed neighbouring vacancy. A strict
++        // plot requires a current dry return proof from these same feet.
++        if(!TickBudget.optional() || !WorkstationWalk.activeDryFooting(level,actor)
++            || !ItemStack.isSameItemSameComponents(c.getInventory().getStackInSlot(slot),new ItemStack(Items.WHEAT_SEEDS))
++            || count(actor,Items.WHEAT_SEEDS)<=Math.max(1,prior))return;
++        var eyes=actor.getEyePosition();
++        int faces=0;
++        for(long key:plots){
++            var soil=BlockPos.of(key);
++            if(soil.above().equals(harvestedCrop))continue;
++            if(!level.isLoaded(soil) || !level.isLoaded(soil.above()) || !level.isEmptyBlock(soil.above())
++                || !level.getBlockState(soil).is(Blocks.FARMLAND) || !WorkstationWalk.entityActive(level,soil.above()))continue;
++            var middle=Vec3.atCenterOf(soil).add(0,0.4374,0);
++            if(eyes.distanceToSqr(middle)>13.0)continue;
++            if(++faces>6)return;
++            var hit=level.clip(new net.minecraft.world.level.ClipContext(eyes,middle,
++                net.minecraft.world.level.ClipContext.Block.OUTLINE,net.minecraft.world.level.ClipContext.Fluid.NONE,actor));
++            if(hit.getType()!=net.minecraft.world.phys.HitResult.Type.BLOCK || !hit.getBlockPos().equals(soil)
++                || hit.getDirection()!=Direction.UP || eyes.distanceToSqr(hit.getLocation())>13.0
++                || !verifiedVacancy(colony,level,hall,rack,actor,soil,slot)
++                || dryPlot(actor,hall,soil) && !soil.equals(strictWorkSoil(level,actor,soil))
++                || !paidWorkReady(level,actor,soil,false))continue;
++            if(c.getJob() instanceof com.minecolonies.core.colony.jobs.AbstractJobGuard
++                || count(actor,Items.WHEAT_SEEDS)<=prior || !PickupStock.current(colony,level,actor))return;
++            interactPlot(level,actor,HutPlacement.owner(colony,level),hit,slot,"sowed a harvested seed on exposed farmland");
++            return;
++        }
+     }
+ 
+     private static boolean localVacancy(IColony colony,ServerLevel level,IBuilding hall,TileEntityRack rack,
+                                         AbstractEntityCitizen actor,BlockPos soil,int slot){
