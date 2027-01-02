@@ -92,6 +92,9 @@ on:
       first_ripe_serving:
         type: boolean
         default: false
+      farmer_meal_receipt:
+        type: boolean
+        default: false
       refill_row_edge:
         type: boolean
         default: false
@@ -239,6 +242,7 @@ jobs:
       PAID_KIT_DEPARTURE: ${{ inputs.paid_kit_departure }}
       FARMER_RESIDENCE_CARE: ${{ inputs.farmer_residence_care }}
       RESIDENCE_GATE_OBSERVER: ${{ inputs.residence_gate_observer }}
+      FARMER_MEAL_RECEIPT: ${{ inputs.farmer_meal_receipt }}
       REFILL_ROW_EDGE: ${{ inputs.refill_row_edge }}
       EMPTY_FARM_QUEUE: ${{ inputs.empty_farm_queue }}
       BAKE_ON_PLOT_RETURN: ${{ inputs.bake_on_plot_return }}
@@ -371,6 +375,9 @@ jobs:
           fi
           if [ "$RESIDENCE_GATE_OBSERVER" = true ]; then
             test "$FARMER_RESIDENCE_CARE" = true
+          fi
+          if [ "$FARMER_MEAL_RECEIPT" = true ]; then
+            test "$REFILL_ROW_EDGE" = true
           fi
           if [ "$REFILL_ROW_EDGE" = true ]; then
             test "$EMPTY_FARM_QUEUE" = true
@@ -881,6 +888,11 @@ jobs:
                                                                                                                                                           if [ "$REFILL_ROW_EDGE" = true ]; then
                                                                                                                                                             git apply --recount ci/food/comparison/refill-row-edge.patch
                                                                                                                                                             git apply --recount ci/food/comparison/refill-row-edge-regression.patch
+                                                                                                                                                            if [ "$FARMER_MEAL_RECEIPT" = true ]; then
+                                                                                                                                                              git apply --recount ci/food/comparison/farmer-meal-receipt.patch
+                                                                                                                                                              git apply --recount ci/food/comparison/farmer-meal-receipt-regression.patch
+                                                                                                                                                              git apply --recount ci/food/comparison/refill-row-blockers.patch
+                                                                                                                                                            fi
                                                                                                                                                           fi
                                                                                                                                                         fi
                                                                                                                                                       fi

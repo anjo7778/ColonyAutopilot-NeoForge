@@ -1,0 +1,15 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -879,5 +879,12 @@
+             || !java.util.Set.of("GO_TO_HUT","CHECK_FOR_FOOD","SEARCH_RESTAURANT").contains(String.valueOf(state)))return;
++        // Both callers have just consumed one real loaf and checked its
++        // debit and gain. The item helper handles nutrition, but the native
++        // eating task normally records the meal separately. Record it once
++        // on this tick only. Never renew the flag on arrival or on reload.
++        if(level.getServer().isSameThread() && c.getSaturation()>=8 && !c.justAte()
++            && c.getJob() instanceof com.minecolonies.core.colony.jobs.JobFarmer
++            && lastCollector(level,hall,actor))c.setJustAte(true);
+         paidSearches.put(actor,new PaidSearch(new java.lang.ref.WeakReference<Object>(c.getJob()),
+             new java.lang.ref.WeakReference<IBuilding>(farm),new java.lang.ref.WeakReference<>(hall),level.getGameTime(),c.getSaturation()));
+     }

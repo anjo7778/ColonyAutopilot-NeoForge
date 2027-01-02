@@ -1,0 +1,51 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -883,6 +883,17 @@
+         // on this tick only. Never renew the flag on arrival or on reload.
++        double observedFood=c.getSaturation();
++        var observedJob=c.getJob();
++        boolean priorFlag=c.justAte();
++        int breadAfter=EmergencySupplies.count(hall,s->s.is(Items.BREAD));
+         if(level.getServer().isSameThread() && c.getSaturation()>=8 && !c.justAte()
+             && c.getJob() instanceof com.minecolonies.core.colony.jobs.JobFarmer
+             && lastCollector(level,hall,actor))c.setJustAte(true);
++        if(!c.justAte() || !lastCollector(level,hall,actor) || c.getSaturation()!=observedFood || observedFood<8
++            || c.isChild() || c.getJob()!=observedJob || farm!=c.getWorkBuilding()
++            || !HutRecipeProcurement.inReach(level,actor,hall.getID())
++            || breadAfter!=EmergencySupplies.count(hall,s->s.is(Items.BREAD)))
++            throw new IllegalStateException("Farmer meal flag lost its paid receipt or changed nutrition");
++        ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} nativeReceipt prior={} now={} fed={} state={}",
++            level.getGameTime(),priorFlag,c.justAte(),observedFood,state);
+         paidSearches.put(actor,new PaidSearch(new java.lang.ref.WeakReference<Object>(c.getJob()),
+             new java.lang.ref.WeakReference<IBuilding>(farm),new java.lang.ref.WeakReference<>(hall),level.getGameTime(),c.getSaturation()));
+@@ -976,4 +987,6 @@
++        if(finish)ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} flagAtDone current={} age={} delta={}",
++            level.getGameTime(),c.justAte(),age,paid.fed()-c.getSaturation());
+         if(finish)ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} paidDone age={} fed={}",level.getGameTime(),age,c.getSaturation());
+         return finish;
+     }
+diff --git a/ci/food/SyntheticFoodRecoveryGameTest.java b/ci/food/SyntheticFoodRecoveryGameTest.java
+--- a/ci/food/SyntheticFoodRecoveryGameTest.java
++++ b/ci/food/SyntheticFoodRecoveryGameTest.java
+@@ -1062,6 +1062,20 @@
+         int sampleHungry,sampleSearching,samplePlant,sampleNoGoalHungry;
++        double previousGrowerFood=-1;
++        int receiptProbes;
++        long lastGrowerGain=-10000;
+         void sampleTime(){
+             if(!done.contains("field"))return;
+             var active=fifth.getEntity().orElseThrow();
++            double mealFood=fifth.getSaturation();
++            if(previousGrowerFood>=0 && previousGrowerFood<6 && mealFood>=8)lastGrowerGain=elapsed;
++            previousGrowerFood=mealFood;
++            long sinceGain=elapsed-lastGrowerGain;
++            if(receiptProbes<96 && (sinceGain==0 || sinceGain==200 || sinceGain==600 || sinceGain==1200)
++                && active instanceof com.minecolonies.core.entity.citizen.EntityCitizen diner
++                && fifth.getJob() instanceof com.minecolonies.core.colony.jobs.JobFarmer farmer && farmer.getWorkerAI()!=null){
++                receiptProbes++;
++                LogUtils.getLogger().info("FOOD_PLAN t={} afterLoaf age={} flag={} food={} state={} worker={}",
++                    elapsed,sinceGain,fifth.justAte(),mealFood,diner.getCitizenAI().getState(),farmer.getWorkerAI().getState());
++            }
+             int bucket;
+             try{

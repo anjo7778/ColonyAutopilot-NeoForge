@@ -1,0 +1,42 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -495,3 +495,4 @@
+           +" edgeHere[refill,return,legal,hit,till,sow]="+Arrays.toString(edgeHere)
++          +" edgeStop[hint,delay,rest,budget,return,soil,reach,tool,authority,policy,stand]="+Arrays.toString(edgeStop)
+           +" rowEnd[feet,expiredBefore,expiredWalking,expiredAfter,invalidBefore,invalidWalking,invalidAfter]="+Arrays.toString(rowEnd)
+           +" bankCalls="+bankCalls+" tills="+bankTills+" cutByRole="+Arrays.toString(cutRole);
+@@ -1156,4 +1157,5 @@
+     private static final int[] edgeHere=new int[6];
++    private static final int[] edgeStop=new int[11];
+     // A successful refill may already put the worker beside a legal
+     // new bank. Reuse only the proof of return from the current stand.
+@@ -1171,16 +1173,18 @@
+         if(activeReturnReady(colony,level,hall,actor,stand))edgeHere[1]++;
+-        if(tag.contains(BANK_HINT) || tag.contains(ROW_TIME) && now-tag.getLong(ROW_TIME)<240
+-            || !level.isDay() || actor.isUsingItem() || !RecoveryWindow.awake(c,level)
+-            || !TickBudget.optional() || !activeReturnReady(colony,level,hall,actor,stand)
+-            || !plots.contains(first.asLong()) || !level.getBlockState(first).is(Blocks.FARMLAND)
+-            || !HutRecipeProcurement.inReach(level,actor,first) || !bag.getStackInSlot(hoe).is(Items.WOODEN_HOE)
+-            || !ItemStack.isSameItemSameComponents(bag.getStackInSlot(seed),new ItemStack(Items.WHEAT_SEEDS))
+-            || !colony.getPermissions().hasPermission(owner,Action.BREAK_BLOCKS)
+-            || !colony.getPermissions().hasPermission(owner,Action.PLACE_BLOCKS)
+-            || !edgeReady(colony,level,hall,rack,actor))return;
++        int why=tag.contains(BANK_HINT)?0:tag.contains(ROW_TIME) && now-tag.getLong(ROW_TIME)<240?1:
++            !level.isDay() || actor.isUsingItem() || !RecoveryWindow.awake(c,level)?2:
++            !TickBudget.optional()?3:!activeReturnReady(colony,level,hall,actor,stand)?4:
++            !plots.contains(first.asLong()) || !level.getBlockState(first).is(Blocks.FARMLAND)?5:
++            !HutRecipeProcurement.inReach(level,actor,first)?6:!bag.getStackInSlot(hoe).is(Items.WOODEN_HOE)
++            || !ItemStack.isSameItemSameComponents(bag.getStackInSlot(seed),new ItemStack(Items.WHEAT_SEEDS))?7:
++            !colony.getPermissions().hasPermission(owner,Action.BREAK_BLOCKS)
++            || !colony.getPermissions().hasPermission(owner,Action.PLACE_BLOCKS)?8:
++            !edgeReady(colony,level,hall,rack,actor)?9:-1;
++        if(why>=0){edgeStop[why]++;return;}
+         var areas=nativeAreas(colony);
+         if(areas==null || assigned(areas,first) || assigned(areas,stand)
+             || !allowed(colony,level,stand) || !allowed(colony,level,stand.below())
+             || ProviderMilitary.changeHold(c,MilitaryApi.CitizenOperation.ECONOMIC_WORK,null,stand)!=null
+-            || !Arrays.equals(rack.getPersistentData().getLongArray(PLOTS),plots.stream().mapToLong(Long::longValue).toArray()))return;
++            || !Arrays.equals(rack.getPersistentData().getLongArray(PLOTS),plots.stream().mapToLong(Long::longValue).toArray())){edgeStop[10]++;return;}
+         edgeHere[2]++;
+         for(var side:Direction.Plane.HORIZONTAL){
