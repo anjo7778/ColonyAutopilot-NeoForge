@@ -1,0 +1,43 @@
+diff --git a/ci/food/SyntheticFoodRecoveryGameTest.java b/ci/food/SyntheticFoodRecoveryGameTest.java
+--- a/ci/food/SyntheticFoodRecoveryGameTest.java
++++ b/ci/food/SyntheticFoodRecoveryGameTest.java
+@@ -1100,5 +1100,40 @@
+             sampleHungry=sampleSearching=samplePlant=sampleNoGoalHungry=0;
+         }
++        // Synthetic roster order throughout. These are 20-tick observations
++        // of physical Hall inventory, not claims or authority to eat.
++        final int[] low=new int[5],emptyHall=new int[5],millable=new int[5],loafSeen=new int[5],sickLow=new int[5];
++        int peakLoaves,peakWheat,lowSamples,aloneSamples;
++        void shortfall(){
++            int loaves=count(rack.getInventory(),Items.BREAD),raw=count(rack.getInventory(),Items.WHEAT);
++            peakLoaves=Math.max(peakLoaves,loaves);
++            peakWheat=Math.max(peakWheat,raw);
++            int under=0;
++            for(int i=0;i<5;i++){
++                var c=residents.get(i);
++                if(c.getSaturation()>=6)continue;
++                under++;
++                low[i]++;
++                if(c.getCitizenDiseaseHandler().isSick())sickLow[i]++;
++                if(loaves>0)loafSeen[i]++;
++                else if(raw>=3)millable[i]++;
++                else emptyHall[i]++;
++            }
++            if(under>0)lowSamples++;
++            if(under==1)aloneSamples++;
++            if(elapsed%DAY!=0)return;
++            for(int i=0;i<5;i++)require(low[i]==emptyHall[i]+millable[i]+loafSeen[i] && sickLow[i]<=low[i],
++                "Hall shortage sampling imbalance");
++            require(lowSamples+allFed+(under==0?1:0)==intervals+1,"Missing Hall interval");
++            LogUtils.getLogger().info("FOOD_PLAN t={} shortfall low={} noBatch={} rawOnly={} breadSeen={} sickLow={} peakBread={} peakRaw={} anyLow={} oneLow={}",
++                elapsed,Arrays.toString(low),Arrays.toString(emptyHall),Arrays.toString(millable),Arrays.toString(loafSeen),
++                Arrays.toString(sickLow),peakLoaves,peakWheat,lowSamples,aloneSamples);
++            for(int[] values:new int[][]{low,emptyHall,millable,loafSeen,sickLow})Arrays.fill(values,0);
++            peakLoaves=peakWheat=lowSamples=aloneSamples=0;
++        }
+         void foodBalance(){
+             require(!child && residents.size()==5,"Unexpected food balance roster");
+             sampleTime();
++            shortfall();
+             boolean fed=true;
+             for(int i=0;i<5;i++){

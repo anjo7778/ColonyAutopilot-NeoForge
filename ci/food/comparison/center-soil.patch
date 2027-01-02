@@ -1,0 +1,21 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -1521,9 +1521,21 @@
+         if(eyes.distanceToSqr(point)>13.0)return null;
+         var hit=level.clip(new net.minecraft.world.level.ClipContext(eyes,point,
+             net.minecraft.world.level.ClipContext.Block.OUTLINE,net.minecraft.world.level.ClipContext.Fluid.NONE,actor));
++        // A mature neighbour can screen the nearest edge and still leave
++        // the top centre in sight. Test that point before giving up. This
++        // is another ray, never another use after a failed interaction.
++        if(hit.getType()!=net.minecraft.world.phys.HitResult.Type.BLOCK || !hit.getBlockPos().equals(soil)
++            || hit.getDirection()!=Direction.UP || eyes.distanceToSqr(hit.getLocation())>13.0){
++            var middle=Vec3.atCenterOf(soil).add(0,0.4374,0);
++            if(eyes.distanceToSqr(middle)>13.0)return null;
++            hit=level.clip(new net.minecraft.world.level.ClipContext(eyes,middle,
++                net.minecraft.world.level.ClipContext.Block.OUTLINE,net.minecraft.world.level.ClipContext.Fluid.NONE,actor));
++        }
+         if(hit.getType()!=net.minecraft.world.phys.HitResult.Type.BLOCK || !hit.getBlockPos().equals(soil)
+             || hit.getDirection()!=Direction.UP || eyes.distanceToSqr(hit.getLocation())>13.0
+             || !paidWorkReady(level,actor,soil,false) || count(actor,Items.WHEAT_SEEDS)<=Math.max(1,priorSeed))return null;
+         for(int slot=0;slot<c.getInventory().getSlots();slot++){

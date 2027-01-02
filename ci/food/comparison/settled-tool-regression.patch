@@ -1,0 +1,26 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -877,4 +877,22 @@
+             throw new IllegalStateException("Unpaid or stale Farmer search completion");
++        if(finish && !ripeFieldMealAtFarm(level,c,farm)){
++            var tools=c.getInventory();
++            var match=new com.minecolonies.api.colony.requestsystem.requestable.Tool(
++                com.minecolonies.api.equipment.ModEquipmentTypes.hoe.get(),0,farm.getMaxEquipmentLevel());
++            int best=0;
++            for(int i=0;i<tools.getSlots();i++){
++                var s=tools.getStackInSlot(i);
++                if(!s.isEmpty() && match.matches(s) && ToolProgression.allows(colony,s)){
++                    if(!s.isDamageableItem())throw new IllegalStateException("Durable tool rejected by meal check");
++                    best=Math.max(best,s.getMaxDamage()-s.getDamageValue());
++                }
++            }
++            if(best<1 || best>2 || !farm.getOpenRequestsOfType(c.getId(),com.google.common.reflect.TypeToken.of(
++                com.minecolonies.api.colony.requestsystem.requestable.Tool.class)).isEmpty() || c.getSaturation()>paid.fed()
++                || !paidSearches.isEmpty() && paidSearches.containsKey(actor))
++                throw new IllegalStateException("Invalid worn tool or meal receipt");
++            ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} wornDone age={} life={} food={}",level.getGameTime(),age,best,c.getSaturation());
++        }
+         if(finish)ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} paidDone age={} fed={}",level.getGameTime(),age,c.getSaturation());
+         return finish;
+     }

@@ -1,0 +1,48 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -471,4 +471,5 @@
+    private static int freshCuts,faceCalls,faceSeeds;
++   private static int centreRays,centreUses,centrePaid,centreVisits;
+    private static int stepEligible,stepStart,stepCut,stepPaid;
+    private record SowVisit(BlockPos crop,long tick){}
+@@ -506,4 +507,5 @@
+           +" freshCuts="+freshCuts+" faceCalls="+faceCalls+" faceSeeds="+faceSeeds
++          +" centreRays="+centreRays+" centreUses="+centreUses+" centrePaid="+centrePaid+" centreVisits="+centreVisits
+           +" stepEligible="+stepEligible+" stepStart="+stepStart+" stepCut="+stepCut+" stepPaid="+stepPaid
+           +" freeNear="+freeNear+" farmerNear="+farmerNear+" otherNear="+otherNear;
+@@ -1524,5 +1526,6 @@
+         // the top centre in sight. Test that point before giving up. This
+         // is another ray, never another use after a failed interaction.
++        boolean retryCentre=false;
+         if(hit.getType()!=net.minecraft.world.phys.HitResult.Type.BLOCK || !hit.getBlockPos().equals(soil)
+             || hit.getDirection()!=Direction.UP || eyes.distanceToSqr(hit.getLocation())>13.0){
+@@ -1530,4 +1533,6 @@
+             if(eyes.distanceToSqr(middle)>13.0)return null;
++            centreRays++;
++            retryCentre=true;
+             hit=level.clip(new net.minecraft.world.level.ClipContext(eyes,middle,
+                 net.minecraft.world.level.ClipContext.Block.OUTLINE,net.minecraft.world.level.ClipContext.Fluid.NONE,actor));
+@@ -1547,5 +1552,20 @@
+                     throw new IllegalStateException("Replant lost physical access");
+                 faceCalls++;
++                if(retryCentre){
++                    centreUses++;
++                    int before=count(actor,Items.WHEAT_SEEDS);
++                    var areasNow=nativeAreas(colony);
++                    if(areasNow==null || assigned(areasNow,soil) || hit.getType()!=net.minecraft.world.phys.HitResult.Type.BLOCK
++                        || before<=priorSeed || centreUses>centreRays || !level.getBlockState(soil).is(Blocks.FARMLAND))
++                        throw new IllegalStateException("Unverified top centre");
++                    var result=interactPlot(level,actor,owner,hit,slot,"replanted exposed founding plot");
++                    boolean paid=level.getBlockState(soil.above()).is(Blocks.WHEAT);
++                    if(before-count(actor,Items.WHEAT_SEEDS)!=(paid?1:0))throw new IllegalStateException("Centre seed balance");
++                    if(paid){
++                        centrePaid++;
++                        var trace=sowVisits.get(actor);
++                        if(trace!=null && trace.crop().equals(soil.above()) && level.getGameTime()-trace.tick()<=16)centreVisits++;
++                    }
++                    return result;
++                }
+                 return interactPlot(level,actor,owner,hit,slot,"replanted exposed founding plot");
+             }
+         }

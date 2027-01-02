@@ -1,0 +1,30 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -559,4 +559,12 @@
+     private static boolean ripeFieldMealAtFarm(ServerLevel level,ICitizenData c,BuildingFarmer farm){
++        return ripeFieldWithTool(level,c,farm,false);
++    }
++
++    // Offering an extra meal needs a full bread batch. Completing a
++    // search for an already paid loaf only needs a usable native hoe.
++    // No other tool is promised, transferred or credited to the Farmer.
++    private static boolean ripeFieldWithTool(ServerLevel level,ICitizenData c,BuildingFarmer farm,boolean paidSearch){
+         if(!farm.getAllAssignedCitizen().contains(c)
+             || !farm.getOpenRequestsOfType(c.getId(),com.google.common.reflect.TypeToken.of(
+                 com.minecolonies.api.colony.requestsystem.requestable.Tool.class)).isEmpty())return false;
+@@ -566,5 +574,5 @@
+             .noneMatch(s->!s.isEmpty() && tool.matches(s) && ToolProgression.allows(c.getColony(),s)
+-                && (!s.isDamageableItem() || s.getMaxDamage()-s.getDamageValue()>=3)))return false;
++                && (!s.isDamageableItem() || s.getMaxDamage()-s.getDamageValue()>=(paidSearch?1:3))))return false;
+         var fields=FoodCommissioning.configuredFields(level,farm);
+         if(fields.size()!=1)return false;
+@@ -862,6 +870,6 @@
+             && ProviderMilitary.changeHold(c,MilitaryApi.CitizenOperation.ECONOMIC_WORK,null,hall.getID())==null
+-            && ripeFieldMealAtFarm(level,c,farm);
++            && ripeFieldWithTool(level,c,farm,true);
+         if(finish && (age<0 || age>300 || c.getSaturation()<8 || paidSearches.containsKey(actor)
+             || c.getJob()!=paid.job().get() || c.getWorkBuilding()!=farm || restaurant!=null
+-            || !PickupStock.current(colony,level,actor) || !ripeFieldMealAtFarm(level,c,farm)))
++            || !PickupStock.current(colony,level,actor) || !ripeFieldWithTool(level,c,farm,true)))
+             throw new IllegalStateException("Unpaid or stale Farmer search completion");
