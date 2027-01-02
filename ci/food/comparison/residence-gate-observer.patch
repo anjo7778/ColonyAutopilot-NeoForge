@@ -1,0 +1,58 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java b/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java
+@@ -160,6 +160,10 @@
+    public static IState goToWorkHut(EntityCitizen patient) {
+       EarlyCitizenCare.Context context = context(patient);
++      if(patient.getCitizenData()!=null && patient.getCitizenData().getJob() instanceof JobFarmer
++         && patient.level() instanceof ServerLevel server && server.getGameTime()>=nextFarmerCheck && careChecks++<48){
++         nextFarmerCheck=server.getGameTime()+400;
++         careAudit(patient,server,context);
++      }
+ 
+ 
+       if (context == null) {
+@@ -436,6 +441,45 @@
+          return false;
+       }
+    }
+ 
++   // Single-case observation only. No treatment callback, path or item writes.
++   private static int careChecks;
++   private static long nextFarmerCheck;
++   private static void careAudit(EntityCitizen patient,ServerLevel level,Context selected){
++      var person=patient.getCitizenData();
++      var colony=person.getColony();
++      var home=person.getHomeBuilding();
++      var living=home==null?null:home.getModule(LivingBuildingModule.class);
++      var base=context(patient,true);
++      ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} careGate workContext={} covered={} homeChosen={} living={} residents={} accessible={} homeAllowed={} native={} visit={} inReach={} distance={}",
++         level.getGameTime(),base!=null,coveredResident(colony,level,person),selected!=null && selected.hut()==home,
++         living==null?"none":living.getHiringMode(),living==null?0:living.getAssignedCitizen().size(),
++         home!=null && PickupStock.accessible(colony,level,home,home.getID()),
++         home!=null && allowed(colony,level,home.getID()),patient.getCitizenAI().getState(),VISITS.containsKey(patient),
++         home!=null && HutRecipeProcurement.inReach(level,patient,home.getID()),home==null?-1:patient.blockPosition().distManhattan(home.getID()));
++      if(base==null || home==null || !level.isLoaded(home.getID()))return;
++      var resident=new Context(level,colony,person,home,base.job(),base.disease(),base.cures(),base.cargo());
++      var active=requests(base);
++      var farmStock=racks(base);
++      var personal=racks(resident);
++      if(active==null || farmStock==null || personal==null){
++         ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} careMissing requests={} farm={} personal={}",level.getGameTime(),
++            active==null,farmStock==null,personal==null);
++         return;
++      }
++      for(var cure:base.cures()){
++         var item=cure.getItemStack().copyWithCount(1);
++         ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} careBill type={} held={} farmFree={} workClaim={} ownOrder={} homeFree={} homeClaim={} minimum={} racks={}",
++            level.getGameTime(),item.getItem(),has(base,cure),freeStock(base,farmStock,item,active),competing(base,item,active),
++            active.stream().anyMatch(req->!settled(req) && owned(base,req,item)),
++            freeStock(resident,personal,item,active),competing(resident,item,active),
++            home.getModules(com.minecolonies.core.colony.buildings.modules.MinimumStockModule.class)
++               .stream().anyMatch(floor->floor.isStocked(item)),personal.size());
++      }
++   }
++
+    private static EarlyCitizenCare.Context context(EntityCitizen patient) {
+       var work=context(patient,true);
+       if(work==null || !(work.job() instanceof JobFarmer) || !(work.hut() instanceof BuildingFarmer)

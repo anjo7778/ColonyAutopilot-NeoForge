@@ -29,6 +29,9 @@ on:
       farmer_residence_care:
         type: boolean
         default: false
+      residence_gate_observer:
+        type: boolean
+        default: false
       population:
         type: string
         required: true
@@ -49,6 +52,7 @@ jobs:
       ACTIVE_DINING: ${{ inputs.active_dining }}
       PAID_KIT_DEPARTURE: ${{ inputs.paid_kit_departure }}
       FARMER_RESIDENCE_CARE: ${{ inputs.farmer_residence_care }}
+      RESIDENCE_GATE_OBSERVER: ${{ inputs.residence_gate_observer }}
       COMPARISON: ${{ inputs.comparison }}
       FOUNDING_CARGO_AUDIT: ${{ inputs.founding_cargo_audit }}
       SAME_VISIT_REMEDIES: ${{ inputs.same_visit_remedies }}
@@ -116,6 +120,9 @@ jobs:
           fi
           if [ "$FARMER_RESIDENCE_CARE" = true ]; then
             test "$PAID_KIT_DEPARTURE" = true
+          fi
+          if [ "$RESIDENCE_GATE_OBSERVER" = true ]; then
+            test "$FARMER_RESIDENCE_CARE" = true
           fi
           case "$COMPARISON" in
             base) ;;
@@ -215,6 +222,9 @@ jobs:
                             if [ "$FARMER_RESIDENCE_CARE" = true ]; then
                               git apply --recount ci/food/comparison/farmer-residence-care.patch
                               git apply --recount ci/food/comparison/farmer-residence-care-regression.patch
+                              if [ "$RESIDENCE_GATE_OBSERVER" = true ]; then
+                                git apply --recount ci/food/comparison/residence-gate-observer.patch
+                              fi
                             fi
                           fi
                         fi
