@@ -1,0 +1,63 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -471,5 +471,9 @@
+           +" unloaded,native,lost,empty,wheat,other,natural,blocked="+Arrays.toString(cells)
++          +" rowEmpty="+Arrays.toString(rowEmpty)+" rowHoe="+Arrays.toString(rowHoe)
++          +" rowReview="+Arrays.toString(rowReview)+" rowScout="+rowScout+" rowChoice="+rowChoice+" rowTill="+rowTill
+           +" bankCalls="+bankCalls+" tills="+bankTills+" cutByRole="+Arrays.toString(cutRole);
+    }
++   private static final int[] rowEmpty=new int[5],rowHoe=new int[5],rowReview=new int[5];
++   private static int rowScout,rowChoice,rowTill;
+    private static int bankCalls,bankTills;
+@@ -860,4 +864,7 @@
+                if (empty != null) {
++                  int candidateRole=cutRole(actor.getCitizenData());
++                  rowEmpty[candidateRole]++;
++                  if(hoe>=0)rowHoe[candidateRole]++;
+                   // Otherwise even one distant vacancy can keep the area
+                   // permanently below the existing shortage target. No crop
+@@ -865,4 +872,7 @@
+                         && plots.size()<plotLimit(colony,level,hall)){
++                     if(ripe!=null || grain!=0 || HutRecipeProcurement.inReach(level,actor,empty))
++                        throw new IllegalStateException("Row work took precedence over harvest, return or local refill");
++                     rowReview[candidateRole]++;
+                      var added=extendRow(colony,level,hall,rack,actor,owner,plots,allowed,empty,seed,hoe);
+                      if(added!=null)return added;
+@@ -909,6 +919,24 @@
+             return gather(level, hall, actor, owner, stand);
+          }
+ 
++         boolean edge=actor.getPersistentData().getCompound(BANK_HINT).contains("edgeStart");
++         var heldTool=actor.getCitizenData().getInventory().getStackInSlot(hoe);
++         int wear=heldTool.getDamageValue(),stock=count(actor,Items.WHEAT_SEEDS);
++         if(edge){
++            var areas=nativeAreas(colony);
++            if(areas==null || assigned(areas,best) || plots.contains(best.asLong()) || plots.size()>=plotLimit(colony,level,hall)
++                || cutRole(actor.getCitizenData())>1 || !edgeReady(colony,level,hall,rack,actor)
++                || !heldTool.is(Items.WOODEN_HOE) || !irrigated(level,best) || !allowed(colony,level,best)
++                || !allowed(colony,level,best.above()) || !activeReturnReady(colony,level,hall,actor,stand)
++                || !HutRecipeProcurement.inReach(level,actor,best))
++                throw new IllegalStateException("Unverified row, tool, worker or return");
++         }
+          String result = use(level, actor, owner, best, hoe, "tilled a founding wheat plot");
+          if (level.getBlockState(best).is(Blocks.FARMLAND)) {
++            if(edge){
++               var after=actor.getCitizenData().getInventory().getStackInSlot(hoe);
++               if(!after.is(Items.WOODEN_HOE) || after.getDamageValue()!=wear+1 || count(actor,Items.WHEAT_SEEDS)!=stock
++                   || count(actor,Items.WHEAT)!=0 || ++rowTill>rowChoice)
++                   throw new IllegalStateException("Unexpected row payment");
++            }
+             if(irrigated(level,best))rack.getPersistentData().remove(REJECTED_BANKS);
+             bankTills++;
+@@ -1028,4 +1056,5 @@
+             saved.putLong(ROW_TIME,now);
++            rowScout++;
+             var water=FoundingFieldSite.hydrationProbe(level);
+             BlockPos best=null;
+@@ -1044,4 +1073,7 @@
+             if(best==null)return null;
++            if(best.distSqr(empty)>8 || best.getY()!=empty.getY() || ++rowChoice>rowScout)
++                throw new IllegalStateException("Unbounded row search");
+             var hint=new CompoundTag();
+             hint.putInt("colony",colony.getID());hint.putLong("hall",hall.getID().asLong());

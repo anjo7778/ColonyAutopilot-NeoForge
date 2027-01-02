@@ -1,0 +1,129 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -848,5 +848,17 @@
+                if (empty != null) {
++                  // Otherwise even one distant vacancy can keep the area
++                  // permanently below the existing shortage target. No crop
++                  // is ripe here and no grain is waiting for its return.
++                  if(hoe>=0 && seed>=0 && plots.size()<=96 && 4*vacant<=plots.size()
++                        && !HutRecipeProcurement.inReach(level,actor,empty)
++                        && plots.size()<plotLimit(colony,level,hall)){
++                     var added=extendRow(colony,level,hall,rack,actor,owner,plots,allowed,empty,seed,hoe);
++                     if(added!=null)return added;
++                  }
+                   var result=use(level, actor, owner, empty, seed, "planted wheat at the founding plot");
+                   if(level.getBlockState(empty.above()).is(Blocks.WHEAT))refilled++;
+                   return result;
+@@ -934,4 +946,87 @@
+     private static final String LOCAL_CURSOR="colonyautopilot:local_grain_cursor";
+ 
++    private static final String ROW_TIME="colonyautopilot:last_grain_edge";
++
++    private static boolean rowWorker(AbstractEntityCitizen actor,IColony colony,ServerLevel level){
++        var c=actor.getCitizenData();
++        if(c==null || c.isChild() || c.isWorking() || c.getCitizenDiseaseHandler().isSick()
++            || c.getInventory().getSlots()>128 || FoundingFood.hasSupplyErrand(actor,level.getGameTime())
++            || actor.getPersistentData().contains(HARVEST) || CitizenWoodConversion.carrying(actor)
++            || CarpenterPrerequisite.carrying(actor) || FoundingTimber.dryCargoReturnPending(actor))return false;
++        if(c.getJob()==null && c.getWorkBuilding()==null)return true;
++        if(!(c.getJob() instanceof com.minecolonies.core.colony.jobs.JobBuilder)
++            || !(c.getWorkBuilding() instanceof com.minecolonies.core.colony.buildings.workerbuildings.BuildingBuilder hut)
++            || hut.getManualMode() || hut.hasWorkOrder() || hut.getColony()!=colony
++            || hut.isDeconstructed() || hut.getBuildingLevel()<1 || !level.isLoaded(hut.getID())
++            || colony.getServerBuildingManager().getBuilding(hut.getID())!=hut || !hut.getAllAssignedCitizen().contains(c)
++            || DashboardSiteSettings.protectedBuilding(colony,hut.getID()))return false;
++        var seat=hut.getModule(com.minecolonies.core.colony.buildings.modules.WorkerBuildingModule.class);
++        return seat!=null && seat.getAssignedCitizen().contains(c)
++            && seat.getHiringMode()!=com.minecolonies.api.colony.buildings.HiringMode.MANUAL
++            && seat.getHiringMode()!=com.minecolonies.api.colony.buildings.HiringMode.LOCKED;
++    }
++
++    private static boolean edgeReady(IColony colony,ServerLevel level,IBuilding hall,TileEntityRack rack,
++                                     AbstractEntityCitizen actor){
++        if(!level.getServer().isSameThread() || !PickupStock.current(colony,level,actor)
++            || !AutopilotConfig.masterOn() || !AutopilotConfig.productionPlanning(colony)
++            || !HutRecipeProcurement.withoutWarehouse(colony) || !rowWorker(actor,colony,level)
++            || !harvestReturnAllowed(colony,level,hall,actor) || !WorkstationWalk.activeDryFooting(level,actor)
++            || level.getBlockEntity(hall.getID())!=rack || !PickupStock.accessible(colony,level,hall,hall.getID())
++            || count(actor,Items.WHEAT)!=0 || count(actor,Items.WHEAT_SEEDS)<8
++            || HutPlacement.owner(colony,level).isCreative() || HutPlacement.owner(colony,level).isSpectator())return false;
++        var people=colony.getCitizenManager().getCitizens();
++        if(people.size()>512 || people.stream().filter(c->!c.isChild() && c.getSaturation()<6).limit(2).count()<2)return false;
++        if(actor.getCitizenData().getJob()!=null && people.stream().anyMatch(c->!c.isChild()
++            && (c.getJob()==null || c.getWorkBuilding()==null)))return false;
++        var bag=actor.getCitizenData().getInventory();
++        ItemStack tool=ItemStack.EMPTY;
++        for(int i=0;i<bag.getSlots();i++){
++            var stack=bag.getStackInSlot(i);
++            if(stack.is(ItemTags.HOES)){
++                if(!tool.isEmpty())return false;
++                tool=stack;
++            }
++            if(stack.is(Items.WHEAT_SEEDS) && !SupplyAcquisitions.plain(stack))return false;
++        }
++        if(!tool.is(Items.WOODEN_HOE) || !tool.isDamageableItem() || tool.getMaxDamage()-tool.getDamageValue()<=8)return false;
++        var type=tool.copy();
++        type.setDamageValue(0);
++        if(!SupplyAcquisitions.plain(type))return false;
++        for(var item:List.of(Items.WHEAT_SEEDS,Items.WOODEN_HOE)){
++            var view=PickupStock.inspect(colony,level,hall,rack,new ItemStack(item));
++            if(!view.complete() || view.request() || view.reserved()!=0 || view.transit()!=0 || view.minimum())return false;
++        }
++        return true;
++    }
++
++    private static String extendRow(IColony colony,ServerLevel level,IBuilding hall,TileEntityRack rack,
++            AbstractEntityCitizen actor,FakePlayer owner,java.util.Set<Long> plots,Predicate<BlockPos> allowed,
++            BlockPos empty,int seed,int hoe){
++        var saved=actor.getPersistentData();
++        if(!saved.contains(BANK_HINT)){
++            long now=level.getGameTime(),since=now-saved.getLong(ROW_TIME);
++            if(saved.contains(ROW_TIME) && since>=0 && since<240 || !TickBudget.optional()
++                || !SupplyAcquisitions.plain(actor.getCitizenData().getInventory().getStackInSlot(seed))
++                || !edgeReady(colony,level,hall,rack,actor))return null;
++            saved.putLong(ROW_TIME,now);
++            var water=FoundingFieldSite.hydrationProbe(level);
++            BlockPos best=null;
++            double cost=Double.MAX_VALUE;
++            for(int dx=-2;dx<=2;dx++)for(int dz=-2;dz<=2;dz++){
++                var at=empty.offset(dx,0,dz);
++                double next=actor.distanceToSqr(Vec3.atCenterOf(at));
++                if(next>=cost || plots.contains(at.asLong()) || !level.isLoaded(at) || !level.isLoaded(at.above())
++                    || !level.isEmptyBlock(at.above()) || deferred(level,actor,at)
++                    || !bankSoil(level,hall,at,plots,allowed,water)
++                    || ProviderMilitary.changeHold(actor.getCitizenData(),MilitaryApi.CitizenOperation.ECONOMIC_WORK,null,at)!=null)continue;
++                best=at;cost=next;
++            }
++            if(best==null)return null;
++            var hint=new CompoundTag();
++            hint.putInt("colony",colony.getID());hint.putLong("hall",hall.getID().asLong());
++            hint.putLong("soil",best.asLong());hint.putLong("edgeStart",now);saved.put(BANK_HINT,hint);
++        }else if(!saved.getCompound(BANK_HINT).contains("edgeStart"))return null;
++        var choice=bank(colony,level,hall,rack,actor,plots,allowed);
++        return choice==null?null:workBank(colony,level,hall,rack,actor,owner,plots,choice,hoe,false);
++    }
++
+     // Vanilla planted wheat can grow slowly on unhydrated farmland. Try only
+     // near the Hall after repeated route failures, using the same paid actions.
+     private static boolean localFood(IColony colony,IBuilding hall,int plots,int rejected){
+@@ -974,4 +1065,12 @@
+             soil=BlockPos.of(hint.getLong("soil"));
++            if(hint.contains("edgeStart")){
++                long since=level.getGameTime()-hint.getLong("edgeStart");
++                if(since<0 || since>600 || !edgeReady(colony,level,hall,rack,actor) || !level.isLoaded(soil.above())
++                    || !level.isEmptyBlock(soil.above()) || deferred(level,actor,soil)
++                    || ProviderMilitary.changeHold(actor.getCitizenData(),MilitaryApi.CitizenOperation.ECONOMIC_WORK,null,soil)!=null){
++                    clearHint(actor);return null;
++                }
++            }
+             boolean localHint=hint.getBoolean("local");
+             if(!bankSoil(level,hall,soil,plots,allowed,p->hydrated.test(p) ||
+@@ -1392,4 +1491,8 @@
+             CompoundTag hint = actor.getPersistentData().getCompound("colonyautopilot:founding_bank_hint");
++            if(hint.contains("edgeStart") && (level.getGameTime()<hint.getLong("edgeStart")
++                || level.getGameTime()-hint.getLong("edgeStart")>600 || !rowWorker(actor,colony,level)
++                || !PickupStock.current(colony,level,actor)
++                || ProviderMilitary.changeHold(person,MilitaryApi.CitizenOperation.ECONOMIC_WORK,null,soil)!=null))return false;
+             return journey.exact()
+                && journey.target().equals(soil.above())

@@ -92,6 +92,9 @@ on:
       first_ripe_serving:
         type: boolean
         default: false
+      extend_row:
+        type: boolean
+        default: false
       sowing_approach:
         type: boolean
         default: false
@@ -140,6 +143,7 @@ jobs:
       PAID_KIT_DEPARTURE: ${{ inputs.paid_kit_departure }}
       FARMER_RESIDENCE_CARE: ${{ inputs.farmer_residence_care }}
       RESIDENCE_GATE_OBSERVER: ${{ inputs.residence_gate_observer }}
+      EXTEND_ROW: ${{ inputs.extend_row }}
       SOWING_APPROACH: ${{ inputs.sowing_approach }}
       EMPLOYED_REPLANT: ${{ inputs.employed_replant }}
       SINGLE_DINER_AND_SOW: ${{ inputs.single_diner_and_sow }}
@@ -239,6 +243,9 @@ jobs:
           fi
           if [ "$RESIDENCE_GATE_OBSERVER" = true ]; then
             test "$FARMER_RESIDENCE_CARE" = true
+          fi
+          if [ "$EXTEND_ROW" = true ]; then
+            test "$SOWING_APPROACH" = true
           fi
           if [ "$SOWING_APPROACH" = true ]; then
             test "$EMPLOYED_REPLANT" = true
@@ -521,6 +528,10 @@ jobs:
                                                                                         if [ "$SOWING_APPROACH" = true ]; then
                                                                                           git apply --recount ci/food/comparison/sowing-approach.patch
                                                                                           git apply --recount ci/food/comparison/sowing-approach-regression.patch
+                                                                                          if [ "$EXTEND_ROW" = true ]; then
+                                                                                            git apply --recount ci/food/comparison/extend-row.patch
+                                                                                            git apply --recount ci/food/comparison/extend-row-regression.patch
+                                                                                          fi
                                                                                         fi
                                                                                       fi
                                                                                     fi
