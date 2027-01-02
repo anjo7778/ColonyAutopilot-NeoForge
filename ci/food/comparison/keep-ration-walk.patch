@@ -1,0 +1,32 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -264,5 +264,17 @@
+     static void receivedLoaf(TileEntityRack rack,AbstractEntityCitizen actor){
+-        rack.getPersistentData().remove(OFFERED);
++        // The offer belongs to the walker. A different resident can eat a
++        // spare loaf without releasing the one still needed for that walk.
++        // Keep the original timestamp and never open another offer here.
++        boolean keep=false;
++        if(rack.getPersistentData().contains(OFFERED) && actor.level() instanceof ServerLevel level
++            && level.getServer().isSameThread() && rack.getLevel()==level){
++            var colony=actor.getCitizenData().getColony();
++            var hall=colony==null?null:colony.getServerBuildingManager().getTownHall();
++            keep=hall!=null && hall.getID().equals(rack.getBlockPos()) && level.isLoaded(hall.getID())
++                && level.getBlockEntity(hall.getID())==rack && offered(level,hall)
++                && anotherRationWalk(colony,level,hall,actor);
++        }
++        if(!keep)rack.getPersistentData().remove(OFFERED);
+         rack.getPersistentData().putInt(LAST_DINER,actor.getCitizenData().getId());
+         rack.setChanged();
+     }
+@@ -286,6 +298,10 @@
+         if(hall.getBuildingLevel()<1 || !level.isLoaded(hall.getID()) || !offered(level,hall)
+                 || EmergencySupplies.count(hall,s->s.is(Items.BREAD))!=1)return false;
++        return anotherRationWalk(colony,level,hall,actor);
++    }
++
++    private static boolean anotherRationWalk(IColony colony,ServerLevel level,IBuilding hall,AbstractEntityCitizen actor){
+         long now=level.getGameTime();
+         return colony.getCitizenManager().getCitizens().stream().limit(512)
+             .flatMap(c->c.getEntity().stream()).filter(e->e!=actor)

@@ -1,0 +1,70 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -254,4 +254,10 @@
+                         source.getPersistentData().putLong(OFFERED,now);
+                         source.setChanged();
++                        int role=queueRole(person);
++                        if(role!=0 && walkTrace++<240){
++                            ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} rationStart role={} food={} bread={} distance={} limit={}",now,
++                                role,person.getCitizenData().getSaturation(),EmergencySupplies.count(hall,s->s.is(Items.BREAD)),
++                                person.blockPosition().distManhattan(hall.getID()),trip.expires-now);
++                        }
+                     }
+                     return "walking for an unreserved Town Hall loaf";
+@@ -266,4 +272,11 @@
+         return data.contains(OFFERED) && age>=0 && age<2400;
+     }
++    private static int walkTrace;
++    private static int queueRole(AbstractEntityCitizen actor){
++        var job=actor.getCitizenData().getJob();
++        if(job instanceof com.minecolonies.core.colony.jobs.JobDeliveryman)return 1;
++        if(job instanceof com.minecolonies.core.colony.jobs.JobResearch)return 2;
++        return 0;
++    }
+     static void receivedLoaf(TileEntityRack rack,AbstractEntityCitizen actor){
++        long stamp=rack.getPersistentData().getLong(OFFERED);
+         // The offer belongs to the walker. A different resident can eat a
+@@ -281,4 +294,18 @@
+         if(!keep)rack.getPersistentData().remove(OFFERED);
++        if(keep){
++            var world=(ServerLevel)actor.level();
++            long now=world.getGameTime();
++            var group=actor.getCitizenData().getColony();
++            var home=group.getServerBuildingManager().getTownHall();
++            if(now<stamp || now-stamp>=2400 || !rack.getPersistentData().contains(OFFERED)
++                || stamp!=rack.getPersistentData().getLong(OFFERED) || !reserveMealDue(group,world,home)
++                || group.getCitizenManager().getCitizens().stream().noneMatch(c->c.getEntity().filter(e->e!=actor
++                    && e.goalSelector.getAvailableGoals().stream().anyMatch(g->g.getGoal() instanceof ForageTrip trip
++                        && trip.reserveWork==c.getWorkBuilding() && trip.reserveWork!=null && trip.mealTrip
++                        && home.getID().equals(trip.bush) && now<=trip.expires)).isPresent()))
++                throw new IllegalStateException("Stale or extended ration claim");
++            ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} rationKept age={} bread={}",now,now-stamp,
++                EmergencySupplies.count(home,s->s.is(Items.BREAD)));
++        }
+         rack.getPersistentData().putInt(LAST_DINER,actor.getCitizenData().getId());
+         rack.setChanged();
+@@ -581,4 +608,24 @@
+     private static String takeRation(IColony colony,ServerLevel level,IBuilding hall,AbstractEntityCitizen actor){
+         if(!reserveDiner(colony,level,hall,actor))return null;
++        int role=queueRole(actor);
++        if(role!=0){
++            var diner=actor.getCitizenData();
++            var prior=diner.getJob();
++            var seat=diner.getWorkBuilding();
++            long now=level.getGameTime(),age=now-actor.getPersistentData().getLong("colonyautopilot:last_ration_walk");
++            double start=diner.getSaturation();
++            int stock=EmergencySupplies.count(hall,s->s.is(Items.BREAD));
++            boolean physical=HutRecipeProcurement.inReach(level,actor,hall.getID());
++            var action=consumeAtHall(colony,level,hall,actor);
++            int debit=stock-EmergencySupplies.count(hall,s->s.is(Items.BREAD));
++            if(debit!=(action==null?0:1) || (debit==1)!=(diner.getSaturation()>start)
++                || debit>0 && !physical || diner.getJob()!=prior || diner.getWorkBuilding()!=seat)
++                throw new IllegalStateException("Unbalanced Hall ration");
++            if(walkTrace++<240)
++                ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} rationEnd role={} age={} reach={} bread={} spent={} food={} fed={}",
++                    now,role,age,physical,stock,debit,start,diner.getSaturation());
++            return action;
++        }
+         if(searchingFarmer(level,hall,actor)){
+             var c=actor.getCitizenData();
