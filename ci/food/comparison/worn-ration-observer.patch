@@ -1,0 +1,29 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -601,5 +601,6 @@
+     private static boolean ripeFieldMealAtFarm(ServerLevel level,ICitizenData c,BuildingFarmer farm){
+         return ripeFieldWithTool(level,c,farm,false);
+     }
++    private static int wornRationChecks;
+ 
+     // Offering an extra meal needs a full bread batch. Completing a
+@@ -679,4 +680,15 @@
+         if(store.getPersistentData().contains("colonyautopilot:paid_field"))
+-            return store.getPersistentData().getBoolean("colonyautopilot:paid_field_configured")
++        {
++            boolean ready=store.getPersistentData().getBoolean("colonyautopilot:paid_field_configured")
+                 && (fed>=8 && HutRecipeProcurement.localHoeBlocked(c,level) || ripeFieldMeal(level,c));
++            if(!ready && fed>=8 && wornRationChecks<48 && FoundingFieldSite.nativeWheatHarvest(farm)
++                && store.getPersistentData().getBoolean("colonyautopilot:paid_field_configured")
++                && ripeFieldWithTool(level,c,farm,true) && !ripeFieldWithTool(level,c,farm,false)){
++                wornRationChecks++;
++                var stock=store.getInventory();
++                int spare=IntStream.range(0,Math.min(128,stock.getSlots())).mapToObj(stock::getStackInSlot)
++                    .filter(s->s.is(Items.WOODEN_HOE)).mapToInt(s->s.getMaxDamage()-s.getDamageValue()).max().orElse(0);
++                ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} wornRation fedIfPaid={} spareLife={}",level.getGameTime(),fed,spare);
++            }
++            return ready;
++        }
+         if(fed<8)return false;
+         var fields=farm.getModule(com.minecolonies.core.colony.buildings.modules.BuildingExtensionsModule.class);

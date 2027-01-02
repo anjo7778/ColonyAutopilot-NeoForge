@@ -1,0 +1,49 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -956,5 +956,10 @@
+          rememberRoute(actor, hall, best);
++         var initialSoil=level.getBlockState(best);
++         var startingHoe=actor.getCitizenData().getInventory().getStackInSlot(hoe);
++         int priorWear=startingHoe.is(Items.WOODEN_HOE) && !plots.contains(best.asLong())
++             && (initialSoil.is(Blocks.GRASS_BLOCK) || initialSoil.is(Blocks.DIRT))
++             ? startingHoe.getDamageValue() : -1;
+          if (level.getBlockState(stand).is(Blocks.SHORT_GRASS)) {
+             return gather(level, hall, actor, owner, stand);
+@@ -978,6 +983,8 @@
+             plots.add(best.asLong());
+             rack.getPersistentData().putLongArray("colonyautopilot:founding_wheat_plots", plots.stream().mapToLong(Long::longValue).toArray());
+             rack.setChanged();
++            if(priorWear>=0 && "tilled a founding wheat plot".equals(result))
++               seedNewBank(colony,level,hall,rack,actor,owner,best,hoe,priorWear);
+             clearHint(actor);
+             if (idle) {
+@@ -1040,5 +1047,33 @@
+     private static final String ROW_TIME="colonyautopilot:last_grain_edge";
+ 
++    // While still standing on the newly tilled cell, pay for one seed.
++    // No extra movement, and a failed interaction leaves an ordinary vacancy.
++    private static void seedNewBank(IColony colony,ServerLevel level,IBuilding hall,TileEntityRack rack,
++                                    AbstractEntityCitizen actor,FakePlayer owner,BlockPos soil,int hoe,int priorWear){
++        var bag=actor.getCitizenData().getInventory();
++        var tool=bag.getStackInSlot(hoe);
++        if(!tool.is(Items.WOODEN_HOE) || tool.getDamageValue()!=priorWear+1 || !TickBudget.optional()
++            || !edgeReady(colony,level,hall,rack,actor) || count(actor,Items.WHEAT_SEEDS)<=8
++            || !irrigated(level,soil) || !WorkstationWalk.standingCell(level,actor).equals(soil.above())
++            || !soil.equals(strictWorkSoil(level,actor,soil)) || !paidWorkReady(level,actor,soil,false)
++            || !HutRecipeProcurement.inReach(level,actor,soil))return;
++        var eyes=actor.getEyePosition();
++        var hit=level.clip(new net.minecraft.world.level.ClipContext(eyes,Vec3.atCenterOf(soil).add(0,0.4374,0),
++            net.minecraft.world.level.ClipContext.Block.OUTLINE,net.minecraft.world.level.ClipContext.Fluid.NONE,actor));
++        if(hit.getType()!=net.minecraft.world.phys.HitResult.Type.BLOCK || !hit.getBlockPos().equals(soil)
++            || hit.getDirection()!=Direction.UP || eyes.distanceToSqr(hit.getLocation())>13.0)return;
++        for(int slot=0;slot<bag.getSlots();slot++){
++            if(!ItemStack.isSameItemSameComponents(bag.getStackInSlot(slot),new ItemStack(Items.WHEAT_SEEDS)))continue;
++            if(!verifiedVacancy(colony,level,hall,rack,actor,soil,slot))return;
++            interactPlot(level,actor,owner,hit,slot,"seeded the freshly tilled founding plot");
++            return;
++        }
++    }
++
+     private static boolean rowWorker(AbstractEntityCitizen actor,IColony colony,ServerLevel level){
+         var c=actor.getCitizenData();

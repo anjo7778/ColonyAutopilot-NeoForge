@@ -1,0 +1,30 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -1045,4 +1045,5 @@
+     private static final String ROW_TIME="colonyautopilot:last_grain_edge";
++    private static int freshTillUses,freshTillPaid;
+ 
+     // While still standing on the newly tilled cell, pay for one seed.
+@@ -1072,5 +1073,22 @@
+             if(!verifiedVacancy(colony,level,hall,rack,actor,soil,slot))return;
++            var job=actor.getCitizenData().getJob();
++            int seeds=count(actor,Items.WHEAT_SEEDS);
++            var bounds=nativeAreas(colony);
++            if(bounds==null || assigned(bounds,soil) || cutRole(actor.getCitizenData())>1
++                || !level.isEmptyBlock(soil.above()) || !activeReturnReady(colony,level,hall,actor,soil.above())
++                || seeds<=8 || ++freshTillUses>bankTills)
++                throw new IllegalStateException("Unproved fresh bank sowing");
+             interactPlot(level,actor,owner,hit,slot,"seeded the freshly tilled founding plot");
++            var state=level.getBlockState(soil.above());
++            boolean grew=state.is(Blocks.WHEAT);
++            if(grew)freshTillPaid++;
++            if(freshTillPaid>freshTillUses || seeds-count(actor,Items.WHEAT_SEEDS)!=(grew?1:0)
++                || job!=actor.getCitizenData().getJob() || count(actor,Items.WHEAT)!=0
++                || bag.getStackInSlot(hoe).getDamageValue()!=priorWear+1
++                || grew && state.getValue(CropBlock.AGE)!=0)
++                throw new IllegalStateException("Fresh bank payment mismatch");
++            if(freshTillUses<=96)ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} freshTill uses={} paid={} role={} seeds={}",
++                level.getGameTime(),freshTillUses,freshTillPaid,cutRole(actor.getCitizenData()),seeds);
+             return;
+         }

@@ -1,0 +1,61 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -385,5 +385,24 @@
+         return state!=null && state.legacyCount()==0 && state.ongoing()!=null && state.ongoing().isEmpty();
+     }
+ 
++    // Hosted fixture samples only. Never run a goal or perform a trial withdrawal.
++    // Buckets describe overlapping observations, not authorization to eat.
++    public static void singleLow(IColony colony,ServerLevel level,IBuilding hall,ICitizenData c,int[] buckets){
++        buckets[0]++;
++        boolean response=StrategicGovernor.foodResponse(colony);
++        if(!response)buckets[1]++;
++        var actor=c.getEntity().orElse(null);
++        if(actor==null || queueRole(actor)==0)return;
++        buckets[2]++;
++        if(response)return;
++        buckets[3]++;
++        if(offered(level,hall)){buckets[4]++;return;}
++        if(!reserveDiner(colony,level,hall,actor)){buckets[5]++;return;}
++        var data=actor.getPersistentData();
++        String key="colonyautopilot:last_ration_walk";
++        long age=level.getGameTime()-data.getLong(key);
++        if(data.contains(key) && age>=0 && age<2400){buckets[6]++;return;}
++        if(lastCollector(level,hall,actor)){buckets[7]++;return;}
++        if(!PickupStock.current(colony,level,actor) || actor.goalSelector.getAvailableGoals().stream()
++            .anyMatch(g->g.isRunning() && g.getGoal() instanceof ForageTrip)){buckets[8]++;return;}
++        buckets[9]++;
++    }
++
+     // Synthetic world observer only. No worker identities or map positions.
+     public static String mealAudit(IColony colony,ServerLevel level,IBuilding hall,ICitizenData c){
+         var e=c.getEntity().orElseThrow();
+diff --git a/ci/food/SyntheticFoodRecoveryGameTest.java b/ci/food/SyntheticFoodRecoveryGameTest.java
+--- a/ci/food/SyntheticFoodRecoveryGameTest.java
++++ b/ci/food/SyntheticFoodRecoveryGameTest.java
+@@ -1110,5 +1110,6 @@
+         int peakLoaves,peakWheat,lowSamples,aloneSamples;
++        final int[] single=new int[10],singleRole=new int[5];
+         void shortfall(){
+             int loaves=count(rack.getInventory(),Items.BREAD),raw=count(rack.getInventory(),Items.WHEAT);
+@@ -1126,5 +1127,20 @@
+             if(under>0)lowSamples++;
+             if(under==1)aloneSamples++;
++            if(under==1 && loaves>0){
++                for(int i=0;i<5;i++)if(residents.get(i).getSaturation()<6){
++                    singleRole[i]++;
++                    com.backwards.colonyautopilot.FoundingFood.singleLow(colony,level,hall,residents.get(i),single);
++                    break;
++                }
++            }
+             if(elapsed%DAY!=0)return;
++            require(single[0]==Arrays.stream(singleRole).sum() && single[0]<=aloneSamples
++                && single[1]<=single[0] && single[2]<=single[0] && single[3]<=Math.min(single[1],single[2])
++                && Arrays.stream(single,4,10).sum()==single[3],"Unbalanced solo diner observations");
++            LogUtils.getLogger().info("FOOD_PLAN t={} singleBread byRole={} total,off,queue,queueOff,offer,ineligible,cooling,last,busy,remaining={}",
++                elapsed,Arrays.toString(singleRole),Arrays.toString(single));
++            Arrays.fill(single,0);
++            Arrays.fill(singleRole,0);
+             for(int i=0;i<5;i++)require(low[i]==emptyHall[i]+millable[i]+loafSeen[i] && sickLow[i]<=low[i],
+                 "Hall shortage sampling imbalance");
