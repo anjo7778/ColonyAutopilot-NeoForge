@@ -1,0 +1,22 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -2265,4 +2265,7 @@
+           || boundaries==null || assigned(boundaries,soil) || dryPlot(worker,hall,soil)
+-          || !rowDuty(colony,level,hall,worker) || worker.getPersistentData().contains(HARVEST)
++          || !rowDuty(colony,level,hall,worker,batch) || batch==0 && worker.getPersistentData().contains(HARVEST)
++          || batch!=0 && (batch>2 || !partialBatch(level,worker,hall,batch) || rowWorker(worker,colony,level)
++              || rowDuty(colony,level,hall,worker) || worker.getPersistentData().contains(BANK_HINT)
++              || EmergencySupplies.count(hall,s->s.is(Items.WHEAT))+batch>=3)
+           || !hit.getBlockPos().equals(soil) || eyes.distanceToSqr(hit.getLocation())>13 || hit.getDirection()!=Direction.UP
+@@ -2274,7 +2277,11 @@
+       if(debit!=(after.is(Blocks.WHEAT)?1:0) || debit==1 && after.getValue(CropBlock.AGE)!=0
+-          || c.getJob()!=oldJob || c.getWorkBuilding()!=jobSite || count(worker,Items.WHEAT)!=0
++          || c.getJob()!=oldJob || c.getWorkBuilding()!=jobSite || count(worker,Items.WHEAT)!=batch
++          || batch!=0 && (!partialBatch(level,worker,hall,batch) || initial-debit<8)
+           || !feet.equals(WorkstationWalk.standingCell(level,worker)) || !level.getBlockState(crop).is(Blocks.WHEAT))
+           throw new IllegalStateException("Passing refill changed work, wheat, stand or payment");
++      if(batch>0)ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} passBatch held={} debit={} role={}",
++          level.getGameTime(),batch,debit,cutRole(c));
+       passGap[5]+=debit;
+       return true;

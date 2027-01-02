@@ -92,6 +92,9 @@ on:
       first_ripe_serving:
         type: boolean
         default: false
+      passing_short_batch:
+        type: boolean
+        default: false
       passing_gap_reasons:
         type: boolean
         default: false
@@ -224,6 +227,7 @@ jobs:
       PAID_KIT_DEPARTURE: ${{ inputs.paid_kit_departure }}
       FARMER_RESIDENCE_CARE: ${{ inputs.farmer_residence_care }}
       RESIDENCE_GATE_OBSERVER: ${{ inputs.residence_gate_observer }}
+      PASSING_SHORT_BATCH: ${{ inputs.passing_short_batch }}
       PASSING_GAP_REASONS: ${{ inputs.passing_gap_reasons }}
       SOW_PASSING_GAP: ${{ inputs.sow_passing_gap }}
       FIELD_LIVE_SEED_COST: ${{ inputs.field_live_seed_cost }}
@@ -351,6 +355,9 @@ jobs:
           fi
           if [ "$RESIDENCE_GATE_OBSERVER" = true ]; then
             test "$FARMER_RESIDENCE_CARE" = true
+          fi
+          if [ "$PASSING_SHORT_BATCH" = true ]; then
+            test "$PASSING_GAP_REASONS" = true
           fi
           if [ "$PASSING_GAP_REASONS" = true ]; then
             test "$SOW_PASSING_GAP" = true
@@ -829,6 +836,12 @@ jobs:
                                                                                                                                                 if [ "$PASSING_GAP_REASONS" = true ]; then
                                                                                                                                                   git apply --recount ci/food/comparison/passing-gap-reasons.patch
                                                                                                                                                   git apply --recount ci/food/comparison/post-window-floors.patch
+                                                                                                                                                  if [ "$PASSING_SHORT_BATCH" = true ]; then
+                                                                                                                                                    git apply --recount ci/food/comparison/post-intake-scope.patch
+                                                                                                                                                    git apply --recount ci/food/comparison/post-intake-scope-regression.patch
+                                                                                                                                                    git apply --recount ci/food/comparison/passing-short-batch.patch
+                                                                                                                                                    git apply --recount ci/food/comparison/passing-short-batch-regression.patch
+                                                                                                                                                  fi
                                                                                                                                                 fi
                                                                                                                                               fi
                                                                                                                                             fi

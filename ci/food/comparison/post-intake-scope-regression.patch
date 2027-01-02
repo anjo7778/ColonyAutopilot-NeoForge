@@ -1,0 +1,29 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java b/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java
+@@ -807,4 +807,6 @@
+    }
+ 
++   private static int intakeChecks,intakeWindows;
+    private static Context receivingPost(EntityCitizen guard){
+       var care=context(guard,false,true,true);
++      if(care==null && intakeChecks++<4)ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} intakeContext missing=true",guard.level().getGameTime());
+       if(care==null || !care.level().isLoaded(care.hut().getID()) || !(care.job() instanceof AbstractJobGuard) || !care.cargo().isEmpty()
+@@ -829,4 +831,9 @@
+          if(settled(req) || !(req.getRequest() instanceof Pickup) || !workStorage(care,req.getRequester().getLocation()))continue;
++         if(intakeWindows++<8)ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} intakePickup state={} owner={} here={} linked={} empty={} free={}",
++            care.level().getGameTime(),req.getState(),care.hut().getRequester().getId().equals(req.getRequester().getId()),
++            req.getRequester().getLocation().equals(care.hut().getLocation()),req.hasParent() || req.hasChildren(),
++            req.getDeliveries().isEmpty(),HutRecipeProcurement.unassignedToCourier(care.colony(),req.getId()));
+          if(inbound!=active || !req.getRequester().getLocation().equals(care.hut().getLocation())
+@@ -848,4 +855,13 @@
+          if(!clear || competing(care,unit,inbound))return null;
++         if(inbound!=active){
++            var ordinary=PickupStock.inspect(care.colony(),care.level(),care.hut(),rack,unit);
++            if(inbound.size()+1!=active.size() || !ordinary.complete() || !ordinary.request() || ordinary.minimum()
++                || ordinary.transit()!=0 || ordinary.reserved()!=0 || !competing(care,unit,active)
++                || !RemoteDefense.quietPost(care.colony(),care.level(),guard) || !care.person().getCitizenDiseaseHandler().isSick())
++               throw new IllegalStateException("Broad or unprotected tower pickup exception");
++         }
+          int stock=freeStock(care,List.of(rack),unit,active);
+          if(stock>0)continue;

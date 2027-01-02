@@ -1,0 +1,57 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/PickupStock.java b/phase6/src/main/java/com/backwards/colonyautopilot/PickupStock.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/PickupStock.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/PickupStock.java
+@@ -148,5 +148,26 @@
+         return inspect(colony,level,farm,rack,new ItemStack(net.minecraft.world.item.Items.WHEAT),null,true);
+     }
+ 
++    // Destination only. The narrow general-Pickup exception below still
++    // rejects any linked, item-specific or courier-assigned collection.
++    // This view never authorizes a debit, even at that same tower.
++    static boolean postIntake(IColony colony,ServerLevel level,IBuilding post,TileEntityRack rack,ItemStack sample){
++        if(!level.getServer().isSameThread() || !HutRecipeProcurement.withoutWarehouse(colony)
++            || !(post instanceof com.minecolonies.core.colony.buildings.AbstractBuildingGuards)
++            || !post.getID().equals(rack.getBlockPos()) || post.getTileEntity()!=rack
++            || colony.getCitizenManager().getCitizens().size()>32)return false;
++        for(var person:colony.getCitizenManager().getCitizens()){
++            if(!(person.getJob() instanceof com.minecolonies.core.colony.jobs.JobDeliveryman courier))continue;
++            if(!(courier instanceof CourierMealCustody.NativeJob access) || courier.getCitizen()!=person
++                || !courier.getTaskQueue().isEmpty())return false;
++            var custody=access.colonyautopilot$mealCustody();
++            if(custody==null || custody.legacyCount()!=0 || custody.ongoing()==null || !custody.ongoing().isEmpty())return false;
++        }
++        var v=inspect(colony,level,post,rack,sample,null,true);
++        return v.complete() && !v.request() && !v.minimum() && v.reserved()==0 && v.transit()==0;
++    }
++
+     private static View inspect(IColony colony,ServerLevel level,IBuilding source,TileEntityRack rack,ItemStack sample,
+                                 IBuilding intended,boolean farmOutput){
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java b/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java
+@@ -822,5 +822,24 @@
+       var active=requests(care);
+       if(active==null)return null;
++      // A single unassigned, non-itemized collection at the post does
++      // not reserve a new incoming unit. Leave it live and keep the full
++      // request set for all stock calculations and all withdrawals.
++      List<IRequest<?>> inbound=active;
++      for(var req:active){
++         if(settled(req) || !(req.getRequest() instanceof Pickup) || !workStorage(care,req.getRequester().getLocation()))continue;
++         if(inbound!=active || !req.getRequester().getLocation().equals(care.hut().getLocation())
++             || !care.hut().getRequester().getId().equals(req.getRequester().getId())
++             || req.getState()!=RequestState.IN_PROGRESS || req.hasParent() || req.hasChildren()
++             || !req.getDeliveries().isEmpty() || req.getRequest() instanceof IDeliverable
++             || req.getRequest() instanceof Delivery || !HutRecipeProcurement.unassignedToCourier(care.colony(),req.getId()))return null;
++         inbound=active.stream().filter(r->r!=req).toList();
++      }
+       int missing=0;
+       for(var line:care.cures()){
+          if(has(care,line))continue;
+          var unit=line.getItemStack().copyWithCount(1);
+-         if(!unclaimed(care.colony(),care.level(),care.hut(),rack,unit) || competing(care,unit,active))return null;
++         boolean clear=inbound==active?unclaimed(care.colony(),care.level(),care.hut(),rack,unit):
++             PickupStock.postIntake(care.colony(),care.level(),care.hut(),rack,unit);
++         if(!clear || competing(care,unit,inbound))return null;
+          int stock=freeStock(care,List.of(rack),unit,active);
+          if(stock>0)continue;

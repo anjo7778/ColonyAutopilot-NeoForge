@@ -1,0 +1,53 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -1110,7 +1110,11 @@
+     private static boolean rowWorker(AbstractEntityCitizen actor,IColony colony,ServerLevel level){
++        return rowWorker(actor,colony,level,false);
++    }
++
++    private static boolean rowWorker(AbstractEntityCitizen actor,IColony colony,ServerLevel level,boolean shortBatch){
+         var c=actor.getCitizenData();
+         if(c==null || c.isChild() || c.isWorking() || c.getCitizenDiseaseHandler().isSick()
+             || c.getInventory().getSlots()>128 || FoundingFood.hasSupplyErrand(actor,level.getGameTime())
+-            || actor.getPersistentData().contains(HARVEST) || CitizenWoodConversion.carrying(actor)
++            || !shortBatch && actor.getPersistentData().contains(HARVEST) || CitizenWoodConversion.carrying(actor)
+             || CarpenterPrerequisite.carrying(actor) || FoundingTimber.dryCargoReturnPending(actor))return false;
+@@ -2160,9 +2164,17 @@
+    private static boolean rowDuty(IColony colony,ServerLevel level,IBuilding hall,AbstractEntityCitizen worker){
++      return rowDuty(colony,level,hall,worker,0);
++   }
++
++   // The outward walk already exists. A one- or two-wheat receipt
++   // which cannot complete a recipe may pass a registered vacancy.
++   // Never create a walk, delay a delivery or relax a row review.
++   private static boolean rowDuty(IColony colony,ServerLevel level,IBuilding hall,AbstractEntityCitizen worker,int batch){
+       var c=worker.getCitizenData();
+       if(c==null || c.getSaturation()<=2.5 || c.getSaturation()>=10 || worker.isUsingItem()
+-          || !rowWorker(worker,colony,level) || !PickupStock.current(colony,level,worker)
++          || !rowWorker(worker,colony,level,batch>0) || !PickupStock.current(colony,level,worker)
+           || !RecoveryWindow.awake(c,level) || !AutopilotConfig.masterOn() || !AutopilotConfig.productionPlanning(colony)
+           || !HutRecipeProcurement.withoutWarehouse(colony) || !harvestReturnAllowed(colony,level,hall,worker)
+-          || count(worker,Items.WHEAT)!=0 || count(worker,Items.WHEAT_SEEDS)<=8
++          || count(worker,Items.WHEAT)!=batch || batch>0 && !partialBatch(level,worker,hall,batch)
++          || count(worker,Items.WHEAT_SEEDS)<=8
+           || !WorkstationWalk.activeDryFooting(level,worker) || worker.getPersistentData().contains(BANK_HINT)
+@@ -2220,9 +2233,10 @@
+       if(dryPlot(worker,hall,soil))return missedGap(1);
+-      if(!rowDuty(colony,level,hall,worker)){
++      int batch=count(worker,Items.WHEAT);
++      if(!rowDuty(colony,level,hall,worker,batch)){
+          return missedGap(c.getSaturation()<=2.5?2:c.getSaturation()>=10?3:
+             count(worker,Items.WHEAT)!=0 || worker.getPersistentData().contains(HARVEST)?4:
+             count(worker,Items.WHEAT_SEEDS)<=8?5:worker.getPersistentData().contains(BANK_HINT)?6:7);
+       }
+-      if(worker.getPersistentData().contains(HARVEST) || FoundingTimber.carrying(worker)
++      if(batch==0 && worker.getPersistentData().contains(HARVEST) || FoundingTimber.carrying(worker)
+           || HutRecipeProcurement.onDelivery(worker) || FoundingFood.nativeResting(worker)
+@@ -2255,4 +2269,5 @@
+           || !ItemStack.isSameItemSameComponents(bag.getStackInSlot(slot),unit)
+-          || count(worker,Items.WHEAT_SEEDS)<=8 || count(worker,Items.WHEAT)!=0)return false;
++          || count(worker,Items.WHEAT_SEEDS)<=8 || count(worker,Items.WHEAT)!=batch
++          || batch>0 && !partialBatch(level,worker,hall,batch))return false;
+       var oldJob=c.getJob();
+       var jobSite=c.getWorkBuilding();
