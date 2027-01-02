@@ -1,0 +1,58 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -496,3 +496,4 @@
+           +" rowAt[work,harvest,refill,free,carrying,tool,plots]="+Arrays.toString(rowAt)
++          +" edgeHere[refill,return,legal,hit,till,sow]="+Arrays.toString(edgeHere)
+           +" rowEnd[feet,expiredBefore,expiredWalking,expiredAfter,invalidBefore,invalidWalking,invalidAfter]="+Arrays.toString(rowEnd)
+           +" bankCalls="+bankCalls+" tills="+bankTills+" cutByRole="+Arrays.toString(cutRole);
+@@ -1155,3 +1156,4 @@
++    private static final int[] edgeHere=new int[6];
+     // A successful refill may already put the worker beside a legal
+     // new bank. Reuse only the proof of return from the current stand.
+     // Never replace a chosen walk, an adjacent refill or a harvest.
+@@ -1165,4 +1167,6 @@
+         var bag=c.getInventory();
++        edgeHere[0]++;
++        if(activeReturnReady(colony,level,hall,actor,stand))edgeHere[1]++;
+         if(tag.contains(BANK_HINT) || tag.contains(ROW_TIME) && now-tag.getLong(ROW_TIME)<240
+             || !level.isDay() || actor.isUsingItem() || !RecoveryWindow.awake(c,level)
+             || !TickBudget.optional() || !activeReturnReady(colony,level,hall,actor,stand)
+@@ -1178,4 +1182,5 @@
+             || !Arrays.equals(rack.getPersistentData().getLongArray(PLOTS),plots.stream().mapToLong(Long::longValue).toArray()))return;
++        edgeHere[2]++;
+         for(var side:Direction.Plane.HORIZONTAL){
+             var at=first.relative(side);
+             if(plots.contains(at.asLong()) || assigned(areas,at) || !level.isLoaded(at.above())
+@@ -1189,4 +1194,18 @@
+             int wear=bag.getStackInSlot(hoe).getDamageValue();
++            int held=count(actor,Items.WHEAT_SEEDS);
++            var job=c.getJob();
++            int recorded=plots.size();
++            if(held<=8 || cutRole(c)>1 || c.isChild() || c.isWorking() || tag.contains(BANK_HINT)
++                || at.distSqr(first)!=1 || !level.getBlockState(first.above()).is(Blocks.WHEAT)
++                || !irrigated(level,at) || !activeReturnReady(colony,level,hall,actor,stand)
++                || assigned(areas,at) || plots.contains(at.asLong()) || recorded>=plotLimit(colony,level,hall)
++                || ++edgeHere[3]>edgeHere[2])throw new IllegalStateException("Unproved adjoining till");
+             tag.putLong(ROW_TIME,now);
+             String used=interactPlot(level,actor,owner,hit,hoe,"tilled beside a refilled founding plot");
++            boolean tilled=level.getBlockState(at).is(Blocks.FARMLAND);
++            if(tilled)edgeHere[4]++;
++            if(tilled!=(used!=null) || bag.getStackInSlot(hoe).getDamageValue()!=wear+(tilled?1:0)
++                || held!=count(actor,Items.WHEAT_SEEDS) || count(actor,Items.WHEAT)!=0 || job!=c.getJob())
++                throw new IllegalStateException("Adjoining till payment mismatch");
+             if(used==null || !level.getBlockState(at).is(Blocks.FARMLAND)
+@@ -1203,4 +1222,14 @@
+             if(top!=null)interactPlot(level,actor,owner,top,seed,"sowed beside a refilled founding plot");
++            var crop=level.getBlockState(at.above());
++            boolean grew=crop.is(Blocks.WHEAT);
++            if(grew)edgeHere[5]++;
++            if(grew && (top==null || crop.getValue(CropBlock.AGE)!=0) || held-count(actor,Items.WHEAT_SEEDS)!=(grew?1:0)
++                || bag.getStackInSlot(hoe).getDamageValue()!=wear+1 || plots.size()!=recorded+1
++                || Arrays.stream(rack.getPersistentData().getLongArray(PLOTS)).filter(p->p==at.asLong()).count()!=1
++                || job!=c.getJob() || count(actor,Items.WHEAT)!=0 || !WorkstationWalk.standingCell(level,actor).equals(stand))
++                throw new IllegalStateException("Adjoining seed or plot payment mismatch");
++            ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} edgePaid role={} hoe=1 seeds={} recorded={}",now,cutRole(c),grew?1:0,plots.size());
+             return;
+         }
+     }

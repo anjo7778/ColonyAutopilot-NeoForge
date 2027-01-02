@@ -1,0 +1,82 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -1028,4 +1028,10 @@
+                      revisitRow(colony,level,hall,actor,empty);
++                  else if(result!=null && beforeSeed>=10 && hoe>=0 && grain==0 && ripe==null
++                      && bag.getStackInSlot(seed).getCount()==beforeSeed-1 && 4*vacant<plots.size() && plots.size()<96
++                      && level.getBlockState(empty.above()).is(Blocks.WHEAT)
++                      && level.getBlockState(empty.above()).getValue(CropBlock.AGE)==0
++                      && plots.size()<plotLimit(colony,level,hall))
++                     growEdgeHere(colony,level,hall,rack,actor,owner,plots,empty,seed,hoe);
+                   if(level.getBlockState(empty.above()).is(Blocks.WHEAT))refilled++;
+                   return result;
+                }
+@@ -1150,3 +1156,74 @@
++    // A successful refill may already put the worker beside a legal
++    // new bank. Reuse only the proof of return from the current stand.
++    // Never replace a chosen walk, an adjacent refill or a harvest.
++    private static void growEdgeHere(IColony colony,ServerLevel level,IBuilding hall,TileEntityRack rack,
++            AbstractEntityCitizen actor,FakePlayer owner,java.util.Set<Long> plots,BlockPos first,int seed,int hoe){
++        var tag=actor.getPersistentData();
++        long now=level.getGameTime();
++        var stand=WorkstationWalk.standingCell(level,actor);
++        var c=actor.getCitizenData();
++        var bag=c.getInventory();
++        if(tag.contains(BANK_HINT) || tag.contains(ROW_TIME) && now-tag.getLong(ROW_TIME)<240
++            || !level.isDay() || actor.isUsingItem() || !RecoveryWindow.awake(c,level)
++            || !TickBudget.optional() || !activeReturnReady(colony,level,hall,actor,stand)
++            || !plots.contains(first.asLong()) || !level.getBlockState(first).is(Blocks.FARMLAND)
++            || !HutRecipeProcurement.inReach(level,actor,first) || !bag.getStackInSlot(hoe).is(Items.WOODEN_HOE)
++            || !ItemStack.isSameItemSameComponents(bag.getStackInSlot(seed),new ItemStack(Items.WHEAT_SEEDS))
++            || !colony.getPermissions().hasPermission(owner,Action.BREAK_BLOCKS)
++            || !colony.getPermissions().hasPermission(owner,Action.PLACE_BLOCKS)
++            || !edgeReady(colony,level,hall,rack,actor))return;
++        var areas=nativeAreas(colony);
++        if(areas==null || assigned(areas,first) || assigned(areas,stand)
++            || !allowed(colony,level,stand) || !allowed(colony,level,stand.below())
++            || ProviderMilitary.changeHold(c,MilitaryApi.CitizenOperation.ECONOMIC_WORK,null,stand)!=null
++            || !Arrays.equals(rack.getPersistentData().getLongArray(PLOTS),plots.stream().mapToLong(Long::longValue).toArray()))return;
++        for(var side:Direction.Plane.HORIZONTAL){
++            var at=first.relative(side);
++            if(plots.contains(at.asLong()) || assigned(areas,at) || !level.isLoaded(at.above())
++                || !level.isEmptyBlock(at.above()) || deferred(level,actor,at)
++                || !HutRecipeProcurement.inReach(level,actor,at)
++                || !bankSoil(level,hall,at,plots,p->allowed(colony,level,p))
++                || ProviderMilitary.changeHold(c,MilitaryApi.CitizenOperation.ECONOMIC_WORK,null,at)!=null
++                || ProviderMilitary.changeHold(c,MilitaryApi.CitizenOperation.ECONOMIC_WORK,null,at.above())!=null)continue;
++            var hit=rowFace(level,actor,at,0.4999);
++            if(hit==null)continue;
++            int wear=bag.getStackInSlot(hoe).getDamageValue();
++            tag.putLong(ROW_TIME,now);
++            String used=interactPlot(level,actor,owner,hit,hoe,"tilled beside a refilled founding plot");
++            if(used==null || !level.getBlockState(at).is(Blocks.FARMLAND)
++                || !bag.getStackInSlot(hoe).is(Items.WOODEN_HOE) || bag.getStackInSlot(hoe).getDamageValue()!=wear+1
++                || !Arrays.equals(rack.getPersistentData().getLongArray(PLOTS),plots.stream().mapToLong(Long::longValue).toArray()))return;
++            plots.add(at.asLong());
++            rack.getPersistentData().putLongArray(PLOTS,plots.stream().mapToLong(Long::longValue).toArray());
++            rack.setChanged();
++            if(!WorkstationWalk.standingCell(level,actor).equals(stand) || !activeReturnReady(colony,level,hall,actor,stand)
++                || !edgeReady(colony,level,hall,rack,actor) || !verifiedVacancy(colony,level,hall,rack,actor,at,seed)
++                || !ItemStack.isSameItemSameComponents(bag.getStackInSlot(seed),new ItemStack(Items.WHEAT_SEEDS))
++                || count(actor,Items.WHEAT_SEEDS)<=8 || !paidWorkReady(level,actor,at,false)
++                || !irrigated(level,at) || !HutRecipeProcurement.inReach(level,actor,at))return;
++            var top=rowFace(level,actor,at,0.4374);
++            if(top!=null)interactPlot(level,actor,owner,top,seed,"sowed beside a refilled founding plot");
++            return;
++        }
++    }
++
++    private static BlockHitResult rowFace(ServerLevel level,AbstractEntityCitizen actor,BlockPos at,double height){
++        var eye=actor.getEyePosition();
++        var aim=Vec3.atCenterOf(at).add(0,height,0);
++        if(eye.distanceToSqr(aim)>13.0)return null;
++        var hit=level.clip(new net.minecraft.world.level.ClipContext(eye,aim,
++            net.minecraft.world.level.ClipContext.Block.OUTLINE,net.minecraft.world.level.ClipContext.Fluid.NONE,actor));
++        return hit.getType()==net.minecraft.world.phys.HitResult.Type.BLOCK && hit.getBlockPos().equals(at)
++            && hit.getDirection()==Direction.UP && eye.distanceToSqr(hit.getLocation())<=13.0?hit:null;
++    }
++
+     private static boolean rowWorker(AbstractEntityCitizen actor,IColony colony,ServerLevel level){
+         return rowWorker(actor,colony,level,false);
+     }
