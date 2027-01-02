@@ -92,6 +92,9 @@ on:
       first_ripe_serving:
         type: boolean
         default: false
+      nearby_top_face:
+        type: boolean
+        default: false
       first_bill_followup:
         type: boolean
         default: false
@@ -173,6 +176,7 @@ jobs:
       PAID_KIT_DEPARTURE: ${{ inputs.paid_kit_departure }}
       FARMER_RESIDENCE_CARE: ${{ inputs.farmer_residence_care }}
       RESIDENCE_GATE_OBSERVER: ${{ inputs.residence_gate_observer }}
+      NEARBY_TOP_FACE: ${{ inputs.nearby_top_face }}
       FIRST_BILL_FOLLOWUP: ${{ inputs.first_bill_followup }}
       CARRIED_SOWING_SEED: ${{ inputs.carried_sowing_seed }}
       LAST_HUNGRY_WORKER: ${{ inputs.last_hungry_worker }}
@@ -283,6 +287,9 @@ jobs:
           fi
           if [ "$RESIDENCE_GATE_OBSERVER" = true ]; then
             test "$FARMER_RESIDENCE_CARE" = true
+          fi
+          if [ "$NEARBY_TOP_FACE" = true ]; then
+            test "$FIRST_BILL_FOLLOWUP" = true
           fi
           if [ "$FIRST_BILL_FOLLOWUP" = true ]; then
             test "$CARRIED_SOWING_SEED" = true
@@ -645,6 +652,10 @@ jobs:
                                                                                                                 git apply --recount ci/food/comparison/first-bill-followup.patch
                                                                                                                 git apply --recount ci/food/comparison/first-bill-followup-regression.patch
                                                                                                                 git apply --recount ci/food/comparison/loaf-withdrawal-observer.patch
+                                                                                                                if [ "$NEARBY_TOP_FACE" = true ]; then
+                                                                                                                  git apply --recount ci/food/comparison/nearby-top-face.patch
+                                                                                                                  git apply --recount ci/food/comparison/nearby-top-face-regression.patch
+                                                                                                                fi
                                                                                                               fi
                                                                                                             fi
                                                                                                           fi

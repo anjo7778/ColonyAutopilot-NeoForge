@@ -1,0 +1,34 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -1250,5 +1250,14 @@
+         return vacantSoil(colony,level,hall,rack,actor,soil,slot);
+     }
+ 
++    private static Vec3 seedFace(Vec3 eyes,BlockPos soil){
++        var middle=Vec3.atCenterOf(soil).add(0,0.4374,0);
++        if(eyes.distanceToSqr(middle)<=13.0)return middle;
++        // A close edge still has to be the first visible top face.
++        return new Vec3(Math.clamp(eyes.x,soil.getX()+0.02,soil.getX()+0.98),soil.getY()+0.9374,
++            Math.clamp(eyes.z,soil.getZ()+0.02,soil.getZ()+0.98));
++    }
++
+     // After a paid refill with no harvest waiting, use one spare seed on
+     // an exposed plot from this same stand. No second task or walk.
+     private static void sowNeighbour(IColony colony,ServerLevel level,IBuilding hall,TileEntityRack rack,
+                                     AbstractEntityCitizen actor,java.util.Set<Long> plots,BlockPos first,int slot){
+         String key="colonyautopilot:neighbour_seed_time";
+@@ -1274,6 +1282,6 @@
+                 || !level.isEmptyBlock(soil.above()) || !WorkstationWalk.entityActive(level,soil.above()))continue;
+-            var top=Vec3.atCenterOf(soil).add(0,0.4374,0);
++            var top=seedFace(eyes,soil);
+             if(eyes.distanceToSqr(top)>13.0)continue;
+             if(++probes>8)return;
+             var hit=level.clip(new net.minecraft.world.level.ClipContext(eyes,top,
+@@ -1407,6 +1415,6 @@
+                 || !level.getBlockState(soil).is(Blocks.FARMLAND) || !WorkstationWalk.entityActive(level,soil.above()))continue;
+-            var middle=Vec3.atCenterOf(soil).add(0,0.4374,0);
++            var middle=seedFace(eyes,soil);
+             if(eyes.distanceToSqr(middle)>13.0)continue;
+             if(++faces>6)return;
+             var hit=level.clip(new net.minecraft.world.level.ClipContext(eyes,middle,

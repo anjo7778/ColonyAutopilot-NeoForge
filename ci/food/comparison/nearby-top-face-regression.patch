@@ -1,0 +1,34 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -1252,5 +1252,19 @@
+         return vacantSoil(colony,level,hall,rack,actor,soil,slot);
+     }
+ 
++    private static void traceEdge(ServerLevel level,AbstractEntityCitizen actor,BlockPos soil,
++                                  BlockHitResult hit,Vec3 origin,boolean paired,int debit){
++        if(origin.distanceToSqr(Vec3.atCenterOf(soil).add(0,0.4374,0))<=13.0)return;
++        var point=hit.getLocation();
++        if(point.x<=soil.getX() || point.x>=soil.getX()+1 || point.z<=soil.getZ() || point.z>=soil.getZ()+1
++            || Math.abs(point.y-soil.getY()-0.9375)>0.001 || origin.distanceToSqr(point)>13.0
++            || !hit.getBlockPos().equals(soil) || hit.getDirection()!=Direction.UP
++            || debit<0 || debit>1 || debit==1 && !level.getBlockState(soil.above()).is(Blocks.WHEAT))
++            throw new IllegalStateException("Invalid neighbouring top face");
++        ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} edgeSeed paired={} role={} debit={}",
++            level.getGameTime(),paired,cutRole(actor.getCitizenData()),debit);
++    }
++
+     private static Vec3 seedFace(Vec3 eyes,BlockPos soil){
+         var middle=Vec3.atCenterOf(soil).add(0,0.4374,0);
+@@ -1325,4 +1339,5 @@
+                 throw new IllegalStateException("Unbalanced neighbouring seed");
++            traceEdge(level,actor,soil,hit,eyes,true,before-count(actor,Items.WHEAT_SEEDS));
+             return;
+         }
+     }
+@@ -1450,4 +1465,5 @@
+                 throw new IllegalStateException("Nearby seed debit or duty changed");
++            traceEdge(level,actor,soil,hit,eyes,false,debit);
+             ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} dropFace role={} paid={} gained={} faces={}",
+                 level.getGameTime(),cutRole(c),debit,held-prior,faces);
+             return;
