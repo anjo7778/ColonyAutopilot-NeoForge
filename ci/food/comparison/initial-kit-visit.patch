@@ -1,0 +1,25 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFarmField.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFarmField.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFarmField.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFarmField.java
+@@ -193,4 +193,7 @@
+             || !(c.getJob() instanceof com.minecolonies.core.colony.jobs.JobFarmer job) || job.getWorkerAI()==null
+-            || !"IDLE".equals(String.valueOf(job.getWorkerAI().getState())) || !job.canAIBeInterrupted()
++            // An uncommissioned Farmer can still be in INIT while eating.
++            // Custody only. Neither state authorizes a new walk here.
++            || !java.util.Set.of("IDLE","INIT").contains(String.valueOf(job.getWorkerAI().getState()))
++            || !job.canAIBeInterrupted()
+             || !HutRecipeProcurement.farmToolsOnly(c) || FoundingFood.ownsMovement(worker)
+             || FoundingTimber.carrying(worker) || CitizenWoodConversion.carrying(worker) || CarpenterPrerequisite.carrying(worker)
+@@ -282,4 +285,10 @@
+                     ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} kitHoe result={} delta={} seeds={} kit=1",level.getGameTime(),resultHoe,delta,seeds);
+-                    if(atMeal)return "Farmer collected one paid scarecrow during the Hall meal";
++                    if(atMeal){
++                        // Use the same bounded first survey as the normal pickup.
++                        // The ordinary review must recheck any result and route.
++                        if(TickBudget.optional() && firstField(colony,level,hall,worker,farm)
++                            && hasKit(worker) && !FoundingFood.ownsMovement(worker))
++                            GrowthDirector.foundingFieldSite(level,farm,null);
++                        return "Farmer collected one paid scarecrow during the Hall meal";
++                    }
+                     if(resultHoe.equals("table_reach")){
+                         var stand=HutRecipeProcurement.nearbyBenchStand(colony,level,hall,rack,worker);

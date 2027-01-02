@@ -1,0 +1,39 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFarmField.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFarmField.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFarmField.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFarmField.java
+@@ -212,4 +212,7 @@
+         var before=worker.getNavigation().getPath();
+         var task=citizen.getCitizenAI().getState();
++        var stage=job.getWorkerAI().getState();
++        if(!java.util.Set.of("IDLE","INIT").contains(String.valueOf(stage)) || !job.canAIBeInterrupted()
++            || !HutRecipeProcurement.farmToolsOnly(c))throw new IllegalStateException("First kit interrupted native work");
+         var item=ModBlocks.blockScarecrow.asItem();
+         java.util.function.ToIntFunction<net.neoforged.neoforge.items.IItemHandler> amount=inv->
+@@ -234,5 +237,6 @@
+             throw new IllegalStateException("Post-meal kit changed movement, meal, employment or stock balance");
+-        ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} mealKit paid={} before={} fed={} unchanged=true",
+-            level.getGameTime(),debit,stock,fed);
++        if(job.getWorkerAI().getState()!=stage || c.isWorking())throw new IllegalStateException("Farmer state changed during kit pickup");
++        ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} mealKit paid={} before={} fed={} unchanged=true stage={}",
++            level.getGameTime(),debit,stock,fed,stage);
+     }
+ 
+diff --git a/ci/food/SyntheticFoodRecoveryGameTest.java b/ci/food/SyntheticFoodRecoveryGameTest.java
+--- a/ci/food/SyntheticFoodRecoveryGameTest.java
++++ b/ci/food/SyntheticFoodRecoveryGameTest.java
+@@ -625,4 +625,15 @@
+                     var job=(com.minecolonies.core.colony.jobs.JobFarmer)fifth.getJob();
++                    if(job.getWorkerAI()!=null && "INVENTORY_FULL".equals(String.valueOf(job.getWorkerAI().getState()))){
++                        var inv=fifth.getInventory();
++                        int vacantSlots=0,occupiedSeeds=0,otherSlots=0;
++                        for(int i=0;i<inv.getSlots();i++){
++                            var stack=inv.getStackInSlot(i);
++                            if(stack.isEmpty())vacantSlots++;
++                            else if(stack.is(Items.WHEAT_SEEDS))occupiedSeeds++;
++                            else otherSlots++;
++                        }
++                        LogUtils.getLogger().info("FOOD_PLAN t={} fullBag free={} seedSlots={} other={} wheat={} seeds={} ripe={}",
++                            elapsed,vacantSlots,occupiedSeeds,otherSlots,count(inv,Items.WHEAT),count(inv,Items.WHEAT_SEEDS),ripe);
++                    }
+                     if(ripe>=3 && fifth.getSaturation()>2.5 && stand instanceof com.minecolonies.core.entity.citizen.EntityCitizen citizen){
+                         LogUtils.getLogger().info("FOOD_PLAN t={} readyFarmer ai={} worker={} food={} ripe={} active={} done={} fallback={} cargo={}",
