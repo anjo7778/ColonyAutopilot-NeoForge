@@ -1,0 +1,73 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+@@ -2825,6 +2825,14 @@
+                                           if(essentialTools && SupplyAcquisitions.plain(item)){
+                                              int orderId=hut.getWorkOrder().getID();
++                                             var billCarrier=helper.getCitizenData();
++                                             boolean founderTrip=localHauling && billCarrier.getJob()==null && billCarrier.getWorkBuilding()==null
++                                                 && hut.getWorkOrder().getTargetLevel()==1
++                                                 && level.isLoaded(hut.getWorkOrder().getLocation())
++                                                 && colony.getServerBuildingManager().getBuilding(hut.getWorkOrder().getLocation()) instanceof BuildingFarmer;
++                                             if(founderTrip && (billCarrier.getSaturation()<6 || FoundingFood.ownsMovement(helper)
++                                                 || FoundingGrain.holdsNewWork(level,helper)
++                                                 || !PickupStock.accessible(colony,level,hut,hut.getID())))continue;
+                                              var offered=item.copy();
+@@ -2844,6 +2852,11 @@
+                                              paidParcel.putBoolean("reconciled",true);
+                                              paidParcel.put("stack",offered.copyWithCount(accepted).save(level.registryAccess()));
+                                              data.put(PARCEL,paidParcel);
++                                             // Start the existing delivery goal on the funded turn. Arrival still
++                                             // re-reads the native order, return target, capacity and authority.
++                                             if(founderTrip && hut.hasWorkOrder() && hut.getWorkOrder().getID()==orderId
++                                                 && helper.getCitizenData()==billCarrier && billCarrier.getJob()==null && billCarrier.getWorkBuilding()==null)
++                                                 FoundingFood.walkToTask(level,helper,hut.getID());
+                                              return "collected "+ingredientName(offered)+" for the Builder";
+                                           }
+                                           ItemStack paid = invx.extractItem(slot, item.getCount(), false);
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -540,6 +540,6 @@
+             .filter(e->!hasWoolErrand(e,now) && !hasProspectingErrand(e,now))
+-            .filter(e->!fieldWalk(e,now))
++            .filter(e->!fieldWalk(e,now) && !paidBillWalk(e,now))
+             .filter(e->e.getCitizenData().getSaturation()<8 || !FoundingFarmField.carryingFieldTask(level,e))
+             .filter(e->e.getCitizenData().getSaturation()<8 || !HutRecipeProcurement.onDelivery(e) && !hasHarvestErrand(e,now)
+                 && !hasSupplyErrand(e,now) && !FoundingTimber.carrying(e) && !FoundingTimber.dryCargoReturnPending(e))
+@@ -930,6 +930,21 @@
+     static void walkToTask(ServerLevel level,AbstractEntityCitizen actor,BlockPos target){
+         taskGoal(level,actor,target);
+     }
++
++    // Only protect a live, expiring walk to this parcel's receiver. A marker
++    // alone must never prevent eating after an interruption or cancellation.
++    static boolean paidBillWalk(AbstractEntityCitizen actor,long now){
++        if(!HutRecipeProcurement.onDelivery(actor) || actor.getCitizenData().getJob()!=null
++            || actor.getCitizenData().getWorkBuilding()!=null)return false;
++        var parcel=actor.getPersistentData().getCompound("colonyautopilot:first_builder_parcel");
++        if(!parcel.getBoolean("reconciled") || !parcel.contains("order") || !parcel.contains("destination"))return false;
++        var target=BlockPos.of(parcel.getLong("destination"));
++        var colony=actor.getCitizenData().getColony();
++        if(colony==null || !actor.level().isLoaded(target)
++            || !(colony.getServerBuildingManager().getBuilding(target) instanceof BuildingBuilder hut)
++            || !hut.hasWorkOrder() || hut.getWorkOrder().getID()!=parcel.getInt("order")
++            || hut.getWorkOrder().getTargetLevel()!=1 || !actor.level().isLoaded(hut.getWorkOrder().getLocation())
++            || !(colony.getServerBuildingManager().getBuilding(hut.getWorkOrder().getLocation()) instanceof BuildingFarmer))return false;
++        return actor.goalSelector.getAvailableGoals().stream().anyMatch(g->g.getGoal() instanceof ForageTrip trip
++            && trip.travelOnly && !trip.mealTrip && !trip.grainTrip && !trip.dryTrip && !trip.rackPickup
++            && trip.fieldWorkplace==null && trip.raw==null && target.equals(trip.bush)
++            && now<=trip.expires && trip.canUse());
++    }
+ 
+     static boolean hasHerdErrand(AbstractEntityCitizen actor,long now){
+         return actor.goalSelector.getAvailableGoals().stream().anyMatch(entry->entry.getGoal() instanceof ForageTrip trip
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -434,6 +434,7 @@
+    static String work(IColony colony, ServerLevel level, IBuilding hall, AbstractEntityCitizen actor) {
++      if(FoundingFood.paidBillWalk(actor,level.getGameTime()))return null;
+       if (level.getBlockEntity(hall.getID()) instanceof TileEntityRack rack) {
+          if (harvest(level, actor) != null && HutRecipeProcurement.inReach(level, actor, hall.getID())) {
+             return returnHarvested(colony, level, hall, actor);

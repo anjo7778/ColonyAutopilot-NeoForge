@@ -1,0 +1,17 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+@@ -2851,6 +2851,13 @@
+                                              if(founderTrip && hut.hasWorkOrder() && hut.getWorkOrder().getID()==orderId
+-                                                 && helper.getCitizenData()==billCarrier && billCarrier.getJob()==null && billCarrier.getWorkBuilding()==null)
++                                                 && helper.getCitizenData()==billCarrier && billCarrier.getJob()==null && billCarrier.getWorkBuilding()==null){
+                                                  FoundingFood.walkToTask(level,helper,hut.getID());
++                                                 if(!onDelivery(helper) || physicalParcel(carrier,offered)!=accepted
++                                                     || !FoundingFood.paidBillWalk(helper,level.getGameTime()))
++                                                     throw new IllegalStateException("Funded Farm parcel lacked a live delivery walk");
++                                                 ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} parcelWalk count={} food={} planks={}",
++                                                     level.getGameTime(),accepted,billCarrier.getSaturation(),offered.is(Items.OAK_PLANKS));
++                                             }
+                                              return "collected "+ingredientName(offered)+" for the Builder";
+                                           }
+                                           ItemStack paid = invx.extractItem(slot, item.getCount(), false);

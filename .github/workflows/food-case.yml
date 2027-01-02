@@ -17,6 +17,9 @@ on:
       builder_return:
         type: boolean
         default: false
+      paid_bill_walk:
+        type: boolean
+        default: false
       population:
         type: string
         required: true
@@ -33,6 +36,7 @@ jobs:
     env:
       DINING_REPLANT: ${{ inputs.dining_replant }}
       BUILDER_RETURN: ${{ inputs.builder_return }}
+      PAID_BILL_WALK: ${{ inputs.paid_bill_walk }}
       COMPARISON: ${{ inputs.comparison }}
       FOUNDING_CARGO_AUDIT: ${{ inputs.founding_cargo_audit }}
       SAME_VISIT_REMEDIES: ${{ inputs.same_visit_remedies }}
@@ -88,6 +92,9 @@ jobs:
           fi
           if [ "$BUILDER_RETURN" = true ]; then
             test "$DINING_REPLANT" = true
+          fi
+          if [ "$PAID_BILL_WALK" = true ]; then
+            test "$BUILDER_RETURN" = true
           fi
           case "$COMPARISON" in
             base) ;;
@@ -175,6 +182,10 @@ jobs:
                       git apply --recount ci/food/comparison/builder-hall-return.patch
                       git apply --recount ci/food/comparison/builder-hall-return-regression.patch
                       git apply --recount ci/food/comparison/parcel-transfer-evidence.patch
+                      if [ "$PAID_BILL_WALK" = true ]; then
+                        git apply --recount ci/food/comparison/paid-bill-walk.patch
+                        git apply --recount ci/food/comparison/paid-bill-walk-regression.patch
+                      fi
                     fi
                   fi
                 fi
