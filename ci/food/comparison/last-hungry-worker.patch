@@ -11,7 +11,7 @@ diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/StrategicGoverno
 +        return review != null && review.response().need() == SettlementResponse.Need.NORMAL;
 +    }
 +
-     static List<String> status(final IColony colony)
+     static boolean foodCoverMayEnd(final IColony colony)
      {
 diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
 --- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
