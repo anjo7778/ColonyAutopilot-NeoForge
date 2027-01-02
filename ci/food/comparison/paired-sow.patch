@@ -1,0 +1,75 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -905,5 +905,11 @@
+                      if(added!=null)return added;
+                   }
++                  int beforeSeed=seed<0?0:bag.getStackInSlot(seed).getCount();
+                   var result=use(level, actor, owner, empty, seed, "planted wheat at the founding plot");
++                  if(result!=null && beforeSeed>=2 && bag.getStackInSlot(seed).getCount()==beforeSeed-1
++                      && level.getBlockState(empty.above()).is(Blocks.WHEAT)
++                      && vacant>=Math.max(4,Math.ceilDiv(plots.size(),8)) && plots.size()<=96)
++                     sowNeighbour(colony,level,hall,rack,actor,plots,empty,seed);
+                   if(level.getBlockState(empty.above()).is(Blocks.WHEAT))refilled++;
+                   return result;
+@@ -1217,5 +1223,52 @@
+         return vacantSoil(colony,level,hall,rack,actor,soil,slot);
+     }
+ 
++    // After a paid refill with no harvest waiting, use one spare seed on
++    // an exposed plot from this same stand. No second task or walk.
++    private static void sowNeighbour(IColony colony,ServerLevel level,IBuilding hall,TileEntityRack rack,
++                                    AbstractEntityCitizen actor,java.util.Set<Long> plots,BlockPos first,int slot){
++        String key="colonyautopilot:neighbour_seed_time";
++        long now=level.getGameTime(),since=now-actor.getPersistentData().getLong(key);
++        if(!level.getServer().isSameThread() || actor.getPersistentData().contains(key) && since>=0 && since<80
++            || !PickupStock.current(colony,level,actor) || !rowWorker(actor,colony,level)
++            || !harvestReturnAllowed(colony,level,hall,actor) || !WorkstationWalk.activeDryFooting(level,actor)
++            || actor.getEyePosition().distanceToSqr(Vec3.atCenterOf(first))>13.0 || count(actor,Items.WHEAT)!=0
++            || count(actor,Items.WHEAT_SEEDS)<=8 || !TickBudget.optional())return;
++        var people=colony.getCitizenManager().getCitizens();
++        if(people.size()>512 || actor.getCitizenData().getJob()!=null && people.stream().anyMatch(c->
++                !c.isChild() && (c.getJob()==null || c.getWorkBuilding()==null)))return;
++        var bag=actor.getCitizenData().getInventory();
++        if(!ItemStack.isSameItemSameComponents(bag.getStackInSlot(slot),new ItemStack(Items.WHEAT_SEEDS)))return;
++        var eyes=actor.getEyePosition();
++        int probes=0;
++        for(long k:plots){
++            var soil=BlockPos.of(k);
++            if(soil.distSqr(first)>8 || soil.getY()!=first.getY() || !level.isLoaded(soil.above())
++                || !level.isEmptyBlock(soil.above()) || !WorkstationWalk.entityActive(level,soil.above()))continue;
++            var top=Vec3.atCenterOf(soil).add(0,0.4374,0);
++            if(eyes.distanceToSqr(top)>13.0)continue;
++            if(++probes>8)return;
++            var hit=level.clip(new net.minecraft.world.level.ClipContext(eyes,top,
++                net.minecraft.world.level.ClipContext.Block.OUTLINE,net.minecraft.world.level.ClipContext.Fluid.NONE,actor));
++            if(hit.getType()!=net.minecraft.world.phys.HitResult.Type.BLOCK || !hit.getBlockPos().equals(soil)
++                || hit.getDirection()!=Direction.UP || eyes.distanceToSqr(hit.getLocation())>13.0
++                || !verifiedVacancy(colony,level,hall,rack,actor,soil,slot)
++                || dryPlot(actor,hall,soil) && !soil.equals(strictWorkSoil(level,actor,soil))
++                || !paidWorkReady(level,actor,soil,false))continue;
++            var view=PickupStock.inspect(colony,level,hall,rack,new ItemStack(Items.WHEAT_SEEDS));
++            if(!view.complete() || view.request() || view.reserved()!=0 || view.transit()!=0 || view.minimum())return;
++            if(count(actor,Items.WHEAT_SEEDS)<=8 || !SupplyAcquisitions.plain(bag.getStackInSlot(slot))
++                || !bag.getStackInSlot(slot).is(Items.WHEAT_SEEDS))return;
++            actor.getPersistentData().putLong(key,now);
++            interactPlot(level,actor,HutPlacement.owner(colony,level),hit,slot,"sowed an adjacent founding plot");
++            return;
++        }
++    }
++
+     private static boolean vacantSoil(IColony colony,ServerLevel level,IBuilding hall,TileEntityRack rack,
+                                       AbstractEntityCitizen actor,BlockPos soil,int slot){
++        return level.getServer().isSameThread() && level.isLoaded(soil) && level.isLoaded(soil.above())
++            && HutRecipeProcurement.inReach(level,actor,soil) && !dryPlot(actor,hall,soil)
++            && verifiedVacancy(colony,level,hall,rack,actor,soil,slot);
++    }
++
++    private static boolean verifiedVacancy(IColony colony,ServerLevel level,IBuilding hall,TileEntityRack rack,
++                                           AbstractEntityCitizen actor,BlockPos soil,int slot){
+         if(!level.getServer().isSameThread() || !level.isLoaded(soil) || !level.isLoaded(soil.above())
+             || !level.isEmptyBlock(soil.above()) || !level.getBlockState(soil).is(Blocks.FARMLAND)
+-            || !HutRecipeProcurement.inReach(level,actor,soil) || dryPlot(actor,hall,soil) || deferred(level,actor,soil)
++            || deferred(level,actor,soil)
+             || !WorkstationWalk.entityActive(level,soil) || !WorkstationWalk.activeDryFooting(level,actor)
+             || !PickupStock.current(colony,level,actor) || FoundingTimber.dryCargoReturnPending(actor)

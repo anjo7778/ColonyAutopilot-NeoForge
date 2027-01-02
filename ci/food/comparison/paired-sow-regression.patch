@@ -1,0 +1,44 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -474,4 +474,6 @@
+           +" rowReview="+Arrays.toString(rowReview)+" rowScout="+rowScout+" rowChoice="+rowChoice+" rowTill="+rowTill
++          +" pairTry="+Arrays.toString(pairTry)+" pairEligible="+pairEligible+" pairUse="+pairUse+" pairPaid="+pairPaid
+           +" bankCalls="+bankCalls+" tills="+bankTills+" cutByRole="+Arrays.toString(cutRole);
+    }
++   private static final int[] pairTry=new int[5];
++   private static int pairEligible,pairUse,pairPaid;
+    private static final int[] rowEmpty=new int[5],rowHoe=new int[5],rowReview=new int[5];
+@@ -1253,5 +1256,6 @@
+         String key="colonyautopilot:neighbour_seed_time";
++        pairTry[cutRole(actor.getCitizenData())]++;
+         long now=level.getGameTime(),since=now-actor.getPersistentData().getLong(key);
+         if(!level.getServer().isSameThread() || actor.getPersistentData().contains(key) && since>=0 && since<80
+@@ -1265,4 +1269,5 @@
+         if(!ItemStack.isSameItemSameComponents(bag.getStackInSlot(slot),new ItemStack(Items.WHEAT_SEEDS)))return;
++        pairEligible++;
+         var eyes=actor.getEyePosition();
+         int probes=0;
+@@ -1290,5 +1295,23 @@
+                 || !bag.getStackInSlot(slot).is(Items.WHEAT_SEEDS))return;
++            int before=count(actor,Items.WHEAT_SEEDS);
++            var job=actor.getCitizenData().getJob();
++            var areas=nativeAreas(colony);
++            if(!level.getBlockState(first.above()).is(Blocks.WHEAT) || first.equals(soil)
++                || !level.isEmptyBlock(soil.above()) || !level.getBlockState(soil).is(Blocks.FARMLAND)
++                || areas==null || assigned(areas,soil) || cutRole(actor.getCitizenData())>1 || before<=8
++                || probes>8 || !hit.getBlockPos().equals(soil) || hit.getDirection()!=Direction.UP
++                || actor.getEyePosition().distanceToSqr(hit.getLocation())>13 || !paidWorkReady(level,actor,soil,false)
++                || actor.getPersistentData().contains(key) && since>=0 && since<80)
++                throw new IllegalStateException("Unverified neighbouring seed");
++            pairUse++;
+             actor.getPersistentData().putLong(key,now);
+             interactPlot(level,actor,HutPlacement.owner(colony,level),hit,slot,"sowed an adjacent founding plot");
++            boolean planted=level.getBlockState(soil.above()).is(Blocks.WHEAT);
++            if(planted)pairPaid++;
++            if(pairPaid>pairUse || pairUse>pairEligible || before-count(actor,Items.WHEAT_SEEDS)!=(planted?1:0)
++                || count(actor,Items.WHEAT)!=0 || actor.getCitizenData().getJob()!=job
++                || planted && level.getBlockState(soil.above()).getValue(CropBlock.AGE)!=0)
++                throw new IllegalStateException("Unbalanced neighbouring seed");
+             return;
+         }
