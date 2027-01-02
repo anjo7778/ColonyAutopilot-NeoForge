@@ -1,0 +1,20 @@
+name: Check native scarecrow support before placing the first Field
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: paired-food
+  cancel-in-progress: false
+jobs:
+  plains:
+    strategy:
+      fail-fast: false
+      matrix:
+        change: [scarecrow]
+        population: [adults]
+    uses: ./.github/workflows/food-case.yml
+    with:
+      population: ${{ matrix.population }}
+      climate: plains
+      comparison: ${{ matrix.change }}

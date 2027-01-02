@@ -1,0 +1,12 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFarmField.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFarmField.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFarmField.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFarmField.java
+@@ -415,6 +415,8 @@
+                 boolean solid=ground.isFaceSturdy(level,soil,Direction.UP);
+                 boolean replace=ctx.canPlace();
+                 boolean expected=ctx.getClickedPos().equals(pos);
++                if(preview!=null && expected && !survives)
++                    throw new IllegalStateException("Field survey selected unsupported native scarecrow base");
+                 var result=owner.gameMode.useItemOn(owner,level,offered,InteractionHand.MAIN_HAND,hit);
+                 if(fieldAttempts++<24){
+                     ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} fieldPlace base={} solid={} replace={} expected={} preview={} survives={} clear={} inside={} result={} spent={} lower={} upper={}",

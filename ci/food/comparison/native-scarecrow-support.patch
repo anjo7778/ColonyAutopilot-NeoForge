@@ -1,0 +1,19 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFieldSite.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFieldSite.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFieldSite.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFieldSite.java
+@@ -155,7 +155,13 @@
+             if(!allowed(soil) || !level.isLoaded(soil.above(2))){return false;}
+             var ground=level.getBlockState(soil);
+             if(!ground.is(BlockTags.DIRT) && !ground.is(Blocks.FARMLAND)){return false;}
+-            return installed || level.getBlockState(soil.above()).isAir() && level.getBlockState(soil.above(2)).isAir();
++            if(installed)return true;
++            // Tilled ground is valid for crops, but may not hold the lower
++            // half of the kit. Also recheck a cached site after new tilling.
++            return level.getBlockState(soil.above()).isAir() && level.getBlockState(soil.above(2)).isAir()
++                && com.minecolonies.api.blocks.ModBlocks.blockScarecrow.defaultBlockState()
++                    .setValue(com.minecolonies.core.blocks.BlockScarecrow.HALF,
++                        net.minecraft.world.level.block.state.properties.DoubleBlockHalf.LOWER)
++                    .canSurvive(level,soil.above());
+         }
+         // Keep water outside the working rectangle: native field passes also
+         // walk through non-crop cells. Zero is reserved for the scarecrow base.
