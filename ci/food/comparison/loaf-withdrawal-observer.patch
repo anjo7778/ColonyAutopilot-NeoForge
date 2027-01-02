@@ -1,0 +1,38 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+@@ -7258,4 +7258,22 @@
+     private static int observedBread(TileEntityRack rack){
+         return testBreadCommits.getOrDefault(rack,0);
+     }
++
++    // Only the synthetic world. A successful Hall withdrawal can be a
++    // transfer to a bag. It must not be counted as an actual meal here.
++    private static int transferEvents;
++    private static void traceLoaf(IColony colony,ServerLevel level,IBuilding hall,TileEntityRack rack,
++                                  AbstractEntityCitizen actor,boolean full){
++        if(transferEvents++>=256)return;
++        var c=actor.getCitizenData();
++        int waiting=0;
++        for(var person:colony.getCitizenManager().getCitizens())if(person!=c && person.getSaturation()<6)waiting++;
++        var job=c.getJob();
++        int role=job==null?0:job instanceof com.minecolonies.core.colony.jobs.JobBuilder?1:
++            job instanceof JobFarmer?2:job instanceof com.minecolonies.core.colony.jobs.AbstractJobGuard?3:4;
++        ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} hallDebit role={} food={} immediate={} remaining={} othersLow={} offered={} last={}",
++            level.getGameTime(),role,c.getSaturation(),full,EmergencySupplies.count(hall,s->s.is(Items.BREAD)),
++            waiting,FoundingFood.offered(level,hall),FoundingFood.lastCollector(level,hall,actor));
++    }
+ 
+     static String foundingMealCraft(IColony colony,ServerLevel level,IBuilding hall,AbstractEntityCitizen actor,ItemStack wanted){
+@@ -7305,4 +7323,5 @@
+                               return null;
+                            }
++                           traceLoaf(colony,level,hall,rack,actor,false);
+                            if(hall.getBuildingLevel()>0)FoundingFood.receivedLoaf(rack,actor);
+                            rack.setChanged();stockChanged(colony);
+@@ -7316,4 +7335,5 @@
+                      ItemStack paid = inv.extractItem(i, 1, false);
+                      if (!paid.isEmpty()) {
++                        if(paid.is(Items.BREAD))traceLoaf(colony,level,hall,rack,actor,true);
+                         if (paid.is(Items.BREAD) && hall.getBuildingLevel()>0) FoundingFood.receivedLoaf(rack,actor);
+                         if (full) {

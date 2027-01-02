@@ -1,0 +1,94 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -616,3 +616,5 @@
+    // errand and native food search all remain eligible for completion.
+-   private record BuilderMeal(java.lang.ref.WeakReference<Object> job,java.lang.ref.WeakReference<Object> order,long paid){}
++   private record BuilderMeal(java.lang.ref.WeakReference<Object> job,java.lang.ref.WeakReference<Object> order,long paid,double fed){
++       BuilderMeal(java.lang.ref.WeakReference<Object> job,java.lang.ref.WeakReference<Object> order,long paid){this(job,order,paid,Double.NaN);}
++   }
+    private static final WeakHashMap<AbstractEntityCitizen,BuilderMeal> builderMeals=new WeakHashMap<>();
+    private static final WeakHashMap<AbstractEntityCitizen,BuilderMeal> suppliedMeals=new WeakHashMap<>();
+@@ -705,4 +705,15 @@
+        builderMeals.put(actor,new BuilderMeal(new java.lang.ref.WeakReference<Object>(c.getJob()),
+-           new java.lang.ref.WeakReference<Object>(hut.getWorkOrder()),level.getGameTime()));
++           new java.lang.ref.WeakReference<Object>(hut.getWorkOrder()),level.getGameTime(),c.getSaturation()));
+    }
+ 
++   // An earlier paid loaf is relevant only for the same native order.
++   // Weak receipts expire on unload, reassignment or opening a bill.
++   static boolean partialOpeningMeal(ServerLevel level,AbstractEntityCitizen actor){
++       var paid=builderMeals.get(actor);
++       var c=actor.getCitizenData();
++       return paid!=null && paid.job().get()==c.getJob() && level.getGameTime()-paid.paid()>=200
++           && paid.fed()<6 && c.getSaturation()<=paid.fed()
++           && level.getGameTime()-paid.paid()<2400 && FoundingFood.waitingFarmBuilder(c)
++           && c.getWorkBuilding() instanceof com.minecolonies.core.colony.buildings.workerbuildings.BuildingBuilder hut
++           && hut.getNeededResources().isEmpty() && hut.getWorkOrder()==paid.order().get();
++   }
++
+    private static boolean openingBill(IColony colony,ServerLevel level,AbstractEntityCitizen actor){
+        var meal=builderMeals.get(actor);
+        if(meal==null)return false;
+        var c=actor.getCitizenData();
+        long age=level.getGameTime()-meal.paid();
+-       if(age<0 || age>=1200 || meal.job().get()!=c.getJob()
++       if(age<0 || age>=2400 || meal.job().get()!=c.getJob()
+            || !(c.getWorkBuilding() instanceof com.minecolonies.core.colony.buildings.workerbuildings.BuildingBuilder hut)
+            || !hut.hasWorkOrder() || meal.order().get()!=hut.getWorkOrder() || !hut.getNeededResources().isEmpty()){
+            builderMeals.remove(actor);
+            return false;
+        }
+-       return c.getSaturation()>2.5 && FoundingFood.waitingFarmBuilder(c)
++       // Retain the receipt for dining only. Never extend the work window.
++       return age<1200 && c.getSaturation()>2.5 && FoundingFood.waitingFarmBuilder(c)
+            && PickupStock.current(colony,level,actor) && HutRecipeProcurement.withoutWarehouse(colony)
+            && !FoundingFood.ownsMovement(actor) && !FoundingTimber.dryCargoReturnPending(actor)
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -675,5 +675,33 @@
+     private static final String FIELD_MEAL="colonyautopilot:last_first_field_meal";
++    private static final String BILL_MEAL="colonyautopilot:last_first_bill_meal";
++
++    // Only at a second real Hall transaction, before the first Farm bill.
++    // No queue jump over a current offer or a hungry resident at the Hall.
++    private static boolean billMeal(IColony colony,ServerLevel level,IBuilding hall,AbstractEntityCitizen actor){
++        var c=actor.getCitizenData();
++        if(!(c.getJob() instanceof JobBuilder) || !(c.getWorkBuilding() instanceof BuildingBuilder hut)
++            || !FoundingGrain.partialOpeningMeal(level,actor) || c.getSaturation()>=6
++            || c.getSaturation()+FoodUtils.getFoodValue(new ItemStack(Items.BREAD),actor)<8
++            || !RecoveryWindow.awake(c,level) || !GovernorSettings.enabled(colony)
++            || !AutopilotConfig.masterOn() || !HutRecipeProcurement.withoutWarehouse(colony)
++            || !reserveContext(colony,level,hall) || !rationEligible(colony,level,hall,actor)
++            || !PickupStock.current(colony,level,actor) || !PickupStock.accessible(colony,level,hall,hall.getID())
++            || !HutRecipeProcurement.inReach(level,actor,hall.getID()) || offered(level,hall)
++            || waitForDiner(colony,level,hall,actor) || !lastCollector(level,hall,actor)
++            || !(level.getBlockEntity(hall.getID()) instanceof TileEntityRack rack))return false;
++        var seat=hut.getModule(com.minecolonies.core.colony.buildings.modules.WorkerBuildingModule.class);
++        var memory=rack.getPersistentData();
++        if(seat==null || !seat.getAssignedCitizen().contains(c)
++            || seat.getHiringMode()==com.minecolonies.api.colony.buildings.HiringMode.MANUAL
++            || seat.getHiringMode()==com.minecolonies.api.colony.buildings.HiringMode.LOCKED
++            || memory.contains(BILL_MEAL) && level.getGameTime()-memory.getLong(BILL_MEAL)<24000L)return false;
++        var people=colony.getCitizenManager().getCitizens();
++        return people.size()<=128 && people.stream().noneMatch(other->other!=c && other.getSaturation()<6
++            && other.getEntity().filter(e->e.level()==level && HutRecipeProcurement.inReach(level,e,hall.getID())).isPresent());
++    }
+ 
+     // A ripe-field follow-up shares the commissioning cooldown. Require
+@@ -895,5 +923,6 @@
+         boolean single=EmergencySupplies.count(hall,s->s.is(Items.BREAD))==1;
+-        boolean followUp=single && lastCollector(level,hall,actor);
++        boolean opening=single && billMeal(colony,level,hall,actor);
++        boolean followUp=single && !opening && lastCollector(level,hall,actor);
+         if(single && offered(level,hall) || followUp && (!onSiteFarmer || !fieldMeal(colony,level,hall,actor)))return;
+         var stock=((TileEntityRack)level.getBlockEntity(hall.getID())).getInventory();
+@@ -968,4 +997,8 @@
+         boolean ate=consumeAtHall(colony,level,hall,actor)!=null;
++        if(ate && opening && level.getBlockEntity(hall.getID()) instanceof TileEntityRack desk){
++            desk.getPersistentData().putLong(BILL_MEAL,level.getGameTime());
++            desk.setChanged();
++        }
+         if(ate && followUp && level.getBlockEntity(hall.getID()) instanceof TileEntityRack source){
+             source.getPersistentData().putLong(FIELD_MEAL,level.getGameTime());

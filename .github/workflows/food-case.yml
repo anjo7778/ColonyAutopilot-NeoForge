@@ -92,6 +92,9 @@ on:
       first_ripe_serving:
         type: boolean
         default: false
+      first_bill_followup:
+        type: boolean
+        default: false
       carried_sowing_seed:
         type: boolean
         default: false
@@ -170,6 +173,7 @@ jobs:
       PAID_KIT_DEPARTURE: ${{ inputs.paid_kit_departure }}
       FARMER_RESIDENCE_CARE: ${{ inputs.farmer_residence_care }}
       RESIDENCE_GATE_OBSERVER: ${{ inputs.residence_gate_observer }}
+      FIRST_BILL_FOLLOWUP: ${{ inputs.first_bill_followup }}
       CARRIED_SOWING_SEED: ${{ inputs.carried_sowing_seed }}
       LAST_HUNGRY_WORKER: ${{ inputs.last_hungry_worker }}
       NEARBY_DROP: ${{ inputs.nearby_drop }}
@@ -279,6 +283,9 @@ jobs:
           fi
           if [ "$RESIDENCE_GATE_OBSERVER" = true ]; then
             test "$FARMER_RESIDENCE_CARE" = true
+          fi
+          if [ "$FIRST_BILL_FOLLOWUP" = true ]; then
+            test "$CARRIED_SOWING_SEED" = true
           fi
           if [ "$CARRIED_SOWING_SEED" = true ]; then
             test "$LAST_HUNGRY_WORKER" = true
@@ -634,6 +641,11 @@ jobs:
                                                                                                               git apply --recount ci/food/comparison/farmer-meal-before-rack-regression.patch
                                                                                                               git apply --recount ci/food/comparison/carried-sowing-seed.patch
                                                                                                               git apply --recount ci/food/comparison/carried-sowing-seed-regression.patch
+                                                                                                              if [ "$FIRST_BILL_FOLLOWUP" = true ]; then
+                                                                                                                git apply --recount ci/food/comparison/first-bill-followup.patch
+                                                                                                                git apply --recount ci/food/comparison/first-bill-followup-regression.patch
+                                                                                                                git apply --recount ci/food/comparison/loaf-withdrawal-observer.patch
+                                                                                                              fi
                                                                                                             fi
                                                                                                           fi
                                                                                                         fi
