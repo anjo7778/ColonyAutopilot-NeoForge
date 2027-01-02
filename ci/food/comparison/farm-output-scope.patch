@@ -1,0 +1,93 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/PickupStock.java b/phase6/src/main/java/com/backwards/colonyautopilot/PickupStock.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/PickupStock.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/PickupStock.java
+@@ -116,5 +116,38 @@
+     private static View inspect(IColony colony,ServerLevel level,IBuilding source,TileEntityRack rack,ItemStack sample,IBuilding intended){
++        return inspect(colony,level,source,rack,sample,intended,false);
++    }
++
++    // Only the Farmer returning output from the Farm's own rack. A
++    // general request to collect surplus has no item or quantity. Leave
++    // that request open and never ignore a delivery or a courier task.
++    static View farmOutput(IColony colony,ServerLevel level,IBuilding farm,TileEntityRack rack,AbstractEntityCitizen actor){
++        var c=actor.getCitizenData();
++        if(!level.getServer().isSameThread() || !current(colony,level,actor) || !HutRecipeProcurement.withoutWarehouse(colony)
++            || !(farm instanceof com.minecolonies.core.colony.buildings.workerbuildings.BuildingFarmer)
++            || !(c.getJob() instanceof com.minecolonies.core.colony.jobs.JobFarmer) || c.getWorkBuilding()!=farm
++            || !farm.getAllAssignedCitizen().contains(c) || !farm.getID().equals(rack.getBlockPos())
++            || !HutRecipeProcurement.inReach(level,actor,farm.getID()) || colony.getCitizenManager().getCitizens().size()>128)return UNKNOWN;
++        for(var person:colony.getCitizenManager().getCitizens()){
++            if(!(person.getJob() instanceof com.minecolonies.core.colony.jobs.JobDeliveryman courier))continue;
++            if(!(courier instanceof CourierMealCustody.NativeJob access) || courier.getCitizen()!=person
++                || !courier.getTaskQueue().isEmpty())return UNKNOWN;
++            var custody=access.colonyautopilot$mealCustody();
++            if(custody==null || custody.legacyCount()!=0 || custody.ongoing()==null || !custody.ongoing().isEmpty())return UNKNOWN;
++        }
++        return inspect(colony,level,farm,rack,new ItemStack(net.minecraft.world.item.Items.WHEAT),null,true);
++    }
++
++    private static View inspect(IColony colony,ServerLevel level,IBuilding source,TileEntityRack rack,ItemStack sample,
++                                IBuilding intended,boolean farmOutput){
+         if(!level.getServer().isSameThread() || !SupplyAcquisitions.plain(sample)
+             || !accessible(colony,level,source,rack.getBlockPos()) || level.getBlockEntity(rack.getBlockPos())!=rack
+             || !(colony.getRequestManager() instanceof IStandardRequestManager manager))return UNKNOWN;
+@@ -152,5 +185,6 @@
+                 if(floor.isStocked(sample))minimum=true;
+         }
+-        for(var request:requests.values()){
++        int generalPickups=0;
++        for(var request:requests.values()){
+             var state=request.getState();
+             if(state==RequestState.RECEIVED || (state==RequestState.CANCELLED || state==RequestState.FAILED)
+                     && request.getChildren().isEmpty() && request.getDeliveries().isEmpty())continue;
+@@ -167,5 +201,13 @@
+                 && HutRecipeProcurement.unassignedToCourier(colony,request.getId()))continue;
++            if(farmOutput && request.getRequest() instanceof Pickup && state==RequestState.IN_PROGRESS
++                && !(request.getRequest() instanceof IDeliverable) && !(request.getRequest() instanceof Delivery)
++                && request.getRequester().getLocation().equals(source.getLocation())
++                && source.getRequester().getId().equals(request.getRequester().getId())
++                && !request.hasParent() && !request.hasChildren() && request.getDeliveries().isEmpty()
++                && HutRecipeProcurement.unassignedToCourier(colony,request.getId())){
++                if(++generalPickups>1)return UNKNOWN;
++                continue;
++            }
+             if(request.getRequest() instanceof IDeliverable need && need.matches(sample)
+                 || request.getRequest() instanceof Delivery trip && ItemStack.isSameItemSameComponents(sample,trip.getStack())
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+@@ -4455,4 +4455,19 @@
+           extra,stacks,v.complete(),v.request(),v.minimum(),v.reserved(),v.transit());
+    }
+ 
++   static boolean farmToolsOnly(ICitizenData person){
++      var bag=person.getInventory();
++      if(bag.getSlots()>128)return false;
++      boolean axe=false;
++      for(int i=0;i<bag.getSlots();i++){
++         var item=bag.getStackInSlot(i);
++         if(item.isEmpty() || item.is(Items.WHEAT_SEEDS) || item.is(Items.WOODEN_HOE))continue;
++         if(axe || item.getCount()!=1 || !item.is(Items.WOODEN_AXE) || !item.isDamageableItem())return false;
++         var check=item.copy();
++         check.setDamageValue(0);
++         if(!SupplyAcquisitions.plain(check))return false;
++         axe=true;
++      }
++      return true;
++   }
++
+    static boolean finishFarmVisit(ServerLevel level,AbstractEntityCitizen actor,BuildingFarmer farm,IBuilding hall,boolean arriving){
+       var c=actor.getCitizenData();
+       traceVisit(level,actor,farm,hall,arriving);
+@@ -4500,5 +4515,4 @@
+           || EmergencySupplies.count(hall,s->s.is(Items.BREAD))!=0 || EmergencySupplies.count(hall,s->s.is(Items.WHEAT))>=3
+-          || IntStream.range(0,c.getInventory().getSlots()).mapToObj(c.getInventory()::getStackInSlot)
+-             .anyMatch(s->!s.isEmpty() && !(s.is(Items.WHEAT_SEEDS) || s.is(Items.WOODEN_HOE))))return false;
++          || !farmToolsOnly(c))return false;
+       var zones=ProtectedZones.footprintsFor(colony);
+@@ -4512,4 +4526,5 @@
+       var wheat=new ItemStack(Items.WHEAT,units);
+-      var view=PickupStock.inspect(colony,level,farm,source,wheat.copyWithCount(1));
++      var view=PickupStock.farmOutput(colony,level,farm,source,actor);
+       if(!view.complete() || view.request() || view.minimum() || view.reserved()!=0 || view.transit()!=0
+           || !ItemHandlerHelper.insertItemStacked(desk.getInventory(),wheat.copy(),true).isEmpty()

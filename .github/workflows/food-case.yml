@@ -92,6 +92,9 @@ on:
       first_ripe_serving:
         type: boolean
         default: false
+      equipped_farmer_meal:
+        type: boolean
+        default: false
       paid_row_review:
         type: boolean
         default: false
@@ -188,6 +191,7 @@ jobs:
       PAID_KIT_DEPARTURE: ${{ inputs.paid_kit_departure }}
       FARMER_RESIDENCE_CARE: ${{ inputs.farmer_residence_care }}
       RESIDENCE_GATE_OBSERVER: ${{ inputs.residence_gate_observer }}
+      EQUIPPED_FARMER_MEAL: ${{ inputs.equipped_farmer_meal }}
       PAID_ROW_REVIEW: ${{ inputs.paid_row_review }}
       SETTLE_FARM_WALK: ${{ inputs.settle_farm_walk }}
       FARM_VISIT_PAYMENT: ${{ inputs.farm_visit_payment }}
@@ -303,6 +307,9 @@ jobs:
           fi
           if [ "$RESIDENCE_GATE_OBSERVER" = true ]; then
             test "$FARMER_RESIDENCE_CARE" = true
+          fi
+          if [ "$EQUIPPED_FARMER_MEAL" = true ]; then
+            test "$PAID_ROW_REVIEW" = true
           fi
           if [ "$PAID_ROW_REVIEW" = true ]; then
             test "$SETTLE_FARM_WALK" = true
@@ -698,6 +705,12 @@ jobs:
                                                                                                                           git apply --recount ci/food/comparison/farm-contract-observer.patch
                                                                                                                           git apply --recount ci/food/comparison/paid-row-review.patch
                                                                                                                           git apply --recount ci/food/comparison/paid-row-review-regression.patch
+                                                                                                                          if [ "$EQUIPPED_FARMER_MEAL" = true ]; then
+                                                                                                                            git apply --recount ci/food/comparison/farm-output-scope.patch
+                                                                                                                            git apply --recount ci/food/comparison/farm-output-scope-regression.patch
+                                                                                                                            git apply --recount ci/food/comparison/equipped-farmer-meal.patch
+                                                                                                                            git apply --recount ci/food/comparison/equipped-farmer-meal-regression.patch
+                                                                                                                          fi
                                                                                                                         fi
                                                                                                                       fi
                                                                                                                     fi

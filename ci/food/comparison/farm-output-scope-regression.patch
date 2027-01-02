@@ -1,0 +1,36 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+@@ -4525,5 +4525,10 @@
+       var view=PickupStock.farmOutput(colony,level,farm,source,actor);
++      var ordinary=PickupStock.inspect(colony,level,farm,source,wheat.copyWithCount(1));
++      ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} outputView walk={} known={} original={} scoped={} protected={} reserved={} transit={}",
++          level.getGameTime(),arriving,view.complete(),ordinary.request(),view.request(),view.minimum(),view.reserved(),view.transit());
+       if(!view.complete() || view.request() || view.minimum() || view.reserved()!=0 || view.transit()!=0
+           || !ItemHandlerHelper.insertItemStacked(desk.getInventory(),wheat.copy(),true).isEmpty()
+@@ -4538,4 +4543,33 @@
+          throw new IllegalStateException("Invalid Farmer rack visit");
++      var bag=c.getInventory();
++      var prior=IntStream.range(0,bag.getSlots()).mapToObj(i->bag.getStackInSlot(i).copy()).toList();
++      var requests=((IStandardRequestManager)colony.getRequestManager()).getRequestIdentitiesDataStore().getIdentities();
++      var local=requests.values().stream().filter(r->r.getRequest() instanceof Pickup
++          && r.getRequester().getLocation().equals(farm.getLocation()) && r.getState()==RequestState.IN_PROGRESS).toList();
++      if(!ordinary.complete() || ordinary.reserved()!=0 || ordinary.minimum() || ordinary.transit()!=0
++          || !nativeOutputRequests(farm,wheat).isEmpty() || !farmToolsOnly(c)
++          || ordinary.request() && (local.size()!=1 || local.getFirst().hasParent() || local.getFirst().hasChildren()
++              || !local.getFirst().getDeliveries().isEmpty() || !unassignedToCourier(colony,local.getFirst().getId())
++              || !local.getFirst().getRequester().getId().equals(farm.getRequester().getId())))
++         throw new IllegalStateException("Wheat earmarked for another request");
+       var result=collectFromRack(colony,level,actor,List.of(wheat),Set.of(),false,false,false,farm,source,new ArrayList<>(),null);
+       int paid=stock-testGrain(source.getInventory()),increase=testGrain(c.getInventory())-held;
++      for(int i=0;i<prior.size();i++){
++         var now=bag.getStackInSlot(i);
++         if(!ItemStack.matches(now,prior.get(i)) && !(prior.get(i).isEmpty() && now.is(Items.WHEAT)))
++            throw new IllegalStateException("Farmer tool or seed changed during wheat pickup");
++      }
++      if(local.stream().anyMatch(r->requests.get(r.getId())!=r || r.getState()!=RequestState.IN_PROGRESS
++          || !unassignedToCourier(colony,r.getId()) || r.hasParent() || r.hasChildren() || !r.getDeliveries().isEmpty()))
++         throw new IllegalStateException("Standing pickup changed during Farmer transfer");
++      ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} outputScope walk={} general={} axe={} paid={}",level.getGameTime(),
++          arriving,local.size(),prior.stream().filter(s->s.is(Items.WOODEN_AXE)).count(),paid);
+       if(paid<0 || paid>units || increase!=paid || c.getJob()!=job || c.getWorkBuilding()!=farm

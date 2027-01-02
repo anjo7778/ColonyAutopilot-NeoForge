@@ -1,0 +1,16 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -740,4 +740,13 @@
+                 throw new IllegalStateException("Native Farmer meal changed job, cargo or bread balance");
++            if(saved.stream().anyMatch(s->s.is(Items.WOODEN_AXE))){
++                if(!HutRecipeProcurement.farmToolsOnly(c)
++                    || saved.stream().filter(s->s.is(Items.WOODEN_AXE)).mapToInt(ItemStack::getCount).sum()!=1
++                    || saved.stream().anyMatch(s->!s.isEmpty() && (FoodUtils.EDIBLE.test(s) || s.is(Items.WHEAT)))
++                    || FoundingTimber.carrying(actor) || HutRecipeProcurement.onDelivery(actor))
++                    throw new IllegalStateException("Farmer used cargo as equipment");
++                ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} axeDiner paid={} retained=true fed={}",level.getGameTime(),delta,c.getSaturation());
++            }
+             ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} farmSearch paid={} food={} fed={}",level.getGameTime(),delta,food,c.getSaturation());
+             return paid;
+         }

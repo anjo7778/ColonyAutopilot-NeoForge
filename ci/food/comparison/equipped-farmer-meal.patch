@@ -1,0 +1,13 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -665,6 +665,7 @@
+             || seat.getHiringMode()==com.minecolonies.api.colony.buildings.HiringMode.LOCKED)return false;
++        if(!HutRecipeProcurement.farmToolsOnly(c))return false;
+         for(int i=0;i<c.getInventory().getSlots();i++){
+             var s=c.getInventory().getStackInSlot(i);
+-            if(!s.isEmpty() && (!(s.is(Items.WHEAT_SEEDS) || s.is(Items.WOODEN_HOE)) || FoodUtils.EDIBLE.test(s)))return false;
++            if(!s.isEmpty() && FoodUtils.EDIBLE.test(s))return false;
+         }
+         return true;
+     }
