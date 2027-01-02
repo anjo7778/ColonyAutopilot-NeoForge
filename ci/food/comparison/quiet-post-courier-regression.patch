@@ -1,0 +1,55 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java b/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java
+@@ -629,3 +629,4 @@
+    private static int postObservations;
++   private static int doseFrames,doseReviews;
+    // Synthetic fixture only. Count successive prerequisites during the
+@@ -659,5 +660,16 @@
+             var unit=rack.getInventory().getStackInSlot(i);
+-            if(ItemStack.isSameItemSameComponents(unit,item) && unit.getCount()>1){steps[10]++;break;}
++            if(ItemStack.isSameItemSameComponents(unit,item) && unit.getCount()>1){
++               steps[10]++;
++               if(doseFrames++<20){
++                  var care=receivingPost(patient);
++                  ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} postWindow reviews={} carrier={} empty={} interrupt={} covered={} patient={} aboveFloor={} sent={}",
++                     level.getGameTime(),doseReviews,quietCarrier(c,level,courier,source,guard.getWorkBuilding()),
++                     snapshot(r.getInventory()).isEmpty(),job.canAIBeInterrupted(),coveredResident(c,level,r),
++                     care!=null,care!=null && spareAtDepot(care,source,rack,item),patient.getPersistentData().contains(SENT));
++               }
++               break;
++            }
+          }
+          return;
+@@ -910,4 +910,5 @@
+       nextDose.put(colony,now+100);
++      doseReviews++;
+       for(var g:residents){
+@@ -934,5 +934,11 @@
+             if(care==null || care.colony()!=colony || !spareAtDepot(care,depot,source,unit))return;
+-            if(!TickBudget.optional() || WorkstationWalk.prepareDry(level,actor,post.getID(),false,false)==null)return;
++            int stock=new HutRecipeProcurement.Trial(source.getInventory(),null).count(unit);
++            if(!TickBudget.optional() || WorkstationWalk.prepareDry(level,actor,post.getID(),false,false)==null){
++               if(doseFrames++<40)ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} postWalk dry=false",now);
++               return;
++            }
+             if(!same(care,receivingPost(guard)) || !quietCarrier(colony,level,actor,depot,post)
+@@ -940,4 +946,10 @@
+             var trip=new DoseTrip(care,guard,depot,job,now,snapshot(bag));
+             FoundingFood.walkDose(level,actor,post.getID(),trip);
++            if(stock<2 || new HutRecipeProcurement.Trial(source.getInventory(),null).count(unit)!=stock-1
++                || trip.bag().size()!=1 || !ItemStack.matches(trip.bag().getFirst(),unit)
++                || !guard.getPersistentData().getBoolean(SENT) || p.getWorkBuilding()!=depot || !job.getTaskQueue().isEmpty())
++               throw new IllegalStateException("Invalid medical departure");
++            ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} postWalk paid=1 depot={} held=1",now,stock-1);
+             source.setChanged();
+@@ -971,5 +985,12 @@
+              || !moveOne(actor.getCitizenData().getInventory(),target.getInventory(),new ItemStack(carrotItem())))return;
++         if(!snapshot(actor.getCitizenData().getInventory()).isEmpty()
++             || new HutRecipeProcurement.Trial(target.getInventory(),null).count(new ItemStack(carrotItem()))!=1
++             || guard.getCitizenData().getJob()!=care.job() || !guard.getCitizenData().getCitizenDiseaseHandler().isSick()
++             || actor.getCitizenData().getJob()!=job || level.getGameTime()<=start)
++            throw new IllegalStateException("Invalid medical arrival");
++         ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} postReceipt deposited=1 held=0 age={}",level.getGameTime(),level.getGameTime()-start);
+          target.setChanged();
+          if(economy!=null)economy.hutSupplyChanged(care.colony());

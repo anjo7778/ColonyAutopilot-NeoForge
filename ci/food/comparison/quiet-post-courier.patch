@@ -1,0 +1,250 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java b/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java
+@@ -684,6 +684,161 @@
+    private static Context context(EntityCitizen patient,boolean mutation,boolean stationary){
++      return context(patient,mutation,stationary,false);
++   }
++
++   // Only a courier's destination check can observe an eating patient. It
++   // does not authorize the Guard to take anything or change the AI state.
++   private static Context context(EntityCitizen patient,boolean mutation,boolean stationary,boolean receiving){
+       if (patient.level() instanceof ServerLevel level
+          && level.getServer().isSameThread()
+          && patient.getCitizenAI() != null
+-         && (mutation ? patient.getCitizenAI().getState() == DiseaseState.GO_TO_HUT : patient.getCitizenAI().getState() instanceof DiseaseState)
++         && (receiving ? stationary && !mutation
++               && patient.getCitizenAI().getState() instanceof com.minecolonies.core.entity.ai.minimal.EntityAIEatTask.EatingState
++            : mutation ? patient.getCitizenAI().getState() == DiseaseState.GO_TO_HUT : patient.getCitizenAI().getState() instanceof DiseaseState)
+          && patient.isAlive()
+          && !patient.isRemoved()
+@@ -773,4 +773,154 @@
+    }
+ 
++   private static final Map<IColony,Long> nextDose=new WeakHashMap<>();
++   private static final String SENT="colonyautopilot:post_dose";
++   private static Item carrotItem(){return net.minecraft.world.item.Items.CARROT;}
++
++   private static boolean quietCarrier(IColony colony,ServerLevel level,EntityCitizen actor,IBuilding depot,IBuilding post){
++      var c=actor.getCitizenData();
++      if(c==null || c.isChild() || c.isPaused() || c.isAsleep() || c.isWorking() || c.getSaturation()<6
++          || !PickupStock.current(colony,level,actor) || actor.isUsingItem() || actor.getLastHurtByMob()!=null
++          || FoundingFood.nativeResting(actor) || !level.isDay() || c.getWorkBuilding()!=depot || depot==null
++          || !(c.getJob() instanceof JobDeliveryman job) || job.getCitizen()!=c || !job.getTaskQueue().isEmpty()
++          || !(job instanceof CourierMealCustody.NativeJob access) || !job.canAIBeInterrupted()
++          || !depot.getAllAssignedCitizen().contains(c) || c.getInventory().getSlots()>128
++          || FoundingTimber.dryCargoReturnPending(actor) || FoundingFarmField.carryingFieldTask(level,actor)
++          || CitizenWoodConversion.carrying(actor) || CarpenterPrerequisite.carrying(actor)
++          || actor.getPersistentData().contains("colonyautopilot:pre_order_raw")
++          || !AutopilotConfig.masterOn() || !AutopilotConfig.hutProcurement(colony) || !supplyAuthority(colony)
++          || !GovernorSettings.enabled(colony) || !GovernorSettings.permits(colony,StrategicPolicy.Category.SPENDING)
++          || !HutRecipeProcurement.withoutWarehouse(colony) || EmergencyDirector.active(colony,EmergencyDirector.Kind.MEDICAL)
++          || EmergencyDirector.active(colony,EmergencyDirector.Kind.DEFENSE) || !level.isLoaded(post.getID())
++          || !level.isLoaded(depot.getID()) || !WorkstationWalk.entityActive(level,actor.blockPosition())
++          || ProviderMilitary.changeHold(c,MilitaryApi.CitizenOperation.ECONOMIC_WORK,null,post.getID())!=null)return false;
++      var custody=access.colonyautopilot$mealCustody();
++      return custody!=null && custody.ongoing()!=null && custody.ongoing().isEmpty() && custody.legacyCount()==0;
++   }
++
++   private static Context receivingPost(EntityCitizen guard){
++      var care=context(guard,false,true,true);
++      if(care==null || !care.level().isLoaded(care.hut().getID()) || !(care.job() instanceof AbstractJobGuard) || !care.cargo().isEmpty()
++          || care.person().getInventory().getSlots()>128 || VISITS.containsKey(guard)
++          || !RemoteDefense.quietPost(care.colony(),care.level(),guard) || FoundingFood.ownsMovement(guard)
++          || !HutRecipeProcurement.inReach(care.level(),guard,care.hut().getID())
++          || !(care.level().getBlockEntity(care.hut().getID()) instanceof TileEntityRack rack)
++          || !storage(care,rack) || rack.getInventory().getSlots()>128)return null;
++      var active=requests(care);
++      if(active==null)return null;
++      int missing=0;
++      for(var line:care.cures()){
++         if(has(care,line))continue;
++         var unit=line.getItemStack().copyWithCount(1);
++         if(!unclaimed(care.colony(),care.level(),care.hut(),rack,unit) || competing(care,unit,active))return null;
++         int stock=freeStock(care,List.of(rack),unit,active);
++         if(stock>0)continue;
++         if(stock<0 || !unit.is(carrotItem()) || !new HutRecipeProcurement.Trial(rack.getInventory(),null).insert(unit))return null;
++         missing++;
++      }
++      return missing==1?care:null;
++   }
++
++   private static boolean unclaimed(IColony c,ServerLevel level,IBuilding hut,TileEntityRack rack,ItemStack unit){
++      var v=PickupStock.inspect(c,level,hut,rack,unit);
++      return v.complete() && !v.request() && !v.minimum() && v.reserved()==0 && v.transit()==0;
++   }
++
++   // Count only distinct loaded hut inventories. Stop as soon as enough
++   // uncommitted units are visible. Never draw from the other workplaces.
++   private static boolean spareAtDepot(Context care,IBuilding depot,TileEntityRack source,ItemStack unit){
++      var c=care.colony();
++      var level=care.level();
++      if(c.getCitizenManager().getCitizens().size()>32 || depot.getTileEntity()!=source
++          || !unclaimed(c,level,depot,source,unit) || source.getInventory().getSlots()>128)return false;
++      int keep=nativeRemedyReserve(c,unit);
++      int total=new HutRecipeProcurement.Trial(source.getInventory(),null).count(unit);
++      if(keep<=0 || total<2)return false;
++      var seen=Collections.newSetFromMap(new IdentityHashMap<IItemHandlerModifiable,Boolean>());
++      seen.add(source.getInventory());
++      for(var p:c.getCitizenManager().getCitizens()){
++         for(var hut:new IBuilding[]{p.getWorkBuilding(),p.getHomeBuilding()}){
++            if(total>keep)return true;
++            if(hut==null || hut==depot || hut==care.hut() || hut.getBuildingLevel()<1 || !level.isLoaded(hut.getID())
++                || !(level.getBlockEntity(hut.getID()) instanceof TileEntityRack rack) || hut.getTileEntity()!=rack
++                || rack.getInventory().getSlots()>128 || !seen.add(rack.getInventory()))continue;
++            if(seen.size()>8)return false;
++            int n=new HutRecipeProcurement.Trial(rack.getInventory(),null).count(unit);
++            if(n>0 && unclaimed(c,level,hut,rack,unit))total+=Math.min(n,64);
++         }
++      }
++      return total>keep;
++   }
++
++   private static boolean moveOne(IItemHandlerModifiable from,IItemHandlerModifiable to,ItemStack unit){
++      if(from==to || from.getSlots()>128 || to.getSlots()>128)return false;
++      var joined=new CombinedInvWrapper(new IItemHandlerModifiable[]{from,to});
++      var before=new HutRecipeProcurement.Trial(joined,null);
++      var dest=new HutRecipeProcurement.Trial(to,null);
++      if(!dest.insert(unit.copy()))return false;
++      var after=Arrays.stream(before.slots).map(ItemStack::copy).toArray(ItemStack[]::new);
++      int slot=0;
++      while(slot<from.getSlots() && !ItemStack.isSameItemSameComponents(after[slot],unit))slot++;
++      if(slot==from.getSlots() || !ItemStack.matches(unit,from.extractItem(slot,1,true)))return false;
++      after[slot].shrink(1);
++      for(int i=0;i<to.getSlots();i++)after[from.getSlots()+i]=dest.slots[i].copy();
++      return before.commit(joined,new HutRecipeProcurement.Step(unit,after));
++   }
++
++   // One paid unit per observed illness. A lost route leaves the physical
++   // stack in the bag. No receipt survives a reload or permits a refund.
++   static void offerDose(IColony colony,ServerLevel level,List<ICitizenData> residents){
++      long now=level.getGameTime();
++      if(!level.getServer().isSameThread() || !level.isDay() || !AutopilotConfig.masterOn() || !AutopilotConfig.hutProcurement(colony) || residents.size()>32
++          || nextDose.getOrDefault(colony,Long.MIN_VALUE)>now || !TickBudget.optional())return;
++      nextDose.put(colony,now+100);
++      for(var g:residents){
++         if(g.getColony()!=colony || !(g.getJob() instanceof AbstractJobGuard))continue;
++         if(!(g.getEntity().orElse(null) instanceof EntityCitizen guard))continue;
++         if(!g.getCitizenDiseaseHandler().isSick()){
++            if(guard.getPersistentData().contains(SENT))guard.getPersistentData().remove(SENT);
++            continue;
++         }
++         if(g.getWorkBuilding()==null || !level.isLoaded(g.getWorkBuilding().getID())
++             || guard.getPersistentData().contains(SENT))continue;
++         for(var p:residents){
++            if(!(p.getJob() instanceof JobDeliveryman job) || !(p.getEntity().orElse(null) instanceof EntityCitizen actor))continue;
++            var depot=p.getWorkBuilding();
++            var post=g.getWorkBuilding();
++            if(!quietCarrier(colony,level,actor,depot,post) || !actor.getNavigation().isDone()
++                || FoundingFood.ownsMovement(actor) || FoundingFood.hasSupplyErrand(actor,now)
++                || FoundingFood.hasHarvestErrand(actor,now) || FoundingFood.hasHerdErrand(actor,now)
++                || FoundingFood.hasWoolErrand(actor,now) || FoundingFood.hasProspectingErrand(actor,now)
++                || !HutRecipeProcurement.inReach(level,actor,depot.getID())
++                || depot.getID().distSqr(post.getID())>1024 || !coveredResident(colony,level,p)
++                || !(level.getBlockEntity(depot.getID()) instanceof TileEntityRack source))continue;
++            var unit=new ItemStack(carrotItem());
++            var bag=p.getInventory();
++            if(!snapshot(bag).isEmpty())continue;
++            var care=receivingPost(guard);
++            if(care==null || care.colony()!=colony || !spareAtDepot(care,depot,source,unit))return;
++            if(!TickBudget.optional() || WorkstationWalk.prepareDry(level,actor,post.getID(),false,false)==null)return;
++            if(!same(care,receivingPost(guard)) || !quietCarrier(colony,level,actor,depot,post)
++                || !HutRecipeProcurement.inReach(level,actor,depot.getID()) || !spareAtDepot(care,depot,source,unit)
++                || !snapshot(bag).isEmpty() || !moveOne(source.getInventory(),bag,unit)){WorkstationWalk.forgetDry(actor);return;}
++            guard.getPersistentData().putBoolean(SENT,true);
++            var trip=new DoseTrip(care,guard,depot,job,now,snapshot(bag));
++            FoundingFood.walkDose(level,actor,post.getID(),trip);
++            source.setChanged();
++            if(economy!=null)economy.hutSupplyChanged(colony);
++            return;
++         }
++      }
++   }
++
++   record DoseTrip(Context care,EntityCitizen guard,IBuilding depot,JobDeliveryman job,long start,List<ItemStack> bag){
++      boolean current(AbstractEntityCitizen carrier,BlockPos target){
++         var l=care.level();
++         var c=care.colony();
++         var post=care.hut();
++         if(!(carrier instanceof EntityCitizen actor) || actor.level()!=l || !l.getServer().isSameThread()
++             || !post.getID().equals(target) || l.getGameTime()<start || l.getGameTime()-start>1200
++             || actor.getCitizenData()!=job.getCitizen() || actor.getCitizenData()==null || actor.getCitizenData().getJob()!=job
++             || !quietCarrier(c,l,actor,depot,post) || !guard.isAlive() || guard.level()!=l || guard.getCitizenData()!=care.person()
++             || care.person().getJob()!=care.job() || care.person().getWorkBuilding()!=post
++             || !guard.getPersistentData().getBoolean(SENT) || !care.person().getCitizenDiseaseHandler().isSick() || care.person().getCitizenDiseaseHandler().getDisease()!=care.disease()
++             || care.person().isPaused() || care.person().isAsleep() || !RemoteDefense.quietPost(c,l,guard)
++             || DashboardSiteSettings.protectedBuilding(c,target) || DashboardSiteSettings.protectedBuilding(c,depot.getID())
++             || depot.isDeconstructed() || post.isDeconstructed() || c.getServerBuildingManager().getBuilding(target)!=post
++             || c.getServerBuildingManager().getBuilding(depot.getID())!=depot)return false;
++         var now=snapshot(actor.getCitizenData().getInventory());
++         return bag.size()==now.size() && bag.stream().allMatch(s->now.stream().anyMatch(t->ItemStack.matches(s,t)));
++      }
++      void arrive(AbstractEntityCitizen actor){
++         var post=care.hut();
++         var level=care.level();
++         if(!current(actor,post.getID()) || !same(care,receivingPost(guard))
++             || !coveredResident(care.colony(),level,actor.getCitizenData())
++             || !HutRecipeProcurement.inReach(level,actor,post.getID())
++             || !(level.getBlockEntity(post.getID()) instanceof TileEntityRack target)
++             || !moveOne(actor.getCitizenData().getInventory(),target.getInventory(),new ItemStack(carrotItem())))return;
++         target.setChanged();
++         if(economy!=null)economy.hutSupplyChanged(care.colony());
++      }
++   }
++
+    // Native tavern beds are permanent homes for assigned residents.
+    // Visitors have no reciprocal living-module assignment.
+    private static boolean residential(IBuilding hut) {
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -162,4 +162,5 @@
+             || EmergencyDirector.active(colony, EmergencyDirector.Kind.MEDICAL)) return;
++        EarlyCitizenCare.offerDose(colony,level,residents);
+         for (var citizen : residents) {
+             if (citizen.isChild() || citizen.isPaused() || citizen.isAsleep() || citizen.getSaturation() >= 6
+@@ -1280,4 +1280,8 @@
+     }
+ 
++   static void walkDose(ServerLevel level,AbstractEntityCitizen actor,BlockPos target,EarlyCitizenCare.DoseTrip trip){
++      taskGoal(level,actor,target).dose=trip;
++   }
++
+    private static FoundingFood.ForageTrip taskGoal(ServerLevel level, AbstractEntityCitizen actor, BlockPos target) {
+       FoundingFood.ForageTrip goal = actor.goalSelector
+@@ -1301,3 +1305,4 @@
+       goal.ownGuardTool = null;
++      goal.dose = null;
+       goal.fieldWorkplace = null;
+@@ -1405,3 +1410,4 @@
+       private IBuilding fieldWorkplace;
++      private EarlyCitizenCare.DoseTrip dose;
+       private IBuilding benchHall;
+@@ -1435,3 +1441,4 @@
+          this.ownGuardTool = null;
++         this.dose = null;
+          this.fieldWorkplace = null;
+@@ -1450,3 +1457,8 @@
+       public boolean canUse() {
++         if(this.dose!=null){
++            if(this.dose.current(this.actor,this.bush))return true;
++            this.bush=null;
++            this.dose=null;
++            return false;
++         }
+          if (this.supplyGatherCompletion != null && (this.raw == null || this.bush == null || this.actor.level().getGameTime() > this.expires)) {
+@@ -1654,3 +1667,16 @@
+       public void tick() {
+          ServerLevel level = (ServerLevel)this.actor.level();
++         if(this.dose!=null){
++            if(!this.canUse())return;
++            var status=WorkstationWalk.approachDry(level,this.actor,this.bush,false,false);
++            if(status==WorkstationWalk.DryStatus.WALKING)return;
++            var trip=this.dose;
++            this.bush=null;
++            this.dose=null;
++            WorkstationWalk.forgetDry(this.actor);
++            if(status==WorkstationWalk.DryStatus.ARRIVED)trip.arrive(this.actor);
++            return;
++         }
+          if (this.prospectingArrivalUntil <= 0L || this.canUse()) {
