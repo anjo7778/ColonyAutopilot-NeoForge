@@ -1,0 +1,51 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -364,6 +364,30 @@
+     private static boolean waitingFarmer(ICitizenData c){
+         return waitingFarmer(c,false);
+     }
+ 
++    // A paid loaf at the end of a real Hall deposit/bake. Closing the
++    // Farm order ends the Builder's claim but not the need to eat.
++    // This branch grants no permission to leave the workplace.
++    private static boolean idleBuilderDiner(ICitizenData c){
++        if(!(c.getJob() instanceof JobBuilder job) || job.getWorkerAI()==null || c.getSaturation()>=6
++            || !(c.getWorkBuilding() instanceof BuildingBuilder hut) || hut.hasWorkOrder()
++            || hut.getManualMode() || hut.isDeconstructed() || hut.getBuildingLevel()<1
++            || !hut.getAllAssignedCitizen().contains(c) || hut.getColony()!=c.getColony()
++            || !(c.getColony().getWorld() instanceof ServerLevel level) || !level.isLoaded(hut.getID())
++            || c.getColony().getServerBuildingManager().getBuilding(hut.getID())!=hut
++            || DashboardSiteSettings.protectedBuilding(c.getColony(),hut.getID())
++            || !HutRecipeProcurement.withoutWarehouse(c.getColony()) || !RecoveryWindow.awake(c,level))return false;
++        var seat=hut.getModule(com.minecolonies.core.colony.buildings.modules.WorkerBuildingModule.class);
++        var actor=c.getEntity().orElse(null);
++        long now=level.getGameTime();
++        return seat!=null && seat.getAssignedCitizen().contains(c)
++            && seat.getHiringMode()!=com.minecolonies.api.colony.buildings.HiringMode.MANUAL
++            && seat.getHiringMode()!=com.minecolonies.api.colony.buildings.HiringMode.LOCKED
++            && actor!=null && PickupStock.current(c.getColony(),level,actor)
++            && !FoundingTimber.dryCargoReturnPending(actor) && !CitizenWoodConversion.carrying(actor)
++            && !CarpenterPrerequisite.carrying(actor) && !hasSupplyErrand(actor,now)
++            && !hasWoolErrand(actor,now) && !hasProspectingErrand(actor,now) && !hasHerdErrand(actor,now);
++    }
++
+     private static boolean waitingFarmer(ICitizenData c,boolean onReturn){
+         if(!(c.getJob() instanceof com.minecolonies.core.colony.jobs.JobFarmer)
+@@ -411,6 +436,6 @@
+         boolean builder=waitingFarmBuilder(c);
+         boolean farmer=waitingFarmer(c,justReturned);
+-        boolean seeking=farmBuilder(c,true,justReturned);
++        boolean seeking=farmBuilder(c,true,justReturned) || justReturned && idleBuilderDiner(c);
+         for(int i=0;i<c.getInventory().getSlots();i++){
+             var held=c.getInventory().getStackInSlot(i);
+@@ -548,6 +573,7 @@
+             && !hasProspectingErrand(actor,level.getGameTime()) && !hasHerdErrand(actor,level.getGameTime());
++        boolean idleDiner=c.getEntity().orElse(null)==actor && idleBuilderDiner(c);
+         if((c.getJob()!=null || c.getWorkBuilding()!=null)
+-                && ((!returned && !onSiteFarmer && !waitingFarmer(c) && !(waitingFarmBuilder(c) && HutRecipeProcurement.withoutWarehouse(colony)))
+-                    || !rationEligible(colony,level,hall,actor,returned || onSiteFarmer))
++                && ((!returned && !idleDiner && !onSiteFarmer && !waitingFarmer(c) && !(waitingFarmBuilder(c) && HutRecipeProcurement.withoutWarehouse(colony)))
++                    || !rationEligible(colony,level,hall,actor,returned || onSiteFarmer || idleDiner))
+             || hall.getBuildingLevel()<1 || !PickupStock.current(colony,level,actor)
+             || !HutRecipeProcurement.inReach(level,actor,hall.getID()) || !NativeFarmerDump.allowed(colony,level,actor.blockPosition())

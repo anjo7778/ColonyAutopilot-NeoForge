@@ -1,0 +1,26 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -621,5 +621,10 @@
+         var bag=c.getInventory();
+-        var saved=(returned || onSiteFarmer)?IntStream.range(0,bag.getSlots()).mapToObj(i->bag.getStackInSlot(i).copy()).toList():java.util.List.<ItemStack>of();
++        var saved=(returned || onSiteFarmer || idleDiner)?IntStream.range(0,bag.getSlots()).mapToObj(i->bag.getStackInSlot(i).copy()).toList():java.util.List.<ItemStack>of();
++        if(idleDiner && (returned || onSiteFarmer || followUp || food>=6 || !idleBuilderDiner(c)
++            || canCollectRation(c) || rationEligible(colony,level,hall,actor) || !rationEligible(colony,level,hall,actor,true)
++            || !HutRecipeProcurement.inReach(level,actor,hall.getID()) || HutRecipeProcurement.onDelivery(actor)
++            || c.isChild() || c.isPaused() || c.isAsleep() || c.getCitizenDiseaseHandler().isSick()))
++            throw new IllegalStateException("Idle dining widened Builder trip or took a protected meal");
+         if(returned && (!farmBuilder(c,true,true) || !rationEligible(colony,level,hall,actor,true)
+             || c.getCitizenDiseaseHandler().isSick() || c.isChild() || c.isPaused() || c.isAsleep()
+@@ -638,5 +643,12 @@
+         if(ate!=(c.getSaturation()>food) || before-after!=(ate?1:0))
+             throw new IllegalStateException("Unbalanced paid grower meal");
++        if(idleDiner){
++            if(work!=c.getWorkBuilding() || priorJob!=c.getJob() || ((BuildingBuilder)work).hasWorkOrder()
++                || saved.size()!=bag.getSlots() || IntStream.range(0,bag.getSlots()).anyMatch(i->!ItemStack.matches(saved.get(i),bag.getStackInSlot(i))))
++                throw new IllegalStateException("Idle Builder meal changed duties or cargo");
++            ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} idleDining paid={} food={} fed={} preserved=true",
++                level.getGameTime(),before-after,food,c.getSaturation());
++        }
+         if(onSiteFarmer){
+             if(localHoe)ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} hoeRation followUp={} paid={} before={} fed={} ready={} requestLive={}",

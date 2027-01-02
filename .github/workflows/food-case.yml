@@ -65,6 +65,9 @@ on:
       field_hoe:
         type: boolean
         default: false
+      spare_and_builder:
+        type: boolean
+        default: false
       population:
         type: string
         required: true
@@ -86,6 +89,7 @@ jobs:
       PAID_KIT_DEPARTURE: ${{ inputs.paid_kit_departure }}
       FARMER_RESIDENCE_CARE: ${{ inputs.farmer_residence_care }}
       RESIDENCE_GATE_OBSERVER: ${{ inputs.residence_gate_observer }}
+      SPARE_AND_BUILDER: ${{ inputs.spare_and_builder }}
       FIELD_HOE: ${{ inputs.field_hoe }}
       BLOCKING_HOE_RATION: ${{ inputs.blocking_hoe_ration }}
       SINGLE_WHEAT_OWNER: ${{ inputs.single_wheat_owner }}
@@ -167,6 +171,9 @@ jobs:
           fi
           if [ "$RESIDENCE_GATE_OBSERVER" = true ]; then
             test "$FARMER_RESIDENCE_CARE" = true
+          fi
+          if [ "$SPARE_AND_BUILDER" = true ]; then
+            test "$FIELD_HOE" = true
           fi
           if [ "$FIELD_HOE" = true ]; then
             test "$BLOCKING_HOE_RATION" = true
@@ -337,6 +344,11 @@ jobs:
                                                     if [ "$FIELD_HOE" = true ]; then
                                                       git apply --recount ci/food/comparison/field-hoe.patch
                                                       git apply --recount ci/food/comparison/field-hoe-regression.patch
+                                                      if [ "$SPARE_AND_BUILDER" = true ]; then
+                                                        git apply --recount ci/food/comparison/field-hoe-stock.patch
+                                                        git apply --recount ci/food/comparison/idle-builder-dining.patch
+                                                        git apply --recount ci/food/comparison/idle-builder-dining-regression.patch
+                                                      fi
                                                     fi
                                                   fi
                                                 fi

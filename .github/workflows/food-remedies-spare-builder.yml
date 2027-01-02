@@ -1,0 +1,41 @@
+name: Test spare hoe inventory and idle Builder meals
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: paired-food
+  cancel-in-progress: false
+jobs:
+  plains:
+    strategy:
+      fail-fast: false
+      matrix:
+        change: [remedies]
+        population: [adults]
+    uses: ./.github/workflows/food-case.yml
+    with:
+      population: ${{ matrix.population }}
+      climate: plains
+      same_visit_remedies: true
+      founding_cargo_audit: true
+      dining_replant: true
+      builder_return: true
+      paid_bill_walk: true
+      active_dining: true
+      paid_kit_departure: true
+      farmer_residence_care: true
+      residence_gate_observer: true
+      committed_dining: true
+      farmer_transaction_meal: true
+      protect_active_remedy: true
+      first_field_ration: true
+      farm_wheat_arrival: true
+      residence_pickup_scope: true
+      harvest_reserve_meal: true
+      farm_rack_return: true
+      single_wheat_owner: true
+      blocking_hoe_ration: true
+      field_hoe: true
+      spare_and_builder: true
+      comparison: ${{ matrix.change }}

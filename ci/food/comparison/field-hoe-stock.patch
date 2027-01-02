@@ -1,0 +1,25 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+@@ -6143,16 +6143,20 @@
+             || !farm.getOpenRequestsOfType(c.getId(),TypeToken.of(Tool.class)).isEmpty())return "ineligible";
+-        int uses=0;
++        int uses=0,carried=0;
+         for(int i=0;i<bag.getSlots();i++){
+             var tool=bag.getStackInSlot(i);
+             if(!tool.is(ItemTags.HOES))continue;
+             if(!tool.isDamageableItem() || !tool.is(Items.WOODEN_HOE))return "other_tool";
++            carried+=tool.getCount();
+             uses+=tool.getMaxDamage()-tool.getDamageValue();
+         }
+         // One small field pass. Do not buy a speculative first tool.
+-        if(uses<=0 || uses>=32)return "life";
++        if(carried!=1 || uses<=0 || uses>=32)return "life";
+         if(!ItemHandlerHelper.insertItemStacked(bag,hoe.copy(),true).isEmpty())return "full";
+-        if(EmergencySupplies.count(farm,s->s.is(ItemTags.HOES))!=0
++        // The building total includes all assigned citizens' inventories.
++        // The one worn hoe just counted is in this Farmer's bag.
++        if(!farm.getAllAssignedCitizen().contains(c) || farm.getItemHandlerCap()==null
++            || EmergencySupplies.count(farm,s->s.is(ItemTags.HOES))!=carried
+             || EmergencySupplies.count(hall,s->s.is(ItemTags.HOES))!=0)return "stock";
+         var view=PickupStock.inspect(colony,level,hall,rack,hoe);
