@@ -92,6 +92,9 @@ on:
       first_ripe_serving:
         type: boolean
         default: false
+      employed_replant:
+        type: boolean
+        default: false
       single_diner_and_sow:
         type: boolean
         default: false
@@ -134,6 +137,7 @@ jobs:
       PAID_KIT_DEPARTURE: ${{ inputs.paid_kit_departure }}
       FARMER_RESIDENCE_CARE: ${{ inputs.farmer_residence_care }}
       RESIDENCE_GATE_OBSERVER: ${{ inputs.residence_gate_observer }}
+      EMPLOYED_REPLANT: ${{ inputs.employed_replant }}
       SINGLE_DINER_AND_SOW: ${{ inputs.single_diner_and_sow }}
       PRODUCTION_BALANCE_OBSERVER: ${{ inputs.production_balance_observer }}
       PAID_FARMER_SEARCH: ${{ inputs.paid_farmer_search }}
@@ -231,6 +235,9 @@ jobs:
           fi
           if [ "$RESIDENCE_GATE_OBSERVER" = true ]; then
             test "$FARMER_RESIDENCE_CARE" = true
+          fi
+          if [ "$EMPLOYED_REPLANT" = true ]; then
+            test "$SINGLE_DINER_AND_SOW" = true
           fi
           if [ "$SINGLE_DINER_AND_SOW" = true ]; then
             test "$PRODUCTION_BALANCE_OBSERVER" = true
@@ -499,6 +506,12 @@ jobs:
                                                                                       git apply --recount ci/food/comparison/single-diner.patch
                                                                                       git apply --recount ci/food/comparison/sow-in-reach.patch
                                                                                       git apply --recount ci/food/comparison/single-diner-and-sow-regression.patch
+                                                                                      if [ "$EMPLOYED_REPLANT" = true ]; then
+                                                                                        git apply --recount ci/food/comparison/builder-paid-work.patch
+                                                                                        git apply --recount ci/food/comparison/builder-paid-work-regression.patch
+                                                                                        git apply --recount ci/food/comparison/employed-replant.patch
+                                                                                        git apply --recount ci/food/comparison/employed-replant-regression.patch
+                                                                                      fi
                                                                                     fi
                                                                                   fi
                                                                                 fi

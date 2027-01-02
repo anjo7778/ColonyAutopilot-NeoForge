@@ -1,0 +1,25 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -1103,6 +1103,21 @@
+             if(!vacantSoil(colony,level,hall,rack,actor,soil,slot))continue;
+             if(count(actor,Items.WHEAT_SEEDS)<=prior)return;
++            var job=c.getJob();
++            int stock=count(actor,Items.WHEAT_SEEDS),wheat=count(actor,Items.WHEAT);
++            var areas=nativeAreas(colony);
++            if(colony.getCitizenManager().getCitizens().stream().anyMatch(other->!other.isChild()
++                    && (other.getJob()==null || other.getWorkBuilding()==null))
++                || areas==null || assigned(areas,soil) || !HutRecipeProcurement.inReach(level,actor,soil)
++                || !level.isEmptyBlock(soil.above()) || !level.getBlockState(soil).is(Blocks.FARMLAND)
++                || probes>12 || stock<=prior || stock<=1 || job instanceof com.minecolonies.core.colony.jobs.AbstractJobGuard)
++                throw new IllegalStateException("Unapproved employed replant");
+             use(level,actor,HutPlacement.owner(colony,level),soil,slot,"sowed one harvested seed");
++            boolean planted=level.getBlockState(soil.above()).is(Blocks.WHEAT);
++            int left=count(actor,Items.WHEAT_SEEDS);
++            if(stock-left!=(planted?1:0) || left<prior || count(actor,Items.WHEAT)!=wheat
++                || job!=c.getJob() || work!=c.getWorkBuilding())
++                throw new IllegalStateException("Unbalanced employed replant");
++            ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} spentDrop role={} probes={} gained={} spent={} wheat={}",
++                level.getGameTime(),cutRole(c),probes,stock-prior,stock-left,wheat);
+             return;
+         }

@@ -1,0 +1,78 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -864,5 +864,8 @@
+                   // The crop can be in reach while the soil underneath is not.
+                   // Reuse one already surveyed vacancy without another walk.
++                  if(planting==null && seed>=0 && level.isEmptyBlock(ripe) && count(actor,Items.WHEAT_SEEDS)>priorSeed
++                      && count(actor,Items.WHEAT_SEEDS)>=2 && actor.getCitizenData().getJob()!=null)
++                     spendDrop(colony,level,hall,rack,actor,plots,seed,priorSeed);
+                   if (empty != null && seed >= 0 && level.isEmptyBlock(ripe)
+                         && level.getBlockState(ripe.below()).is(Blocks.FARMLAND)
+@@ -1045,4 +1048,63 @@
+     }
+ 
++    // The last free founder may now hold a job. Only after a legal cut
++    // of fallback wheat, a new drop can pay for one adjacent vacancy.
++    // No additional walk, scheduled task, borrowed seed or military worker.
++    private static void spendDrop(IColony colony,ServerLevel level,IBuilding hall,TileEntityRack rack,
++                                  AbstractEntityCitizen actor,java.util.Set<Long> plots,int slot,int prior){
++        var c=actor.getCitizenData();
++        if(!PickupStock.current(colony,level,actor) || !harvestReturnAllowed(colony,level,hall,actor)
++            || plots.size()>96 || c.getInventory().getSlots()>128 || c.isWorking()
++            || FoundingFood.hasSupplyErrand(actor,level.getGameTime())
++            || !(c.getInventory().getStackInSlot(slot).is(Items.WHEAT_SEEDS))
++            || !SupplyAcquisitions.plain(c.getInventory().getStackInSlot(slot)))return;
++        var residents=colony.getCitizenManager().getCitizens();
++        if(residents.size()>512 || residents.stream().anyMatch(other->!other.isChild()
++            && (other.getJob()==null || other.getWorkBuilding()==null)))return;
++        var work=c.getWorkBuilding();
++        if(work==null || work.getColony()!=colony || !level.isLoaded(work.getID()) || work.isDeconstructed()
++            || work.getBuildingLevel()<1 || colony.getServerBuildingManager().getBuilding(work.getID())!=work
++            || !work.getAllAssignedCitizen().contains(c) || DashboardSiteSettings.protectedBuilding(colony,work.getID())
++            || !PickupStock.accessible(colony,level,work,work.getID()))return;
++        var seat=work.getModule(com.minecolonies.core.colony.buildings.modules.WorkerBuildingModule.class);
++        if(seat==null || !seat.getAssignedCitizen().contains(c)
++            || seat.getHiringMode()==com.minecolonies.api.colony.buildings.HiringMode.MANUAL
++            || seat.getHiringMode()==com.minecolonies.api.colony.buildings.HiringMode.LOCKED)return;
++        if(work instanceof BuildingFarmer farm && c.getJob() instanceof com.minecolonies.core.colony.jobs.JobFarmer job){
++            var fields=farm.getModule(com.minecolonies.core.colony.buildings.modules.BuildingExtensionsModule.class);
++            if(farm.getBuildingLevel()!=1 || fields==null || fields.assignManually() || fields.getOwnedExtensions().size()!=1
++                || job.getWorkerAI()==null || !"IDLE".equals(String.valueOf(job.getWorkerAI().getState()))
++                || !AutopilotConfig.live(colony,AutopilotConfig.FOUNDING_PAID_FIELD)
++                || !(level.getBlockEntity(farm.getID()) instanceof TileEntityRack home)
++                || !home.getPersistentData().getBoolean("colonyautopilot:paid_field_configured")
++                || home.getPersistentData().contains("colonyautopilot:field_relocation")
++                || FoundingFood.fieldWalk(actor,level.getGameTime()) || FoodCommissioning.configuredFields(level,farm).size()!=1)return;
++        }else if(!(work instanceof com.minecolonies.core.colony.buildings.workerbuildings.BuildingBuilder builder)
++            || !(c.getJob() instanceof com.minecolonies.core.colony.jobs.JobBuilder)
++            || builder.getManualMode() || builder.hasWorkOrder())return;
++        var view=PickupStock.inspect(colony,level,hall,rack,new ItemStack(Items.WHEAT_SEEDS));
++        if(!view.complete() || view.request() || view.reserved()!=0 || view.transit()!=0 || view.minimum())return;
++        int probes=0;
++        for(long key:plots){
++            var soil=BlockPos.of(key);
++            if(actor.getEyePosition().distanceToSqr(Vec3.atCenterOf(soil))>13.0 || !level.isLoaded(soil.above())
++                || !level.isEmptyBlock(soil.above()))continue;
++            if(++probes>12)return;
++            if(!vacantSoil(colony,level,hall,rack,actor,soil,slot))continue;
++            if(count(actor,Items.WHEAT_SEEDS)<=prior)return;
++            use(level,actor,HutPlacement.owner(colony,level),soil,slot,"sowed one harvested seed");
++            return;
++        }
++    }
++
+     private static boolean localVacancy(IColony colony,ServerLevel level,IBuilding hall,TileEntityRack rack,
+                                         AbstractEntityCitizen actor,BlockPos soil,int slot){
++        if(actor.getCitizenData().getJob()!=null || actor.getCitizenData().getWorkBuilding()!=null)return false;
++        return vacantSoil(colony,level,hall,rack,actor,soil,slot);
++    }
++
++    private static boolean vacantSoil(IColony colony,ServerLevel level,IBuilding hall,TileEntityRack rack,
++                                      AbstractEntityCitizen actor,BlockPos soil,int slot){
+         if(!level.getServer().isSameThread() || !level.isLoaded(soil) || !level.isLoaded(soil.above())
+@@ -1052,4 +1115,3 @@
+             || !PickupStock.current(colony,level,actor) || FoundingTimber.dryCargoReturnPending(actor)
+-            || actor.getCitizenData().getJob()!=null || actor.getCitizenData().getWorkBuilding()!=null
+             || HutPlacement.owner(colony,level).isCreative() || HutPlacement.owner(colony,level).isSpectator()
+             || !AutopilotConfig.productionPlanning(colony) || !HutRecipeProcurement.withoutWarehouse(colony)

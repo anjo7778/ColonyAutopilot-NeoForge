@@ -1,0 +1,39 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -618,5 +618,25 @@
+        suppliedMeals.remove(actor);
++       if(c.getWorkBuilding() instanceof com.minecolonies.core.colony.buildings.workerbuildings.BuildingBuilder workplace
++           && FoundingFood.waitingFarmBuilder(c) && !workplace.getNeededResources().isEmpty()
++           && workplace.getNeededResources().size()<=16 && c.getInventory().getSlots()<=128 && stageProbes++<64){
++           var bag=c.getInventory();
++           var states=workplace.getNeededResources().values().stream().map(line->{
++               var item=line.getItemStack();
++               return line.getAmount()+"/"+EmergencySupplies.count(workplace,s->ItemStack.isSameItemSameComponents(s,item))
++                   +"/"+line.getAmountInDelivery();
++           }).toList();
++           long free=java.util.stream.IntStream.range(0,bag.getSlots()).filter(i->bag.getStackInSlot(i).isEmpty()).count();
++           var state=actor instanceof com.minecolonies.core.entity.citizen.EntityCitizen e && e.getCitizenAI()!=null
++               ?String.valueOf(e.getCitizenAI().getState()):"unknown";
++           ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} stagedMeal ready={} bill,physical,inbound={} free={} seeds={} wheat={} food={} native={}",
++               level.getGameTime(),stagedFarmOrder(c),states,free,count(actor,Items.WHEAT_SEEDS),count(actor,Items.WHEAT),c.getSaturation(),state);
++       }
+        if(c.getSaturation()>=5 && c.getWorkBuilding() instanceof com.minecolonies.core.colony.buildings.workerbuildings.BuildingBuilder building
+            && PickupStock.current(c.getColony(),level,actor) && stagedFarmOrder(c)){
+@@ -666,7 +686,17 @@
+    private static int careHolds;
++   private static int stageProbes,stageHolds;
+    static String work(IColony colony, ServerLevel level, IBuilding hall, AbstractEntityCitizen actor) {
+       if(FoundingFood.paidBillWalk(actor,level.getGameTime()))return null;
+-      if(usingBill(colony,level,actor))return null;
++      if(usingBill(colony,level,actor)){
++          long age=level.getGameTime()-suppliedMeals.get(actor).paid();
++          if(age<0 || age>=1200 || !stagedFarmOrder(actor.getCitizenData()) || !PickupStock.current(colony,level,actor)
++              || count(actor,Items.WHEAT)!=0 || actor.getPersistentData().contains(HARVEST) || actor.getPersistentData().contains(GRAIN_ROUTE))
++              throw new IllegalStateException("Unfunded or stale Builder work window");
++          if(stageHolds++<48)ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} stagedWork age={} food={}",
++              level.getGameTime(),age,actor.getCitizenData().getSaturation());
++          return null;
++      }
+       // No new trips for patients. Return routes and physical deposits remain intact.
+       if(actor.getCitizenData().getCitizenDiseaseHandler().isSick()

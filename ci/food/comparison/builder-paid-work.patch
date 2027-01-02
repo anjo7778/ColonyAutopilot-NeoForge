@@ -1,0 +1,71 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -581,7 +581,43 @@
+    private static final WeakHashMap<AbstractEntityCitizen,BuilderMeal> builderMeals=new WeakHashMap<>();
++   private static final WeakHashMap<AbstractEntityCitizen,BuilderMeal> suppliedMeals=new WeakHashMap<>();
++
++   // The Builder's inventory is part of the native building handler.
++   // Treat physical coverage only as a reason to yield to native work.
++   // Do not mark any request delivered or release any reservation.
++   private static boolean stagedFarmOrder(ICitizenData c){
++       if(!FoundingFood.waitingFarmBuilder(c)
++           || !(c.getWorkBuilding() instanceof com.minecolonies.core.colony.buildings.workerbuildings.BuildingBuilder hut)
++           || !(c.getJob() instanceof com.minecolonies.core.colony.jobs.JobBuilder job)
++           || job.getWorkerAI()==null || !"NEEDS_ITEM".equals(String.valueOf(job.getWorkerAI().getState()))
++           || hut.getNeededResources().isEmpty() || hut.getNeededResources().size()>16
++           || hut.getItemHandlerCap()==null)return false;
++       var amounts=new java.util.HashMap<net.minecraft.world.item.Item,Integer>();
++       for(var line:hut.getNeededResources().values()){
++           var sample=line.getItemStack();
++           if(!SupplyAcquisitions.plain(sample) || line.getAmount()<=0 || line.getAmount()>1024
++               || line.getAmountInDelivery()!=0)return false;
++           amounts.merge(sample.getItem(),line.getAmount(),Integer::sum);
++       }
++       for(var line:amounts.entrySet()){
++           var sample=new ItemStack(line.getKey());
++           if(EmergencySupplies.count(hut,s->ItemStack.isSameItemSameComponents(s,sample))<line.getValue())return false;
++       }
++       return true;
++   }
+ 
+    static void noteBuilderMeal(ServerLevel level,AbstractEntityCitizen actor){
+        var c=actor.getCitizenData();
++       suppliedMeals.remove(actor);
++       if(c.getSaturation()>=5 && c.getWorkBuilding() instanceof com.minecolonies.core.colony.buildings.workerbuildings.BuildingBuilder building
++           && PickupStock.current(c.getColony(),level,actor) && stagedFarmOrder(c)){
++           suppliedMeals.put(actor,new BuilderMeal(new java.lang.ref.WeakReference<Object>(c.getJob()),
++               new java.lang.ref.WeakReference<Object>(building.getWorkOrder()),level.getGameTime()));
++           return;
++       }
+        if(!(c.getWorkBuilding() instanceof com.minecolonies.core.colony.buildings.workerbuildings.BuildingBuilder hut)
+            || !FoundingFood.waitingFarmBuilder(c) || !hut.getNeededResources().isEmpty()
+@@ -610,5 +646,24 @@
+    }
+ 
++   // With the whole bill physically present, give the same paid Builder a
++   // short window to use it. Only decline NEW fallback grain work.
++   private static boolean usingBill(IColony colony,ServerLevel level,AbstractEntityCitizen actor){
++       var paid=suppliedMeals.get(actor);
++       if(paid==null)return false;
++       var c=actor.getCitizenData();
++       long age=level.getGameTime()-paid.paid();
++       if(age<0 || age>=1200 || c.getSaturation()<=2.5 || paid.job().get()!=c.getJob()
++           || !(c.getWorkBuilding() instanceof com.minecolonies.core.colony.buildings.workerbuildings.BuildingBuilder hut)
++           || !hut.hasWorkOrder() || paid.order().get()!=hut.getWorkOrder() || !PickupStock.current(colony,level,actor)
++           || !HutRecipeProcurement.withoutWarehouse(colony) || !stagedFarmOrder(c)){
++           suppliedMeals.remove(actor);
++           return false;
++       }
++       return !actor.getPersistentData().contains(HARVEST) && !actor.getPersistentData().contains(GRAIN_ROUTE)
++           && count(actor,Items.WHEAT)==0 && !FoundingFood.ownsMovement(actor)
++           && !FoundingTimber.dryCargoReturnPending(actor) && !FoundingFood.hasSupplyErrand(actor,level.getGameTime());
++   }
++
+    private static int billHolds;
+    private static int careHolds;
+    static String work(IColony colony, ServerLevel level, IBuilding hall, AbstractEntityCitizen actor) {
+       if(FoundingFood.paidBillWalk(actor,level.getGameTime()))return null;
++      if(usingBill(colony,level,actor))return null;
+       // No new trips for patients. Return routes and physical deposits remain intact.
+       if(actor.getCitizenData().getCitizenDiseaseHandler().isSick()
