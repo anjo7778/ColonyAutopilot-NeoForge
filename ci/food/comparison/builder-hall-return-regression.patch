@@ -26,7 +26,7 @@ diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.jav
      }
 +    private static int builderOpportunities;
  
-     private static String consumeAtHall(IColony colony,ServerLevel level,IBuilding hall,AbstractEntityCitizen actor){
+     private static final int[] probes=new int[4];
 @@ -510,6 +514,6 @@
              var person=actor.getCitizenData();
 -            boolean seeking=farmBuilder(person,true);
