@@ -1,0 +1,36 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFarmField.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFarmField.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFarmField.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFarmField.java
+@@ -116,6 +116,8 @@
+         }else if(hasKit(worker)){
+             // Recompute the site and placement rights. A changed site needs a new walk.
+             var site=GrowthDirector.foundingFieldSite(level,farm,null);
++            ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} kitArrival valid={} same={} food={}",level.getGameTime(),
++                site!=null,site!=null && site.soil().above().equals(reached),worker.getCitizenData().getSaturation());
+             if(site!=null && site.soil().above().equals(reached)
+                 && level.getBlockEntity(farm.getID()) instanceof TileEntityRack store)
+                 recent.put(colony,place(colony,level,farm,store,worker,site,null));
+@@ -168,7 +170,13 @@
+                             com.backwards.colonyautopilot.api.MilitaryApi.CitizenOperation.ECONOMIC_WORK,null,site.soil().above())==null
+-                        && !FoundingFood.approachFieldTask(level,worker,site.soil().above(),farm))
++                        && !FoundingFood.approachFieldTask(level,worker,site.soil().above(),farm)){
++                        if(!FoundingFood.fieldWalk(worker,level.getGameTime()) || !hasKit(worker) || move.released()!=1)
++                            throw new IllegalStateException("Paid field departure lost worker, kit or debit");
++                        ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} kitWalk paid=1 remaining={} food={}",level.getGameTime(),
++                            worker.blockPosition().distManhattan(site.soil().above()),worker.getCitizenData().getSaturation());
+                         return "Farmer collected the paid scarecrow and started the field walk";
++                    }
+                 }
+             }
+             return outcome==PickupTransaction.Result.MOVED?"Farmer collected one paid scarecrow at the Hall":"paid field pickup "+outcome;
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -1410,6 +1410,9 @@
+                         } else if (this.fieldWorkplace != null && !FoundingFarmField.mayContinueTask(level, this.actor, this.fieldWorkplace)) {
++                            ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} fieldHold food={} remaining={} sick={} protectedJob={}",
++                                level.getGameTime(),citizen.getSaturation(),this.actor.blockPosition().distManhattan(this.bush),
++                                citizen.getCitizenDiseaseHandler().isSick(),WorkforceDirector.protectedEmployment(citizen.getColony(),citizen));
+                            this.bush = null;
+                            return false;
+                         } else if (!this.builderTripStillNeeded(level, citizen)) {

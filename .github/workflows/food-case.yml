@@ -23,6 +23,9 @@ on:
       active_dining:
         type: boolean
         default: false
+      paid_kit_departure:
+        type: boolean
+        default: false
       population:
         type: string
         required: true
@@ -41,6 +44,7 @@ jobs:
       BUILDER_RETURN: ${{ inputs.builder_return }}
       PAID_BILL_WALK: ${{ inputs.paid_bill_walk }}
       ACTIVE_DINING: ${{ inputs.active_dining }}
+      PAID_KIT_DEPARTURE: ${{ inputs.paid_kit_departure }}
       COMPARISON: ${{ inputs.comparison }}
       FOUNDING_CARGO_AUDIT: ${{ inputs.founding_cargo_audit }}
       SAME_VISIT_REMEDIES: ${{ inputs.same_visit_remedies }}
@@ -102,6 +106,9 @@ jobs:
           fi
           if [ "$ACTIVE_DINING" = true ]; then
             test "$PAID_BILL_WALK" = true
+          fi
+          if [ "$PAID_KIT_DEPARTURE" = true ]; then
+            test "$ACTIVE_DINING" = true
           fi
           case "$COMPARISON" in
             base) ;;
@@ -192,10 +199,14 @@ jobs:
                       if [ "$PAID_BILL_WALK" = true ]; then
                         git apply --recount ci/food/comparison/paid-bill-walk.patch
                         git apply --recount ci/food/comparison/paid-bill-walk-regression.patch
-                      if [ "$ACTIVE_DINING" = true ]; then
-                        git apply --recount ci/food/comparison/active-food-search.patch
-                        git apply --recount ci/food/comparison/active-food-search-regression.patch
-                      fi
+                        if [ "$ACTIVE_DINING" = true ]; then
+                          git apply --recount ci/food/comparison/active-food-search.patch
+                          git apply --recount ci/food/comparison/active-food-search-regression.patch
+                          if [ "$PAID_KIT_DEPARTURE" = true ]; then
+                            git apply --recount ci/food/comparison/paid-kit-departure.patch
+                            git apply --recount ci/food/comparison/paid-kit-departure-regression.patch
+                          fi
+                        fi
                       fi
                     fi
                   fi

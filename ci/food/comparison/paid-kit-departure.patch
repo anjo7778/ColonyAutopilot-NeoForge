@@ -1,0 +1,27 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFarmField.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFarmField.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFarmField.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFarmField.java
+@@ -153,6 +153,18 @@
+             if(outcome==PickupTransaction.Result.MOVED || outcome==PickupTransaction.Result.RETURNED){
+                 rack.setChanged();
+                 HutRecipeProcurement.stockChanged(colony);
+             }
++            // Begin the real field walk on this funded visit if an ordinary
++            // bounded survey can already supply a safe destination.
++            if(outcome==PickupTransaction.Result.MOVED && move.arrived()==1 && hasKit(worker)
++                && firstField(colony,level,hall,worker,farm) && !FoundingFood.ownsMovement(worker)){
++                var seat=farm.getModule(com.minecolonies.core.colony.buildings.modules.WorkerBuildingModule.class);
++                if(seat!=null && seat.getAssignedCitizen().contains(worker.getCitizenData())
++                    && seat.getHiringMode()!=com.minecolonies.api.colony.buildings.HiringMode.MANUAL
++                    && seat.getHiringMode()!=com.minecolonies.api.colony.buildings.HiringMode.LOCKED){
++                    var site=GrowthDirector.foundingFieldSite(level,farm,null);
++                    if(site!=null && permittedSite(colony,level,farm,site,null)
++                        && ProviderMilitary.changeHold(worker.getCitizenData(),
++                            com.backwards.colonyautopilot.api.MilitaryApi.CitizenOperation.ECONOMIC_WORK,null,site.soil().above())==null
++                        && !FoundingFood.approachFieldTask(level,worker,site.soil().above(),farm))
++                        return "Farmer collected the paid scarecrow and started the field walk";
++                }
++            }
+             return outcome==PickupTransaction.Result.MOVED?"Farmer collected one paid scarecrow at the Hall":"paid field pickup "+outcome;
+         }
+         return "paid scarecrow unavailable on arrival";
