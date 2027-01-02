@@ -56,6 +56,9 @@ on:
       farm_rack_return:
         type: boolean
         default: false
+      single_wheat_owner:
+        type: boolean
+        default: false
       population:
         type: string
         required: true
@@ -77,6 +80,7 @@ jobs:
       PAID_KIT_DEPARTURE: ${{ inputs.paid_kit_departure }}
       FARMER_RESIDENCE_CARE: ${{ inputs.farmer_residence_care }}
       RESIDENCE_GATE_OBSERVER: ${{ inputs.residence_gate_observer }}
+      SINGLE_WHEAT_OWNER: ${{ inputs.single_wheat_owner }}
       FARM_RACK_RETURN: ${{ inputs.farm_rack_return }}
       HARVEST_RESERVE_MEAL: ${{ inputs.harvest_reserve_meal }}
       RESIDENCE_PICKUP_SCOPE: ${{ inputs.residence_pickup_scope }}
@@ -155,6 +159,9 @@ jobs:
           fi
           if [ "$RESIDENCE_GATE_OBSERVER" = true ]; then
             test "$FARMER_RESIDENCE_CARE" = true
+          fi
+          if [ "$SINGLE_WHEAT_OWNER" = true ]; then
+            test "$FARM_RACK_RETURN" = true
           fi
           if [ "$FARM_RACK_RETURN" = true ]; then
             test "$HARVEST_RESERVE_MEAL" = true
@@ -307,6 +314,10 @@ jobs:
                                               if [ "$FARM_RACK_RETURN" = true ]; then
                                                 git apply --recount ci/food/comparison/farm-rack-return.patch
                                                 git apply --recount ci/food/comparison/farm-rack-return-regression.patch
+                                                if [ "$SINGLE_WHEAT_OWNER" = true ]; then
+                                                  git apply --recount ci/food/comparison/single-wheat-owner.patch
+                                                  git apply --recount ci/food/comparison/single-wheat-owner-regression.patch
+                                                fi
                                               fi
                                             fi
                                           fi

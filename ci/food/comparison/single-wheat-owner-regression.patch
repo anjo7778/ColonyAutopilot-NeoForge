@@ -1,0 +1,37 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -180,5 +180,19 @@
+          || !PickupStock.current(colony,level,actor) || !RecoveryWindow.awake(actor.getCitizenData(),level))return null;
+-      return returnHarvested(colony,level,hall,actor);
++      var rack=(TileEntityRack)level.getBlockEntity(hall.getID());
++      int before=matching(actor,paid.sample()),stock=wheatIn(rack,paid.sample());
++      var job=actor.getCitizenData().getJob();
++      var result=returnHarvested(colony,level,hall,actor);
++      int moved=before-matching(actor,paid.sample());
++      int left=actor.getPersistentData().getCompound("colonyautopilot:founding_harvested_grain").getInt("count");
++      if(moved<0 || moved>paid.count() || wheatIn(rack,paid.sample())-stock!=moved
++          || moved+left!=paid.count() || FoundingTimber.carrying(actor) || actor.getCitizenData().getJob()!=job)
++         throw new IllegalStateException("Conflicting or unbalanced founding harvest return");
++      if(moved>0 || returnChecks++<16)ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} singleOwner due={} moved={} left={} bagBefore={} hallBefore={} walking={}",
++         level.getGameTime(),paid.count(),moved,left,before,stock,FoundingFood.ownsMovement(actor));
++      return result;
+    }
++   private static int returnChecks;
+ 
+    static String resumeHarvested(IColony colony, ServerLevel level, IBuilding hall) {
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+@@ -4310,4 +4310,6 @@
+             FoundingTimber.markCollectedSupply(worker, cargo.copyWithCount(fits));
++            if(worker.getPersistentData().contains("colonyautopilot:founding_harvested_grain"))
++               throw new IllegalStateException("Farm claimed existing founding wheat");
+             farmLoads.put(worker,new FarmLoad(new java.lang.ref.WeakReference<>(farm),
+                 new java.lang.ref.WeakReference<>(hall),new java.lang.ref.WeakReference<>(worker.getCitizenData().getJob()),
+@@ -4719,4 +4721,6 @@
+                                  FoundingTimber.markCollectedSupply(helper, actual.copyWithCount(moved));
++                                 if(farmGrain && helper.getPersistentData().contains("colonyautopilot:founding_harvested_grain"))
++                                    throw new IllegalStateException("Farm rack claimed existing founding wheat");
+                                  rack.setChanged();
+                                  stockChanged(colony);

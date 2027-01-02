@@ -1,0 +1,37 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -174,4 +174,17 @@
+ 
++   // The Farmer can still be carrying a founding plot harvest. Its original
++   // receipt owns those units until they are physically returned. Never
++   // convert that receipt into an independent specialist pickup.
++   static String resumeOwnHarvest(IColony colony,ServerLevel level,IBuilding hall,AbstractEntityCitizen actor){
++      if(!level.getServer().isSameThread() || FoundingFood.ownsMovement(actor)
++         || FoundingTimber.carrying(actor) || FoundingTimber.dryCargoReturnPending(actor))return null;
++      var paid=harvest(level,actor);
++      if(paid==null || !paid.hall().equals(hall.getID()) || !harvestReturnAllowed(colony,level,hall,actor)
++         || !PickupStock.current(colony,level,actor) || !RecoveryWindow.awake(actor.getCitizenData(),level))return null;
++      return returnHarvested(colony,level,hall,actor);
++   }
++
+    static String resumeHarvested(IColony colony, ServerLevel level, IBuilding hall) {
+       String hold = null;
+ 
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+@@ -4195,6 +4195,10 @@
+ 
++         if(farm && !FoundingTimber.carrying(worker)
++            && worker.getPersistentData().contains("colonyautopilot:founding_harvested_grain")){
++            return FoundingGrain.resumeOwnHarvest(colony,level,hall,worker);
++         }
+          if (FoundingTimber.carrying(worker)) {
+             return FoundingTimber.cargo(worker).is(Items.WHEAT) && level.getBlockEntity(hall.getID()) instanceof TileEntityRack rack
+                ? FoundingTimber.gather(colony, level, hall, rack, worker, FoundingTimber.Raw.TIMBER)
+@@ -4688,4 +4692,5 @@
+                            if(farmGrain && (committed==null || committed.size()>512 || !PickupStock.current(colony,level,helper)
++                              || helper.getPersistentData().contains("colonyautopilot:founding_harvested_grain")
+                               || hall==null || !PickupStock.accessible(colony,level,hall,hall.getID())
+                               || !RecoveryWindow.awake(helper.getCitizenData(),level)
