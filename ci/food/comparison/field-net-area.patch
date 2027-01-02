@@ -1,0 +1,80 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFieldSite.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFieldSite.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFieldSite.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFieldSite.java
+@@ -87,5 +87,6 @@
+             if(site!=null){
+                 if(excluded==null && samples++<4)observeGain(level,farm,site,obstacles,roads);
++                if(excluded==null)site=additionalGround(level,farm,probe,site,ANCHORS_PER_REVIEW-examined-1);
+                 search.found=site;return site;
+             }
+         }
+@@ -135,4 +136,62 @@
+     }
+ 
++    // For a first, paid field prefer a comparable rectangle that leaves
++    // more of the existing emergency planting in production. This is
++    // selection only. Commissioning still rechecks the site and walks it.
++    private static Site additionalGround(ServerLevel level,IBuilding farm,Probe probe,Site first,int remaining){
++        var colony=farm.getColony();
++        if(remaining<1 || !(farm instanceof BuildingFarmer) || !level.getServer().isSameThread()
++            || farm.getAllAssignedCitizen().size()!=1 || !TickBudget.optional()
++            || !AutopilotConfig.live(colony,AutopilotConfig.FOUNDING_PAID_FIELD)
++            || !HutRecipeProcurement.withoutWarehouse(colony) || !StrategicGovernor.foodResponse(colony))return first;
++        var hall=colony.getServerBuildingManager().getTownHall();
++        if(hall==null || !level.isLoaded(hall.getID()) || !(level.getBlockEntity(hall.getID())
++            instanceof com.minecolonies.core.tileentities.TileEntityRack rack))return first;
++        var registered=rack.getPersistentData().getLongArray("colonyautopilot:founding_wheat_plots");
++        if(registered.length<8 || registered.length>128)return first;
++        var plots=new java.util.HashSet<Long>();
++        for(long key:registered){
++            var soil=BlockPos.of(key);
++            if(level.isLoaded(soil) && level.getBlockState(soil).is(Blocks.FARMLAND))plots.add(key);
++        }
++        int size=(1+first.east()+first.west())*(1+first.north()+first.south())-1;
++        int baseline=newCells(first,plots);
++        if(size-baseline<8)return first;
++        var c=farm.getAllAssignedCitizen().iterator().next();
++        var bag=c.getInventory();
++        var actor=c.getEntity().orElse(null);
++        if(actor==null || c.getWorkBuilding()!=farm || !(c.getJob() instanceof com.minecolonies.core.colony.jobs.JobFarmer)
++            || !FoundingFarmField.mayContinueTask(level,actor,farm) || bag.getSlots()>128)return first;
++        int seeds=0,wear=0,kits=0;
++        for(int i=0;i<bag.getSlots();i++){
++            var s=bag.getStackInSlot(i);
++            if(s.is(Items.WHEAT_SEEDS) && SupplyAcquisitions.plain(s))seeds+=s.getCount();
++            if(s.is(Items.WOODEN_HOE) && s.isDamageableItem())wear=Math.max(wear,s.getMaxDamage()-s.getDamageValue());
++            if(s.is(com.minecolonies.api.blocks.ModBlocks.blockScarecrow.asItem()))kits+=s.getCount();
++        }
++        if(kits!=1 || seeds<=size || wear<size+8)return first;
++        Site best=first;
++        int gain=baseline,checks=0;
++        // Cross the edge of the current rectangle, staying inside the
++        // same elevation and original survey radius. No cursor advance.
++        outer:for(int step=RADIUS+1;step<=RADIUS+3;step+=2)for(var dir:Direction.Plane.HORIZONTAL){
++            if(remaining--<=0 || checks>=3 || !TickBudget.optional())break outer;
++            TickBudget.spend(8);
++            var at=first.soil().relative(dir,step);
++            int dx=at.getX()-farm.getID().getX(),dz=at.getZ()-farm.getID().getZ();
++            if(dx*dx+dz*dz<100 || dx*dx+dz*dz>48*48 || !level.isLoaded(at)
++                || !WorkstationWalk.entityActive(level,at.above()) || !probe.anchor(at,false)
++                || !WorkstationWalk.standable(level,at.above())
++                || !probe.hydrated(at) || SiteSelector.groundHeight(level,at.getX(),at.getZ())!=at.getY()+1
++                || !level.mayInteract(probe.owner,at.above(2))
++                || ProviderMilitary.changeHold(c,com.backwards.colonyautopilot.api.MilitaryApi.CitizenOperation.ECONOMIC_WORK,
++                    null,at.above())!=null || !TickBudget.optional())continue;
++            TickBudget.spend(128);
++            checks++;
++            var next=probe.rectangle(at);
++            if(next==null)continue;
++            int area=(1+next.north()+next.south())*(1+next.east()+next.west())-1;
++            int fresh=newCells(next,plots);
++            if(area<size || area>=seeds || area+8>wear || fresh<baseline+8 || fresh<=gain)continue;
++            best=next;
++            gain=fresh;
++        }
++        return best;
++    }
++
+     private static int newCells(Site site,Set<Long> reserved){
+         int fresh=0;
+         for(int x=-site.west();x<=site.east();x++)for(int z=-site.north();z<=site.south();z++)

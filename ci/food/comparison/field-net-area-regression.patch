@@ -1,0 +1,28 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFieldSite.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFieldSite.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFieldSite.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFieldSite.java
+@@ -87,4 +87,8 @@
+                 if(excluded==null && samples++<4)observeGain(level,farm,site,obstacles,roads);
++                var original=site;
+                 if(excluded==null)site=additionalGround(level,farm,probe,site,ANCHORS_PER_REVIEW-examined-1);
++                if(excluded==null && samples<=4)ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} fieldPreference changed={} food={} remaining={}",
++                    level.getGameTime(),original!=site,StrategicGovernor.foodResponse(farm.getColony()),ANCHORS_PER_REVIEW-examined-1);
+                 search.found=site;return site;
+             }
+@@ -206,5 +210,18 @@
+             gain=fresh;
+         }
++        if(best!=first){
++            int area=(1+best.north()+best.south())*(1+best.east()+best.west())-1;
++            if(checks>3 || best.soil().getY()!=first.soil().getY() || best.soil().distManhattan(first.soil())>RADIUS+3
++                || area<size || area+8>wear || area>=seeds || kits!=1 || gain!=newCells(best,plots) || gain<baseline+8
++                || !probe.valid(best,false) || !FoundingFarmField.mayContinueTask(level,actor,farm)
++                || !java.util.Arrays.equals(registered,rack.getPersistentData().getLongArray("colonyautopilot:founding_wheat_plots")))
++                throw new IllegalStateException("Field preference lost soil, stock, permission or support");
++        }
++        ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} fieldArea probes={} first={} gain={} fresh={} seeds={} life={}",
++            level.getGameTime(),checks,baseline,gain-baseline,gain,seeds,wear);
+         return best;
+     }
+ 
+     private static int newCells(Site site,Set<Long> reserved){

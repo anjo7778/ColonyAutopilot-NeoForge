@@ -92,6 +92,9 @@ on:
       first_ripe_serving:
         type: boolean
         default: false
+      field_net_area:
+        type: boolean
+        default: false
       kit_after_loaf:
         type: boolean
         default: false
@@ -203,6 +206,7 @@ jobs:
       PAID_KIT_DEPARTURE: ${{ inputs.paid_kit_departure }}
       FARMER_RESIDENCE_CARE: ${{ inputs.farmer_residence_care }}
       RESIDENCE_GATE_OBSERVER: ${{ inputs.residence_gate_observer }}
+      FIELD_NET_AREA: ${{ inputs.field_net_area }}
       KIT_AFTER_LOAF: ${{ inputs.kit_after_loaf }}
       ROW_DEPARTURE: ${{ inputs.row_departure }}
       FARM_RELEASE_QUOTE: ${{ inputs.farm_release_quote }}
@@ -323,6 +327,9 @@ jobs:
           fi
           if [ "$RESIDENCE_GATE_OBSERVER" = true ]; then
             test "$FARMER_RESIDENCE_CARE" = true
+          fi
+          if [ "$FIELD_NET_AREA" = true ]; then
+            test "$KIT_AFTER_LOAF" = true
           fi
           if [ "$KIT_AFTER_LOAF" = true ]; then
             test "$ROW_DEPARTURE" = true
@@ -754,6 +761,10 @@ jobs:
                                                                                                                                     git apply --recount ci/food/comparison/kit-after-loaf.patch
                                                                                                                                     git apply --recount ci/food/comparison/kit-after-loaf-regression.patch
                                                                                                                                     git apply --recount ci/food/comparison/field-search-observer.patch
+                                                                                                                                    if [ "$FIELD_NET_AREA" = true ]; then
+                                                                                                                                      git apply --recount ci/food/comparison/field-net-area.patch
+                                                                                                                                      git apply --recount ci/food/comparison/field-net-area-regression.patch
+                                                                                                                                    fi
                                                                                                                                   fi
                                                                                                                                 fi
                                                                                                                               fi
