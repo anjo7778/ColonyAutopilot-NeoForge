@@ -1,0 +1,22 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFieldSite.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFieldSite.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFieldSite.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFieldSite.java
+@@ -211,7 +211,21 @@
+         if(best!=first){
+             int area=(1+best.north()+best.south())*(1+best.east()+best.west())-1;
++            int existing=0;
++            for(long key:plots){
++                var cell=BlockPos.of(key);
++                if(cell.getY()!=best.soil().getY() || cell.equals(best.soil())
++                    || !best.footprint().intersects(cell.getX(),cell.getZ(),cell.getX(),cell.getZ()))continue;
++                if(level.getBlockState(cell).is(Blocks.FARMLAND) && level.getBlockState(cell.above()).is(Blocks.WHEAT))existing++;
++            }
++            int extra=gain-baseline+(plots.contains(first.soil().asLong())?1:0)-(plots.contains(best.soil().asLong())?1:0);
++            if(area-existing!=seedCost(level,best,plots) || seeds<=area-existing || extra<3)
++                throw new IllegalStateException("Outstanding field bill or lost net acreage");
++            ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} fieldBill size={} existing={} seeds={} unplanted={} net={} delta={}",
++                level.getGameTime(),area,existing,seeds,area-existing,extra,best.soil().distManhattan(first.soil()));
+             if(checks>3 || best.soil().getY()!=first.soil().getY() || best.soil().distManhattan(first.soil())>RADIUS+3
+-                || area<size || area+8>wear || area>=seeds || kits!=1 || gain!=newCells(best,plots) || gain<baseline+8
++                || area<size || area+8>wear || kits!=1 || gain!=newCells(best,plots)
+                 || !probe.valid(best,false) || !FoundingFarmField.mayContinueTask(level,actor,farm)

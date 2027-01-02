@@ -1,0 +1,43 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -480,5 +480,17 @@
+           +" rowGate[hint,worker,other,seed,wear,return,footing,rest]="+Arrays.toString(rowGate)
++          +" rowEnd[feet,expiredBefore,expiredWalking,expiredAfter,invalidBefore,invalidWalking,invalidAfter]="+Arrays.toString(rowEnd)
+           +" bankCalls="+bankCalls+" tills="+bankTills+" cutByRole="+Arrays.toString(cutRole);
+    }
++   private static final int[] rowEnd=new int[7];
++   private static final WeakHashMap<AbstractEntityCitizen,CompoundTag> reachedRow=new WeakHashMap<>();
++   static void recordBankArrival(AbstractEntityCitizen actor,BlockPos reached){
++       var hint=actor.getPersistentData().getCompound(BANK_HINT);
++       if(!hint.contains("edgeStart") || !hint.contains("edgeDeparted")
++           || !BlockPos.of(hint.getLong("soil")).above().equals(reached))return;
++       if(reachedRow.put(actor,hint)!=hint)rowEnd[0]++;
++   }
+    private static final int[] rowPath=new int[11];
+@@ -1201,7 +1213,10 @@
+                 long since=level.getGameTime()-hint.getLong("edgeStart");
+-                if(!rowTime(level,hall,actor,hint) || !edgeReady(colony,level,hall,rack,actor) || !level.isLoaded(soil.above())
++                boolean rowTimeValid=rowTime(level,hall,actor,hint);
++                if(!rowTimeValid || !edgeReady(colony,level,hall,rack,actor) || !level.isLoaded(soil.above())
+                     || !level.isEmptyBlock(soil.above()) || deferred(level,actor,soil)
+                     || ProviderMilitary.changeHold(actor.getCitizenData(),MilitaryApi.CitizenOperation.ECONOMIC_WORK,null,soil)!=null){
+                     rowPath[since<0 || since>600?0:1]++;
++                    int phase=!hint.contains("edgeDeparted")?0:reachedRow.get(actor)==hint?2:1;
++                    rowEnd[(rowTimeValid?4:1)+phase]++;
+                     clearHint(actor);return null;
+                 }
+@@ -1275,4 +1290,5 @@
+     private static void clearHint(AbstractEntityCitizen actor){
++        reachedRow.remove(actor);
+         waitingBanks.remove(actor);
+         rowWalks.remove(actor);
+         if(actor.getPersistentData().getCompound(BANK_HINT).contains("edgeStart"))rowPath[10]++;
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -1800,3 +1800,4 @@
+                                           boolean bankArrival = this.grainJourney != null && this.grainJourney.bank();
++                                          if(bankArrival)FoundingGrain.recordBankArrival(this.actor,reached);
+                                           this.grainTrip = false;
+                                           this.grainJourney = null;

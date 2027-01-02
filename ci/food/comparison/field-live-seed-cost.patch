@@ -1,0 +1,47 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFieldSite.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFieldSite.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFieldSite.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFieldSite.java
+@@ -167,4 +167,4 @@
+         }
+-        if(kits!=1 || seeds<=size || wear<size+8)return first;
++        if(kits!=1 || seeds<2 || wear<size+8)return first;
+         Site best=first;
+         int gain=baseline,checks=0;
+@@ -177,3 +177,3 @@
+         // same elevation and original survey radius. No cursor advance.
+-        outer:for(int step=RADIUS+1;step<=RADIUS+3;step+=2)for(var dir:Direction.Plane.HORIZONTAL){
++        outer:for(int step=RADIUS;step<=RADIUS+3;step++)for(var dir:Direction.Plane.HORIZONTAL){
+             if(remaining--<=0 || checks>=3 || !TickBudget.optional())break outer;
+@@ -199,5 +199,13 @@
+             int fresh=newCells(next,plots);
+-            if(area<size || area>=seeds || area+8>wear || fresh<baseline+8 || fresh<=gain)continue;
++            // Skip a move unless the net gain covers at least a loaf's
++            // worth of extra plants. Count any existing bed lost beneath
++            // the pole. Never value those plants as harvested stock.
++            int net=fresh-(plots.contains(at.asLong())?1:0);
++            int old=baseline-(plots.contains(first.soil().asLong())?1:0);
++            if(area<size || area+8>wear || net<old+3 || fresh<=gain
++                || seedCost(level,next,plots)>=seeds || !probe.valid(next,false))continue;
+             best=next;
+             gain=fresh;
+         }
+@@ -225,4 +225,22 @@
+         return best;
+     }
+ 
++    // Only standing wheat rooted on our own registered, irrigated plots
++    // reduces the sowing bill. Retain a spare seed and budget the full hoe
++    // wear. Commissioning, field ownership and native planting are unchanged.
++    private static int seedCost(ServerLevel level,Site site,Set<Long> plots){
++        int needed=0;
++        for(int x=-site.west();x<=site.east();x++)for(int z=-site.north();z<=site.south();z++){
++            if(x==0 && z==0)continue;
++            var soil=site.soil().offset(x,0,z);
++            if(!level.isLoaded(soil) || !level.isLoaded(soil.above()))return Integer.MAX_VALUE;
++            if(!plots.contains(soil.asLong()) || !level.getBlockState(soil).is(Blocks.FARMLAND)
++                || !level.getBlockState(soil.above()).is(Blocks.WHEAT))needed++;
++        }
++        return needed;
++    }
++
+     private static int newCells(Site site,Set<Long> reserved){
