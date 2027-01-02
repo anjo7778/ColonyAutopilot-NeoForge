@@ -1,0 +1,72 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFarmField.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFarmField.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFarmField.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFarmField.java
+@@ -106,6 +106,10 @@
+         var colony=farm.getColony();
+         var hall=colony.getServerBuildingManager().getTownHall();
++        if(!hall.getID().equals(reached) && !hasKit(worker)){
++            var result=finishRegistration(level,farm,worker,reached);
++            if(result!=null)recent.put(colony,result);
++            return;
++        }
+         if(!firstField(colony,level,hall,worker,farm)
+             || !(level.getBlockEntity(hall.getID()) instanceof TileEntityRack rack)
+             || ProviderMilitary.changeHold(worker.getCitizenData(),
+@@ -193,11 +197,43 @@
+     private static String commission(IColony colony,ServerLevel level,IBuilding hall,TileEntityRack hallRack,AbstractEntityCitizen worker){
++        return commission(colony,level,hall,hallRack,worker,null);
++    }
++
++    // Placement can change reach. Use the original configuration walk if
++    // necessary, then finish only this still-unassigned paid registration.
++    private static String finishRegistration(ServerLevel level,BuildingFarmer farm,AbstractEntityCitizen worker,BlockPos pos){
++        var colony=farm.getColony();
++        var hall=colony.getServerBuildingManager().getTownHall();
++        if(!level.getServer().isSameThread() || !mayContinueTask(level,worker,farm)
++            || !PickupStock.current(colony,level,worker) || FoundingTimber.dryCargoReturnPending(worker)
++            || !PickupStock.accessible(colony,level,farm,farm.getID()) || !level.isLoaded(pos)
++            || !level.isLoaded(pos.above()) || !(level.getBlockEntity(hall.getID()) instanceof TileEntityRack rack)
++            || ProviderMilitary.changeHold(worker.getCitizenData(),
++                com.backwards.colonyautopilot.api.MilitaryApi.CitizenOperation.ECONOMIC_WORK,null,pos)!=null)return null;
++        var seat=farm.getModule(com.minecolonies.core.colony.buildings.modules.WorkerBuildingModule.class);
++        if(seat==null || !seat.getAssignedCitizen().contains(worker.getCitizenData())
++            || seat.getHiringMode()==com.minecolonies.api.colony.buildings.HiringMode.MANUAL
++            || seat.getHiringMode()==com.minecolonies.api.colony.buildings.HiringMode.LOCKED)return null;
++        var lower=level.getBlockState(pos);
++        var upper=level.getBlockState(pos.above());
++        if(!lower.is(ModBlocks.blockScarecrow) || lower.getValue(BlockScarecrow.HALF)!=DoubleBlockHalf.LOWER
++            || !upper.is(ModBlocks.blockScarecrow) || upper.getValue(BlockScarecrow.HALF)!=DoubleBlockHalf.UPPER)return null;
++        return commission(colony,level,hall,rack,worker,pos);
++    }
++
++    private static String commission(IColony colony,ServerLevel level,IBuilding hall,TileEntityRack hallRack,
++                                     AbstractEntityCitizen worker,BlockPos placedOnly){
+         if(!mayWork(colony,level,hall,worker)){return null;}
+         var farm=(BuildingFarmer)worker.getCitizenData().getWorkBuilding();
+         var farmRack=(TileEntityRack)level.getBlockEntity(farm.getID());
+         var module=farm.getModule(BuildingExtensionsModule.class);
+         if(module==null || module.assignManually()){return null;}
+         var memory=farmRack.getPersistentData();
+         var bag=worker.getCitizenData().getInventory();
++        if(placedOnly!=null && (!memory.contains(PLACED) || memory.getLong(PLACED)!=placedOnly.asLong()
++            || memory.contains(RELOCATION) || memory.getBoolean(CONFIGURED) || !module.getOwnedExtensions().isEmpty()))return null;
+         if(memory.contains(RELOCATION)){return relocate(colony,level,farm,farmRack,worker,module);}
+         if(memory.contains(PLACED)){
+             var pos=BlockPos.of(memory.getLong(PLACED));
+@@ -207,6 +243,7 @@
+                 .stream().map(FarmField.class::cast).findFirst().orElse(null);
+             if(registration==null){return "waiting for native registration of the placed scarecrow";}
++            if(placedOnly!=null && !recordedUnassignedField(farm,registration))return null;
+             if(registration.isTaken() && (!memory.contains(SITE) || memory.getBoolean(CONFIGURED))){
+                 if(!farm.getID().equals(registration.getBuildingId())){return "the paid field has another native assignment";}
+                 var site=recordedSite(memory,pos);
+@@ -439,6 +476,10 @@
+                 }else{bag.setStackInSlot(slot,stack);}
+             }
++            if(oldField==null && offered.isEmpty() && level.getBlockState(pos).is(ModBlocks.blockScarecrow)){
++                var result=finishRegistration(level,farm,worker,pos);
++                if(result!=null)return result;
++            }
+             return level.getBlockState(pos).is(ModBlocks.blockScarecrow)?"placed the paid native scarecrow beside existing water":"native field placement was declined";
+         }
+         return "waiting for the Farmer's actual paid scarecrow item";

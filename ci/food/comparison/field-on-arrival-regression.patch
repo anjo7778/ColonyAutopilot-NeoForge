@@ -1,0 +1,35 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFarmField.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFarmField.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFarmField.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFarmField.java
+@@ -473,6 +473,20 @@
+             if(oldField==null && offered.isEmpty() && level.getBlockState(pos).is(ModBlocks.blockScarecrow)){
++                int seeds=inventorySeeds(worker);
+                 var result=finishRegistration(level,farm,worker,pos);
++                int after=inventorySeeds(worker);
++                var module=farm.getModule(BuildingExtensionsModule.class);
++                var configured=rack.getPersistentData().getBoolean(CONFIGURED);
++                if(seeds!=after || configured && (seeds<=0 || module==null || module.assignManually()
++                    || module.getOwnedExtensions().size()!=1
++                    || module.getOwnedExtensions().stream().noneMatch(e->e instanceof FarmField f
++                        && f.getPosition().equals(pos) && farm.getID().equals(f.getBuildingId())
++                        && f.getSeed().is(Items.WHEAT_SEEDS))))
++                    throw new IllegalStateException("Field completion must retain planting stock and native ownership");
++                ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} fieldCompletion configured={} seedsBefore={} after={} food={} reached={} result={}",
++                    level.getGameTime(),configured,seeds,after,worker.getCitizenData().getSaturation(),
++                    HutRecipeProcurement.inReach(level,worker,pos),result);
+                 if(result!=null)return result;
+             }
+             return level.getBlockState(pos).is(ModBlocks.blockScarecrow)?"placed the paid native scarecrow beside existing water":"native field placement was declined";
+         }
+         return "waiting for the Farmer's actual paid scarecrow item";
+     }
++
++    private static int inventorySeeds(AbstractEntityCitizen worker){
++        var bag=worker.getCitizenData().getInventory();
++        int seeds=0;
++        for(int i=0;i<bag.getSlots();i++)if(bag.getStackInSlot(i).is(Items.WHEAT_SEEDS))seeds+=bag.getStackInSlot(i).getCount();
++        return seeds;
++    }
+ 
+     private static int fieldAttempts;
+ }
