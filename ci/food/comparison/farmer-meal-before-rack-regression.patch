@@ -1,0 +1,49 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -1665,5 +1665,15 @@
+       private String collectReserved(IColony colony,ServerLevel level,IBuilding hall){
+          payingFarmer=mealFarmer!=null;
+-         try{return takeRation(colony,level,hall,actor);}
++         try{
++            boolean live=payingFarmer && offeredFarmer(level,hall,actor);
++            int before=live?EmergencySupplies.count(hall,s->s.is(Items.BREAD)):0;
++            double food=actor.getCitizenData().getSaturation();
++            var paid=takeRation(colony,level,hall,actor);
++            if(live){
++                int used=before-EmergencySupplies.count(hall,s->s.is(Items.BREAD));
++                if(used!=(paid!=null?1:0) || (used==1)!=(food<actor.getCitizenData().getSaturation())
++                    || actor.getCitizenData().getJob()!=mealFarmer.get() || actor.getCitizenData().getWorkBuilding()!=reserveWork
++                    || FoundingTimber.carrying(actor))throw new IllegalStateException("Farmer walk changed work or lost meal");
++                ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} farmWalkEnd used={} food={} fed={}",level.getGameTime(),used,food,actor.getCitizenData().getSaturation());
++            }
++            return paid;
++         }
+          finally{payingFarmer=false;mealFarmer=null;}
+       }
+@@ -1811,4 +1821,7 @@
+                                  || citizen.getSaturation()>=6 || !canCollectRation(citizen) && !searchingFarmer(level,hall,this.actor)){
++                                  if(this.mealFarmer!=null && this.actor instanceof com.minecolonies.core.entity.citizen.EntityCitizen diner)
++                                      ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} farmWalkStop state={} food={} work={} meal={} carrying={}",
++                                          level.getGameTime(),diner.getCitizenAI().getState(),citizen.getSaturation(),this.reserveWork==citizen.getWorkBuilding(),this.mealTrip,FoundingTimber.carrying(this.actor));
+                                   this.bush=null;
+                                   return false;
+                               }
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+@@ -4830,4 +4830,11 @@
+                               return null;
+                            }
+-                           if(grain && supplier instanceof BuildingFarmer && FoundingFood.returningForMeal(level,hall,helper))return null;
++                           if(grain && supplier instanceof BuildingFarmer && FoundingFood.returningForMeal(level,hall,helper)){
++                              if(helper.getCitizenData().getSaturation()>=6 || FoundingTimber.carrying(helper)
++                                  || !FoundingFood.reserveMealDue(colony,level,hall) || !FoundingFood.offered(level,hall)
++                                  || helper.getCitizenData().isChild() || !PickupStock.current(colony,level,helper))
++                                  throw new IllegalStateException("Stale Farmer meal displaced rack work");
++                              ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} farmMealFirst held={} source={}",level.getGameTime(),
++                                  helper.getCitizenData().getSaturation(),stack.getCount());
++                              return null;
++                           }
+                            if (!FoundingFood.approachSupplyRack(level, helper, rack.getBlockPos())) {
+                               return "walking to collect " + sample.getHoverName().getString() + " from " + supplier.getBuildingDisplayName();

@@ -1,0 +1,63 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -890,5 +890,8 @@
+                if("harvested the founding wheat plot".equals(result)){
++                  if(planting==null && paidSeed==priorSeed && paidSeed>8 && seed>=0
++                      && level.isEmptyBlock(ripe) && !HutRecipeProcurement.inReach(level,actor,ripe.below()))
++                     planting=sowCarried(colony,level,hall,rack,actor,ripe.below(),seed,priorSeed);
+                   if(planting==null && paidSeed>priorSeed && paidSeed>=2 && !HutRecipeProcurement.inReach(level,actor,ripe.below())){
+                      int carried=count(actor,Items.WHEAT);
+@@ -1725,5 +1728,56 @@
+     }
+ 
++    // When the cut returned no new seeds, a plain carried surplus can
++    // still pay for this exact cell. No travelling, borrowing or repeat use.
++    private static String sowCarried(IColony colony,ServerLevel level,IBuilding hall,TileEntityRack rack,
++                                     AbstractEntityCitizen actor,BlockPos soil,int slot,int before){
++        var c=actor.getCitizenData();
++        if(!TickBudget.optional() || c==null || c.isWorking() || c.getCitizenDiseaseHandler().isSick()
++            || c.getInventory().getSlots()>128 || before<=8 || count(actor,Items.WHEAT_SEEDS)!=before
++            || !ItemStack.isSameItemSameComponents(c.getInventory().getStackInSlot(slot),new ItemStack(Items.WHEAT_SEEDS))
++            || !harvestReturnAllowed(colony,level,hall,actor) || FoundingFood.hasSupplyErrand(actor,level.getGameTime())
++            || CitizenWoodConversion.carrying(actor) || CarpenterPrerequisite.carrying(actor)
++            || !WorkstationWalk.activeDryFooting(level,actor) || !WorkstationWalk.entityActive(level,soil.above()))return null;
++        var receipt=harvest(level,actor);
++        if(receipt==null || receipt.count()<1 || !receipt.hall().equals(hall.getID())
++            || !receipt.sample().is(Items.WHEAT) || !SupplyAcquisitions.plain(receipt.sample()))return null;
++        if(c.getJob()!=null || c.getWorkBuilding()!=null){
++            if(!(c.getJob() instanceof com.minecolonies.core.colony.jobs.JobBuilder)
++                || !(c.getWorkBuilding() instanceof com.minecolonies.core.colony.buildings.workerbuildings.BuildingBuilder hut)
++                || hut.getManualMode() || hut.hasWorkOrder() || !level.isLoaded(hut.getID())
++                || hut.getBuildingLevel()<=0 || hut.isDeconstructed() || hut.getColony()!=colony
++                || colony.getServerBuildingManager().getBuilding(hut.getID())!=hut
++                || !hut.getAllAssignedCitizen().contains(c) || DashboardSiteSettings.protectedBuilding(colony,hut.getID()))return null;
++            var seat=hut.getModule(com.minecolonies.core.colony.buildings.modules.WorkerBuildingModule.class);
++            if(seat==null || !seat.getAssignedCitizen().contains(c)
++                || seat.getHiringMode()==com.minecolonies.api.colony.buildings.HiringMode.MANUAL
++                || seat.getHiringMode()==com.minecolonies.api.colony.buildings.HiringMode.LOCKED)return null;
++            var people=colony.getCitizenManager().getCitizens();
++            if(people.size()>128 || people.stream().anyMatch(p->!p.isChild() && (p.getJob()==null || p.getWorkBuilding()==null)))return null;
++        }
++        var eyes=actor.getEyePosition();
++        var point=Vec3.atCenterOf(soil).add(0,0.4374,0);
++        if(eyes.distanceToSqr(point)>13.0)
++            point=new Vec3(Math.clamp(eyes.x,soil.getX()+0.02,soil.getX()+0.98),soil.getY()+0.9374,
++                Math.clamp(eyes.z,soil.getZ()+0.02,soil.getZ()+0.98));
++        if(eyes.distanceToSqr(point)>13.0)return null;
++        var hit=level.clip(new net.minecraft.world.level.ClipContext(eyes,point,
++            net.minecraft.world.level.ClipContext.Block.OUTLINE,net.minecraft.world.level.ClipContext.Fluid.NONE,actor));
++        if(hit.getType()!=net.minecraft.world.phys.HitResult.Type.BLOCK || !hit.getBlockPos().equals(soil)
++            || hit.getDirection()!=Direction.UP || eyes.distanceToSqr(hit.getLocation())>13.0
++            || !verifiedVacancy(colony,level,hall,rack,actor,soil,slot)
++            || dryPlot(actor,hall,soil) && !soil.equals(strictWorkSoil(level,actor,soil))
++            || !paidWorkReady(level,actor,soil,false))return null;
++        var view=PickupStock.inspect(colony,level,hall,rack,new ItemStack(Items.WHEAT_SEEDS));
++        if(!view.complete() || view.request() || view.reserved()!=0 || view.transit()!=0 || view.minimum()
++            || count(actor,Items.WHEAT_SEEDS)!=before)return null;
++        return interactPlot(level,actor,HutPlacement.owner(colony,level),hit,slot,"replanted with a carried founding seed");
++    }
++
+     // Only the plot just harvested and a new seed from that cut. A hit
+     // on the top face can be closer than the centre of a farmland block.
+     // No change to reach for walking, harvesting, racks or any other use.

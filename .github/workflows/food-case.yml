@@ -92,6 +92,9 @@ on:
       first_ripe_serving:
         type: boolean
         default: false
+      carried_sowing_seed:
+        type: boolean
+        default: false
       last_hungry_worker:
         type: boolean
         default: false
@@ -167,6 +170,7 @@ jobs:
       PAID_KIT_DEPARTURE: ${{ inputs.paid_kit_departure }}
       FARMER_RESIDENCE_CARE: ${{ inputs.farmer_residence_care }}
       RESIDENCE_GATE_OBSERVER: ${{ inputs.residence_gate_observer }}
+      CARRIED_SOWING_SEED: ${{ inputs.carried_sowing_seed }}
       LAST_HUNGRY_WORKER: ${{ inputs.last_hungry_worker }}
       NEARBY_DROP: ${{ inputs.nearby_drop }}
       SOW_NEW_BANK: ${{ inputs.sow_new_bank }}
@@ -275,6 +279,9 @@ jobs:
           fi
           if [ "$RESIDENCE_GATE_OBSERVER" = true ]; then
             test "$FARMER_RESIDENCE_CARE" = true
+          fi
+          if [ "$CARRIED_SOWING_SEED" = true ]; then
+            test "$LAST_HUNGRY_WORKER" = true
           fi
           if [ "$LAST_HUNGRY_WORKER" = true ]; then
             test "$NEARBY_DROP" = true
@@ -622,6 +629,12 @@ jobs:
                                                                                                             git apply --recount ci/food/comparison/last-hungry-worker-regression.patch
                                                                                                             git apply --recount ci/food/comparison/farmer-queue-observer.patch
                                                                                                             git apply --recount ci/food/comparison/guard-dose-map.patch
+                                                                                                            if [ "$CARRIED_SOWING_SEED" = true ]; then
+                                                                                                              git apply --recount ci/food/comparison/farmer-meal-before-rack.patch
+                                                                                                              git apply --recount ci/food/comparison/farmer-meal-before-rack-regression.patch
+                                                                                                              git apply --recount ci/food/comparison/carried-sowing-seed.patch
+                                                                                                              git apply --recount ci/food/comparison/carried-sowing-seed-regression.patch
+                                                                                                            fi
                                                                                                           fi
                                                                                                         fi
                                                                                                       fi

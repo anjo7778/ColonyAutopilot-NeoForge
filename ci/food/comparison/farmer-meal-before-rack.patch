@@ -1,0 +1,85 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -284,4 +284,7 @@
+                     trip.reserveWork=person.getCitizenData().getWorkBuilding();
++                    if(person.getCitizenData().getJob() instanceof com.minecolonies.core.colony.jobs.JobFarmer)
++                        trip.mealFarmer=new java.lang.ref.WeakReference<Object>(person.getCitizenData().getJob());
+                     if(searchingFarmer(level,hall,person))
+                         ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} farmSearch offer=true food={} distance={}",now,
+@@ -575,5 +578,27 @@
+     }
+ 
++    // A native search can loop back through GO_TO_HUT on the way to
++    // the real loaf. This state can only continue a pre-existing trip.
++    private static boolean offeredFarmer(ServerLevel level,IBuilding hall,AbstractEntityCitizen actor){
++        if(hall==null || !offered(level,hall) || !(level.getBlockEntity(hall.getID()) instanceof TileEntityRack rack))return false;
++        var c=actor.getCitizenData();
++        long stamp=rack.getPersistentData().getLong(OFFERED);
++        var data=actor.getPersistentData();
++        if(!data.contains("colonyautopilot:last_ration_walk") || data.getLong("colonyautopilot:last_ration_walk")!=stamp
++            || level.getGameTime()<stamp || level.getGameTime()-stamp>1520 || !RecoveryWindow.awake(c,level)
++            || c.isWorking() || FoundingTimber.carrying(actor) || HutRecipeProcurement.onDelivery(actor))return false;
++        return actor.goalSelector.getAvailableGoals().stream().anyMatch(g->g.getGoal() instanceof ForageTrip trip
++            && trip.mealFarmer!=null && trip.mealFarmer.get()==c.getJob() && trip.reserveWork==c.getWorkBuilding()
++            && trip.reserveWork!=null && hall.getID().equals(trip.hallPos) && level.getGameTime()<=trip.expires
++            && (trip.mealTrip && hall.getID().equals(trip.bush) || trip.payingFarmer && HutRecipeProcurement.inReach(level,actor,hall.getID())));
++    }
++
+     // Only an existing native search for food, after the first harvest,
+     // may use the shared Hall queue. No new work trip or pickup privilege.
+     private static boolean searchingFarmer(ServerLevel level,IBuilding hall,AbstractEntityCitizen actor){
+@@ -584,4 +609,6 @@
+             || !(actor instanceof com.minecolonies.core.entity.citizen.EntityCitizen farmer)
+-            || farmer.getCitizenAI()==null || !lookingForMeal(String.valueOf(farmer.getCitizenAI().getState()))
++            || farmer.getCitizenAI()==null || (!lookingForMeal(String.valueOf(farmer.getCitizenAI().getState()))
++                && !(farmer.getCitizenAI().getState()==com.minecolonies.core.entity.ai.minimal.EntityAIEatTask.EatingState.GO_TO_HUT
++                    && offeredFarmer(level,hall,actor)))
+             || c.getSaturation()>=6 || c.getInventory().getSlots()>128 || !PickupStock.current(c.getColony(),level,actor)
+             || farm.getBuildingLevel()!=1 || !level.isLoaded(farm.getID()) || !farm.getAllAssignedCitizen().contains(c)
+@@ -1320,4 +1347,11 @@
+     }
+ 
++    static boolean returningForMeal(ServerLevel level,IBuilding hall,AbstractEntityCitizen actor){
++        var diner=actor.getCitizenData();
++        return diner!=null && diner.getJob() instanceof com.minecolonies.core.colony.jobs.JobFarmer
++            && diner.getColony()!=null && offeredFarmer(level,hall,actor) && reserveDiner(diner.getColony(),level,hall,actor)
++            && reserveMealDue(diner.getColony(),level,hall);
++    }
++
+     static boolean approachSupplyRack(ServerLevel level,AbstractEntityCitizen actor,BlockPos rack){
+         if(WorkstationWalk.approach(level,actor,rack)){return true;}
+         var trip=taskGoal(level,actor,rack);
+@@ -1530,4 +1560,6 @@
+       goal.mealTrip = false;
+       goal.reserveWork = null;
++      goal.mealFarmer = null;
++      goal.payingFarmer = false;
+       goal.grainTrip = false;
+       goal.replantSoil = null;
+@@ -1560,4 +1593,6 @@
+       private boolean exact;
+       private boolean mealTrip;
++      private java.lang.ref.WeakReference<Object> mealFarmer;
++      private boolean payingFarmer;
++      private String collectReserved(IColony colony,ServerLevel level,IBuilding hall){
++         payingFarmer=mealFarmer!=null;
++         try{return takeRation(colony,level,hall,actor);}
++         finally{payingFarmer=false;mealFarmer=null;}
++      }
+       private IBuilding reserveWork;
+       private long nextReserveCheck;
+@@ -2205,4 +2243,4 @@
+                                              String progress = this.reserveWork!=null
+-                                                ? (this.actor.getCitizenData().getWorkBuilding()==this.reserveWork ? takeRation(colony,level,hall,this.actor) : null)
++                                                ? (this.actor.getCitizenData().getWorkBuilding()==this.reserveWork ? collectReserved(colony,level,hall) : null)
+                                                 : HutRecipeProcurement.foundingMealCraft(
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+@@ -4820,5 +4820,6 @@
+                               return null;
+                            }
++                           if(grain && supplier instanceof BuildingFarmer && FoundingFood.returningForMeal(level,hall,helper))return null;
+                            if (!FoundingFood.approachSupplyRack(level, helper, rack.getBlockPos())) {
+                               return "walking to collect " + sample.getHoverName().getString() + " from " + supplier.getBuildingDisplayName();

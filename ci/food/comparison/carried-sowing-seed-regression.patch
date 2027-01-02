@@ -1,0 +1,28 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -1800,6 +1800,22 @@
+             || count(actor,Items.WHEAT_SEEDS)!=before)return null;
+-        return interactPlot(level,actor,HutPlacement.owner(colony,level),hit,slot,"replanted with a carried founding seed");
++        var duties=c.getJob();
++        var seatBefore=c.getWorkBuilding();
++        int grain=count(actor,Items.WHEAT);
++        var bounds=nativeAreas(colony);
++        if(bounds==null || assigned(bounds,soil) || !level.isEmptyBlock(soil.above())
++            || !level.getBlockState(soil).is(Blocks.FARMLAND) || cutRole(c)>1 || c.isChild()
++            || before<=8 || grain<1 || !paidWorkReady(level,actor,soil,false)
++            || eyes.distanceToSqr(hit.getLocation())>13 || !hit.getBlockPos().equals(soil) || hit.getDirection()!=Direction.UP)
++            throw new IllegalStateException("Unverified carried seed target");
++        var result=interactPlot(level,actor,HutPlacement.owner(colony,level),hit,slot,"replanted with a carried founding seed");
++        var plant=level.getBlockState(soil.above());
++        int left=count(actor,Items.WHEAT_SEEDS);
++        if(before-left!=(plant.is(Blocks.WHEAT)?1:0) || left<8 || grain!=count(actor,Items.WHEAT)
++            || before!=left && (result==null || plant.getValue(CropBlock.AGE)!=0)
++            || c.getJob()!=duties || c.getWorkBuilding()!=seatBefore)
++            throw new IllegalStateException("Carried seed debit or duty changed");
++        ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} carriedSeed role={} spent={} retained={} grain={}",
++            level.getGameTime(),cutRole(c),before-left,left,grain);
++        return result;
+     }
+ 
+     // Only the plot just harvested and a new seed from that cut. A hit
