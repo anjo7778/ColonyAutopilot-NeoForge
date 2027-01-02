@@ -1,0 +1,24 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -1960,5 +1960,21 @@
+       refills.put(worker,new Refill(review,now,c.getJob()!=null,new java.lang.ref.WeakReference<Object>(c.getJob()),
+           new java.lang.ref.WeakReference<IBuilding>(c.getWorkBuilding())));
++      var held=count(worker,Items.WHEAT_SEEDS);
++      var work=c.getWorkBuilding();
++      var job=c.getJob();
++      if(held<=8 || cutRole(c)>1 || c.isWorking() || c.isChild()
++          || !WorkstationWalk.standingCell(level,worker).equals(review.target()) || !activeReturnReady(colony,level,hall,worker,stand)
++          || !level.getBlockState(soil.above()).is(Blocks.WHEAT)
++          || level.getBlockState(soil.above()).getValue(CropBlock.AGE)!=0
++          || prior!=null && now>=prior.since() && now-prior.since()<400)
++          throw new IllegalStateException("Unauthorized dry row review");
+       FoundingFood.walkForGrain(level,worker,review);
++      if(held!=count(worker,Items.WHEAT_SEEDS) || count(worker,Items.WHEAT)!=0 || work!=c.getWorkBuilding() || job!=c.getJob()
++          || !review.target().equals(WorkstationWalk.standingCell(level,worker)))
++          throw new IllegalStateException("Review altered payment or assignment");
++      ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} refillReview role={} held={} valid={}",
++          now,cutRole(c),held,current(level,worker,review));
+    }
+ 
+    static boolean current(ServerLevel level, AbstractEntityCitizen actor, FoundingGrain.Journey journey) {

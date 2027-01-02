@@ -1,0 +1,71 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -1021,6 +1021,10 @@
+                      sowNeighbour(colony,level,hall,rack,actor,plots,empty,seed);
++                  if(result!=null && beforeSeed>=10 && bag.getStackInSlot(seed).getCount()==beforeSeed-1
++                      && vacant>=Math.max(4,Math.ceilDiv(plots.size(),4)) && plots.size()<=96
++                      && level.getBlockState(empty.above()).is(Blocks.WHEAT))
++                     revisitRow(colony,level,hall,actor,empty);
+                   if(level.getBlockState(empty.above()).is(Blocks.WHEAT))refilled++;
+                   return result;
+                }
+@@ -1890,6 +1894,59 @@
+         return true;
+     }
+ 
++   // A successful refill with no ripe crops used to end the grain trip.
++   // Reconsider a depleted row once from the exact current stand. The
++   // ordinary work pass chooses and pays for any subsequent action.
++   private record Refill(Journey review,long since,boolean employed,java.lang.ref.WeakReference<Object> job,
++                         java.lang.ref.WeakReference<IBuilding> work){}
++   private static final WeakHashMap<AbstractEntityCitizen,Refill> refills=new WeakHashMap<>();
++
++   private static boolean rowDuty(IColony colony,ServerLevel level,IBuilding hall,AbstractEntityCitizen worker){
++      var c=worker.getCitizenData();
++      if(c==null || c.getSaturation()<=2.5 || c.getSaturation()>=10 || worker.isUsingItem()
++          || !rowWorker(worker,colony,level) || !PickupStock.current(colony,level,worker)
++          || !RecoveryWindow.awake(c,level) || !AutopilotConfig.masterOn() || !AutopilotConfig.productionPlanning(colony)
++          || !HutRecipeProcurement.withoutWarehouse(colony) || !harvestReturnAllowed(colony,level,hall,worker)
++          || count(worker,Items.WHEAT)!=0 || count(worker,Items.WHEAT_SEEDS)<=8
++          || !WorkstationWalk.activeDryFooting(level,worker) || worker.getPersistentData().contains(BANK_HINT)
++          || !PickupStock.accessible(colony,level,hall,hall.getID()))return false;
++      var residents=colony.getCitizenManager().getCitizens();
++      return residents.size()<=128 && (c.getJob()==null || residents.stream().noneMatch(other->
++          !other.isChild() && (other.getJob()==null || other.getWorkBuilding()==null)));
++   }
++
++   private static void revisitRow(IColony colony,ServerLevel level,IBuilding hall,AbstractEntityCitizen worker,BlockPos soil){
++      long now=level.getGameTime();
++      var prior=refills.get(worker);
++      if(prior!=null && now-prior.since()>=0 && now-prior.since()<400 || !TickBudget.optional()
++          || !dryPlot(worker,hall,soil) || !worker.getNavigation().isDone() || !rowDuty(colony,level,hall,worker)
++          || FoundingFood.ownsMovement(worker) || EmergencySupplies.count(hall,s->s.is(Items.BREAD))>0
++          || EmergencySupplies.count(hall,s->s.is(Items.WHEAT))>=3)return;
++      var stand=WorkstationWalk.standingCell(level,worker);
++      var c=worker.getCitizenData();
++      var review=new Journey(hall.getID(),soil,stand,true,GrainTask.REVIEW);
++      var boundaries=nativeAreas(colony);
++      if(boundaries==null || assigned(boundaries,soil) || !current(level,worker,review)
++          || ProviderMilitary.changeHold(c,MilitaryApi.CitizenOperation.ECONOMIC_WORK,null,stand)!=null
++          || ProviderMilitary.changeHold(c,MilitaryApi.CitizenOperation.ECONOMIC_WORK,null,soil)!=null
++          || WorkstationWalk.prepareDry(level,worker,stand,true,false)==null)return;
++      refills.put(worker,new Refill(review,now,c.getJob()!=null,new java.lang.ref.WeakReference<Object>(c.getJob()),
++          new java.lang.ref.WeakReference<IBuilding>(c.getWorkBuilding())));
++      FoundingFood.walkForGrain(level,worker,review);
++   }
++
+    static boolean current(ServerLevel level, AbstractEntityCitizen actor, FoundingGrain.Journey journey) {
+       ICitizenData person = actor.getCitizenData();
+       IColony colony = person == null ? null : person.getColony();
+       ITownHall hall = colony == null ? null : (ITownHall)colony.getServerBuildingManager().getTownHall();
++      var refill=refills.get(actor);
++      if(refill!=null && refill.review()==journey && (hall==null || !level.isLoaded(hall.getID())
++          || level.getGameTime()<refill.since() || level.getGameTime()-refill.since()>30
++          || refill.employed()!=(person.getJob()!=null) || person.getJob()!=refill.job().get() || person.getWorkBuilding()!=refill.work().get()
++          || !level.isLoaded(journey.soil().above()) || !level.getBlockState(journey.soil().above()).is(Blocks.WHEAT)
++          || ProviderMilitary.changeHold(person,MilitaryApi.CitizenOperation.ECONOMIC_WORK,null,journey.soil())!=null
++          || !journey.target().equals(WorkstationWalk.standingCell(level,actor))
++          || !rowDuty(colony,level,hall,actor)))return false;
+       if (hall == null
+          || !hall.getID().equals(journey.hall())

@@ -1,0 +1,47 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+@@ -4430,4 +4430,40 @@
+    private static int visitSamples;
++   private static void traceContract(ServerLevel level,AbstractEntityCitizen actor,BuildingFarmer farm){
++      var colony=farm.getColony();
++      if(!(colony.getRequestManager() instanceof IStandardRequestManager manager))return;
++      var all=manager.getRequestIdentitiesDataStore().getIdentities();
++      if(all.size()>1024)return;
++      var wheat=new ItemStack(Items.WHEAT);
++      int[] demand=new int[7];
++      String stateName="none";
++      for(var request:all.values()){
++         var state=request.getState();
++         if(state==RequestState.RECEIVED || (state==RequestState.CANCELLED || state==RequestState.FAILED)
++             && request.getChildren().isEmpty() && request.getDeliveries().isEmpty())continue;
++         if(request.getDeliveries().size()>1024)return;
++         if(request.getRequest() instanceof IDeliverable need && need.matches(wheat))demand[0]++;
++         if(request.getRequest() instanceof Delivery trip && ItemStack.isSameItemSameComponents(wheat,trip.getStack()))demand[1]++;
++         if(request.getDeliveries().stream().anyMatch(item->ItemStack.isSameItemSameComponents(wheat,item)))demand[2]++;
++         if(request.getRequest() instanceof Pickup && request.getRequester().getLocation().equals(farm.getLocation())){
++            demand[3]++;
++            stateName=String.valueOf(state);
++            if(request.hasParent() || request.hasChildren() || !request.getDeliveries().isEmpty())demand[4]++;
++            if(unassignedToCourier(colony,request.getId()))demand[5]++;
++            if(request.getRequester().getId().equals(farm.getRequester().getId()))demand[6]++;
++         }
++      }
++      var bag=actor.getCitizenData().getInventory();
++      var extras=new ArrayList<String>();
++      for(int i=0;i<Math.min(128,bag.getSlots()) && extras.size()<6;i++){
++         var item=bag.getStackInSlot(i);
++         if(item.isEmpty() || item.is(Items.WHEAT_SEEDS) || item.is(Items.WOODEN_HOE))continue;
++         extras.add(net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(item.getItem())+"="+item.getCount());
++      }
++      ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} farmContract need,delivery,receipt,local,linked,unassigned,own={} state={} extra={}",
++          level.getGameTime(),java.util.Arrays.toString(demand),stateName,extras);
++   }
++
+    private static void traceVisit(ServerLevel level,AbstractEntityCitizen actor,BuildingFarmer farm,IBuilding hall,boolean arriving){
+       if(visitSamples>=64 || hall==null || !level.isLoaded(hall.getID()) || !level.isLoaded(farm.getID())
+@@ -4456,4 +4492,5 @@
+       var v=PickupStock.inspect(colony,level,farm,source,new ItemStack(Items.WHEAT));
+       visitSamples++;
++      traceContract(level,actor,farm);
+       ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} visitStock arrival={} held={} native={} idle={} current={} response={} reach={} wheat={} bread={} extras={} stacks={} known={} request={} minimum={} reserved={} transit={}",
