@@ -1,0 +1,72 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+@@ -6729,5 +6729,12 @@
+ 
++    // Synthetic observer. Count only commits at this rack on the server thread.
++    private static final java.util.Map<TileEntityRack,Integer> testBreadCommits=new java.util.WeakHashMap<>();
++
++    private static int observedBread(TileEntityRack rack){
++        return testBreadCommits.getOrDefault(rack,0);
++    }
++
+     static String foundingMealCraft(IColony colony,ServerLevel level,IBuilding hall,AbstractEntityCitizen actor,ItemStack wanted){
+         return foundingMealCraft(colony,level,hall,actor,wanted,true);
+     }
+@@ -6954,6 +6961,7 @@
+                actor.swing(InteractionHand.MAIN_HAND);
+                rack.setChanged();
+                stockChanged(colony);
++               if(next.result().is(Items.BREAD))testBreadCommits.merge(rack,next.result().getCount(),Integer::sum);
+                if(next.result().is(Items.BREAD))FoundingFood.growerMeal(colony,level,hall,actor);
+                if (!collectStock && next.result().is(Items.BREAD)) {
+                   FoundingFood.continueBaking(level, actor, WorkstationWalk.standingCell(level, actor), hall);
+diff --git a/ci/food/SyntheticFoodRecoveryGameTest.java b/ci/food/SyntheticFoodRecoveryGameTest.java
+--- a/ci/food/SyntheticFoodRecoveryGameTest.java
++++ b/ci/food/SyntheticFoodRecoveryGameTest.java
+@@ -729,4 +729,42 @@
+ 
++        // Twenty-tick differences are bounds, not receipts. A gain could
++        // include an edible remedy. Count actual Hall bakes independently.
++        final double[] lastSat=new double[5],gained=new double[5],spent=new double[5];
++        int intervals, allFed, highBread, highGrain, priorBakes;
++        void foodBalance(){
++            require(!child && residents.size()==5,"Unexpected food balance roster");
++            boolean fed=true;
++            for(int i=0;i<5;i++){
++                double now=residents.get(i).getSaturation();
++                if(elapsed>20){
++                    gained[i]+=Math.max(0,now-lastSat[i]);
++                    spent[i]+=Math.max(0,lastSat[i]-now);
++                }
++                lastSat[i]=now;
++                fed&=now>=6;
++            }
++            intervals++;
++            if(fed)allFed++;
++            if(elapsed%1200==0){
++                highBread=Math.max(highBread,count(rack.getInventory(),Items.BREAD));
++                highGrain=Math.max(highGrain,count(rack.getInventory(),Items.WHEAT));
++            }
++            if(elapsed%DAY!=0)return;
++            int bakes;
++            try{
++                bakes=(int)method("HutRecipeProcurement","observedBread",TileEntityRack.class).invoke(null,rack);
++            }catch(Exception e){throw new IllegalStateException("Missing Hall observer",e);}
++            require(bakes>=priorBakes,"Hall bake counter reset");
++            LogUtils.getLogger().info("FOOD_PLAN t={} dailyFood baked={} highBread={} highWheat={} wheatAll={} breadAll={} allFed={} samples={} gains10={} spent10={} end10={}",
++                elapsed,bakes-priorBakes,highBread,highGrain,available(Items.WHEAT),bread,allFed,intervals,
++                Arrays.stream(gained).mapToLong(v->Math.round(10*v)).boxed().toList(),
++                Arrays.stream(spent).mapToLong(v->Math.round(10*v)).boxed().toList(),
++                Arrays.stream(lastSat).mapToLong(v->Math.round(10*v)).boxed().toList());
++            priorBakes=bakes;
++            intervals=allFed=highBread=highGrain=0;
++            Arrays.fill(gained,0);
++            Arrays.fill(spent,0);
++        }
++
+         void observeFood() {
+             bread=available(Items.BREAD);
+             seedStock=available(Items.WHEAT_SEEDS);
++            if(!child)foodBalance();
+             // One initial loaf was debited before ticks began. Require a later

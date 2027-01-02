@@ -32,6 +32,9 @@ on:
       residence_gate_observer:
         type: boolean
         default: false
+      committed_dining:
+        type: boolean
+        default: false
       population:
         type: string
         required: true
@@ -53,6 +56,7 @@ jobs:
       PAID_KIT_DEPARTURE: ${{ inputs.paid_kit_departure }}
       FARMER_RESIDENCE_CARE: ${{ inputs.farmer_residence_care }}
       RESIDENCE_GATE_OBSERVER: ${{ inputs.residence_gate_observer }}
+      COMMITTED_DINING: ${{ inputs.committed_dining }}
       COMPARISON: ${{ inputs.comparison }}
       FOUNDING_CARGO_AUDIT: ${{ inputs.founding_cargo_audit }}
       SAME_VISIT_REMEDIES: ${{ inputs.same_visit_remedies }}
@@ -123,6 +127,10 @@ jobs:
           fi
           if [ "$RESIDENCE_GATE_OBSERVER" = true ]; then
             test "$FARMER_RESIDENCE_CARE" = true
+          fi
+          if [ "$COMMITTED_DINING" = true ]; then
+            test "$RESIDENCE_GATE_OBSERVER" = true
+            test "$COMPARISON/$AUTOPILOT_FOOD_CASE/$AUTOPILOT_FOOD_BIOME" = remedies/adults/plains
           fi
           case "$COMPARISON" in
             base) ;;
@@ -224,6 +232,11 @@ jobs:
                               git apply --recount ci/food/comparison/farmer-residence-care-regression.patch
                               if [ "$RESIDENCE_GATE_OBSERVER" = true ]; then
                                 git apply --recount ci/food/comparison/residence-gate-observer.patch
+                                if [ "$COMMITTED_DINING" = true ]; then
+                                  git apply --recount ci/food/comparison/committed-builder-meal.patch
+                                  git apply --recount ci/food/comparison/committed-builder-meal-regression.patch
+                                  git apply --recount ci/food/comparison/daily-food-balance.patch
+                                fi
                               fi
                             fi
                           fi
@@ -271,4 +284,3 @@ jobs:
           grep -E 'FOOD_PLAN (t=|builderReturn )' "$base/$AUTOPILOT_FOOD_CASE.log" | cut -c1-1250 || true
           grep -Ei 'error: |CAP_FOOD_JSON|Synthetic shortage stopped|ERROR|Exception|EULA|BUILD FAILED|What went wrong|^> ' "$base/$AUTOPILOT_FOOD_CASE.log" | tail -80 | cut -c1-600 || true
           python3 ../ci/food/collect_food.py "$status"
-

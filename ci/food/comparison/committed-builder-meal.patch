@@ -1,0 +1,70 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -293,5 +293,9 @@
+     private static boolean farmBuilder(ICitizenData c,boolean dining){
++        return farmBuilder(c,dining,false);
++    }
++
++    private static boolean farmBuilder(ICitizenData c,boolean dining,boolean justReturned){
+         if(!(c.getJob() instanceof JobBuilder job) || job.getWorkerAI()==null
+             || !(c.getWorkBuilding() instanceof BuildingBuilder hut) || !hut.hasWorkOrder()
+             || hut.getManualMode() || hut.isDeconstructed() || !hut.getAllAssignedCitizen().contains(c)
+@@ -308,7 +312,8 @@
+             if(c.getSaturation()>=6
+                 || !(c.getEntity().orElse(null) instanceof com.minecolonies.core.entity.citizen.EntityCitizen citizen)
+-                || !lookingForMeal(String.valueOf(citizen.getCitizenAI().getState()))
++                // Only a completed Hall transaction can substitute for a food search.
++                || (!justReturned && !lookingForMeal(String.valueOf(citizen.getCitizenAI().getState())))
+                 || !HutRecipeProcurement.withoutWarehouse(c.getColony())
+                 || !PickupStock.current(c.getColony(),level,citizen) || FoundingTimber.dryCargoReturnPending(citizen)
+                 || !RecoveryWindow.awake(c,level)
+@@ -367,10 +372,14 @@
+     static boolean canCollectRation(ICitizenData c) {
++        return canCollectRation(c,false);
++    }
++
++    private static boolean canCollectRation(ICitizenData c,boolean justReturned){
+         if(c.getJob()==null || c.getInventory().getSlots()>128)return false;
+         boolean research=c.getJob() instanceof com.minecolonies.core.colony.jobs.JobResearch
+             && c.getWorkBuilding() instanceof com.minecolonies.core.colony.buildings.workerbuildings.BuildingUniversity;
+         boolean builder=waitingFarmBuilder(c);
+         boolean farmer=waitingFarmer(c);
+-        boolean seeking=farmBuilder(c,true);
++        boolean seeking=farmBuilder(c,true,justReturned);
+         for(int i=0;i<c.getInventory().getSlots();i++){
+             var held=c.getInventory().getStackInSlot(i);
+@@ -417,4 +426,8 @@
+     private static boolean rationEligible(IColony colony,ServerLevel level,IBuilding hall,AbstractEntityCitizen actor){
++        return rationEligible(colony,level,hall,actor,false);
++    }
++
++    private static boolean rationEligible(IColony colony,ServerLevel level,IBuilding hall,AbstractEntityCitizen actor,boolean justReturned){
+         var c=actor.getCitizenData();
+         var work=c.getWorkBuilding();
+         return c.getColony()==colony && work!=null && work.getColony()==colony && level.isLoaded(work.getID())
+@@ -430,6 +443,6 @@
+             && !actor.getPersistentData().contains("colonyautopilot:pre_order_raw")
+             && !actor.getPersistentData().contains("colonyautopilot:raw_storage_transfer")
+-            && canCollectRation(c) && FoodUtils.canEat(new ItemStack(Items.BREAD),c.getHomeBuilding(),work)
++            && canCollectRation(c,justReturned) && FoodUtils.canEat(new ItemStack(Items.BREAD),c.getHomeBuilding(),work)
+             && ProviderMilitary.changeHold(c,MilitaryApi.CitizenOperation.ECONOMIC_WORK,null,hall.getID())==null
+             && colony.getPermissions().hasPermission(colony.getPermissions().getRankOwner(),Action.OPEN_CONTAINER)
+             && NativeFarmerDump.allowed(colony,level,actor.blockPosition());
+@@ -467,7 +480,13 @@
+         if(c==null || c.getSaturation()>=6
+-            || (c.getJob()!=null || c.getWorkBuilding()!=null)
+-                && ((!waitingFarmer(c) && !(waitingFarmBuilder(c) && HutRecipeProcurement.withoutWarehouse(colony)))
+-                    || !rationEligible(colony,level,hall,actor))
++            || hall!=colony.getServerBuildingManager().getTownHall()
++            || !HutRecipeProcurement.inReach(level,actor,hall.getID()))return;
++        // No movement or new task. This call follows a committed deposit
++        // or bread craft at the same Hall, even if the work AI has advanced.
++        boolean returned=c.getJob() instanceof JobBuilder && c.getEntity().orElse(null)==actor
++            && !waitingFarmBuilder(c) && farmBuilder(c,true,true);
++        if((c.getJob()!=null || c.getWorkBuilding()!=null)
++                && ((!returned && !waitingFarmer(c) && !(waitingFarmBuilder(c) && HutRecipeProcurement.withoutWarehouse(colony)))
++                    || !rationEligible(colony,level,hall,actor,returned))
+             || hall.getBuildingLevel()<1 || !PickupStock.current(colony,level,actor)
+             || !HutRecipeProcurement.inReach(level,actor,hall.getID()) || !NativeFarmerDump.allowed(colony,level,actor.blockPosition())
+             || FoundingTimber.dryCargoReturnPending(actor) || c.getInventory().getSlots()>128

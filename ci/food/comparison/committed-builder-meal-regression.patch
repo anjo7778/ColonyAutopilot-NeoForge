@@ -1,0 +1,30 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -501,7 +501,26 @@
+         int before=bread.getAsInt();
+         double food=c.getSaturation();
++        boolean extra=returned && !canCollectRation(c);
++        var work=c.getWorkBuilding();
++        var priorJob=c.getJob();
++        var claim=returned?((BuildingBuilder)work).getWorkOrder():null;
++        var bag=c.getInventory();
++        var saved=returned?IntStream.range(0,bag.getSlots()).mapToObj(i->bag.getStackInSlot(i).copy()).toList():java.util.List.<ItemStack>of();
++        if(returned && (!farmBuilder(c,true,true) || !rationEligible(colony,level,hall,actor,true)
++            || c.getCitizenDiseaseHandler().isSick() || c.isChild() || c.isPaused() || c.isAsleep()
++            || !HutRecipeProcurement.inReach(level,actor,hall.getID()) || (extra && rationEligible(colony,level,hall,actor))))
++            throw new IllegalStateException("Invalid Builder transaction or ordinary walk widened");
+         boolean ate=consumeAtHall(colony,level,hall,actor)!=null;
+         int after=bread.getAsInt();
+         if(ate!=(c.getSaturation()>food) || before-after!=(ate?1:0))
+             throw new IllegalStateException("Unbalanced paid grower meal");
++        if(returned){
++            if(priorJob!=c.getJob() || work!=c.getWorkBuilding() || claim==null || claim!=((BuildingBuilder)work).getWorkOrder()
++                || bag.getSlots()!=saved.size() || IntStream.range(0,bag.getSlots()).anyMatch(i->!ItemStack.matches(saved.get(i),bag.getStackInSlot(i))))
++                throw new IllegalStateException("Builder return meal changed assignment, order or cargo");
++            ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} committedDining extra={} paid={} preserved=true before={} after={} food={} fed={} state={}",
++                level.getGameTime(),extra,before-after,before,after,food,c.getSaturation(),((JobBuilder)priorJob).getWorkerAI().getState());
++        }
+         if(ate && c.getJob() instanceof JobBuilder job)
+             ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} builderReturnMeal paid=1 food={} fed={} state={}",
+                 level.getGameTime(),food,c.getSaturation(),job.getWorkerAI().getState());
