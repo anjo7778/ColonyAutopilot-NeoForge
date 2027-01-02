@@ -1,0 +1,41 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java b/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java
+@@ -570,5 +570,9 @@
+                supplyAuthority(colony),GovernorSettings.permits(colony,StrategicPolicy.Category.DEFENSE));
++           var state=actor.getCitizenAI().getState();
++           ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} postState eating={} medical={} callbacks={} quiet={} food={}",
++               level.getGameTime(),state instanceof com.minecolonies.core.entity.ai.minimal.EntityAIEatTask.EatingState,
++               state instanceof DiseaseState,postObservations,RemoteDefense.quietPost(colony,level,actor),c.getSaturation());
+        }
+        return "state="+actor.getCitizenAI().getState()+" reach="+HutRecipeProcurement.inReach(level,actor,hut.getID())
+            +" defense="+EmergencyDirector.active(colony,EmergencyDirector.Kind.DEFENSE)
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/mixin/CookEmptyMealHandoffMixin.java b/phase6/src/main/java/com/backwards/colonyautopilot/mixin/CookEmptyMealHandoffMixin.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/mixin/CookEmptyMealHandoffMixin.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/mixin/CookEmptyMealHandoffMixin.java
+@@ -40,5 +40,24 @@
+    }
+ 
++   @Inject(method = "goToHut", at = @At("HEAD"), require = 1)
++   private void colonyautopilot$tracePostFood(CallbackInfoReturnable<EatingState> callback) {
++      colonyautopilot$traceDose("in");
++   }
++
++   private void colonyautopilot$traceDose(String step) {
++      var c=this.citizen.getCitizenData();
++      if(c==null || !(c.getJob() instanceof com.minecolonies.core.colony.jobs.AbstractJobGuard)
++          || !(this.citizen.level() instanceof net.minecraft.server.level.ServerLevel level)
++          || level.getGameTime()>400 || c.getInventory().getSlots()>128)return;
++      int carrots=0;
++      for(int slot=0;slot<c.getInventory().getSlots();slot++){
++         var item=c.getInventory().getStackInSlot(slot);
++         if(item.is(net.minecraft.world.item.Items.CARROT))carrots+=item.getCount();
++      }
++      com.mojang.logging.LogUtils.getLogger().info("FOOD_PLAN t={} towerFood step={} carrots={} food={} sick={}",
++          level.getGameTime(),step,carrots,c.getSaturation(),c.getCitizenDiseaseHandler().isSick());
++   }
++
+    @Inject(method = "goToHut", at = @At("RETURN"), cancellable = true, require = 1)
+    private void colonyautopilot$observeEmptyCookMeal(CallbackInfoReturnable<EatingState> callback) {
++      colonyautopilot$traceDose("out");
+       if(com.backwards.colonyautopilot.FoundingFood.settledFarmerSearch(this.citizen,restaurantPos,callback.getReturnValue())){

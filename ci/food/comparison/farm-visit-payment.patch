@@ -1,0 +1,96 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -180,9 +180,28 @@
+                     ItemStackUtils.consumeFood(stack, actor, null);
+                     return;
+                 }
+             }
+         }
++        // No carried meal was due. The Farmer may already be standing
++        // at the output rack between native tasks. No walk to find it.
++        if(residents.size()>128 || residents.stream().filter(c->!c.isChild() && c.getSaturation()<6).limit(2).count()<2)return;
++        for(var c:residents){
++            if(!(c.getWorkBuilding() instanceof BuildingFarmer farm) || c.getColony()!=colony
++                || c.isWorking() || c.getSaturation()<6 || c.getSaturation()>=8 || !level.isLoaded(farm.getID()))continue;
++            var worker=c.getEntity().orElse(null);
++            if(!(worker instanceof com.minecolonies.core.entity.citizen.EntityCitizen farmer)
++                || farmer.getCitizenAI()==null || !farmer.getNavigation().isDone()
++                || !java.util.Set.of("WORKING","IDLE").contains(String.valueOf(farmer.getCitizenAI().getState()))
++                || farmer.goalSelector.getAvailableGoals().stream().anyMatch(g->g.getGoal() instanceof ForageTrip trip
++                    && (g.isRunning() || trip.bush!=null && trip.expires>=level.getGameTime()))
++                || !HutRecipeProcurement.inReach(level,farmer,farm.getID()))continue;
++            HutRecipeProcurement.finishFarmVisit(level,farmer,farm,colony.getServerBuildingManager().getTownHall());
++            return;
++        }
+     }
+ 
+     static boolean reserveContext(IColony colony, ServerLevel level, IBuilding hall) {
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+@@ -4410,4 +4410,58 @@
+       return true;
+    }
+ 
++   // At the original source, while the Farmer is still assigned. Reuse
++   // collectFromRack and its withdrawal, cargo and Hall return checks.
++   static boolean finishFarmVisit(ServerLevel level,AbstractEntityCitizen actor,BuildingFarmer farm,IBuilding hall){
++      var c=actor.getCitizenData();
++      if(!level.getServer().isSameThread() || c==null || hall==null || !rackDaylight(level)
++          || c.getSaturation()<6 || c.getSaturation()>=8 || c.isWorking() || actor.isUsingItem() || FoundingFood.nativeResting(actor)
++          || !RecoveryWindow.awake(c,level) || !(c.getJob() instanceof JobFarmer job)
++          || job.getWorkerAI()==null || !"IDLE".equals(String.valueOf(job.getWorkerAI().getState()))
++          || !job.canAIBeInterrupted() || c.getWorkBuilding()!=farm || farm.isDeconstructed() || farm.getBuildingLevel()!=1
++          || farmLoads.containsKey(actor) || FoundingTimber.dryCargoReturnPending(actor)
++          || CitizenWoodConversion.carrying(actor) || CarpenterPrerequisite.carrying(actor)
++          || FoundingFood.fieldWalk(actor,level.getGameTime()) || FoundingFarmField.carryingFieldTask(level,actor)
++          || actor.getPersistentData().contains("colonyautopilot:founding_harvested_grain")
++          || !level.isLoaded(farm.getID()) || !level.isLoaded(hall.getID()) || !inReach(level,actor,farm.getID())
++          || inReach(level,actor,hall.getID()) || !FoundingFood.freeToReturnFromRack(actor,farm.getID())
++          || !(level.getBlockEntity(farm.getID()) instanceof TileEntityRack source)
++          || !(level.getBlockEntity(hall.getID()) instanceof TileEntityRack desk)
++          || source.getInventory().getSlots()>128 || desk.getInventory().getSlots()>128 || c.getInventory().getSlots()>128)return false;
++      var colony=c.getColony();
++      if(colony==null || farm.getColony()!=colony || hall.getColony()!=colony
++          || !PickupStock.current(colony,level,actor) || !GovernorSettings.enabled(colony) || !AutopilotConfig.masterOn()
++          || !FoundingFood.reserveContext(colony,level,hall) || !withoutWarehouse(colony)
++          || !AutopilotConfig.live(colony,AutopilotConfig.FOUNDING_PAID_FIELD) || !AutopilotConfig.live(colony,AutopilotConfig.GROWTH_ENABLED)
++          || hall!=colony.getServerBuildingManager().getTownHall() || farm!=colony.getServerBuildingManager().getBuilding(farm.getID())
++          || !farm.getAllAssignedCitizen().contains(c) || !source.getPersistentData().getBoolean("colonyautopilot:paid_field_configured")
++          || source.getPersistentData().contains("colonyautopilot:field_relocation") || !FoundingFieldSite.nativeWheatHarvest(farm)
++          || !PickupStock.accessible(colony,level,farm,farm.getID()) || !PickupStock.accessible(colony,level,hall,hall.getID())
++          || !NativeFarmerDump.allowed(colony,level,actor.blockPosition()) || FoundingFood.returningForMeal(level,hall,actor)
++          || ProviderMilitary.changeHold(c,MilitaryApi.CitizenOperation.ECONOMIC_WORK,null,farm.getID())!=null
++          || ProviderMilitary.changeHold(c,MilitaryApi.CitizenOperation.ECONOMIC_WORK,null,hall.getID())!=null)return false;
++      var seat=farm.getModule(com.minecolonies.core.colony.buildings.modules.WorkerBuildingModule.class);
++      var plots=farm.getModule(com.minecolonies.core.colony.buildings.modules.BuildingExtensionsModule.class);
++      if(seat==null || !seat.getAssignedCitizen().contains(c) || plots==null || plots.assignManually()
++          || seat.getHiringMode()==com.minecolonies.api.colony.buildings.HiringMode.MANUAL
++          || seat.getHiringMode()==com.minecolonies.api.colony.buildings.HiringMode.LOCKED
++          || plots.getOwnedExtensions().size()!=1 || FoodCommissioning.configuredFields(level,farm).size()!=1
++          || EmergencySupplies.count(hall,s->s.is(Items.BREAD))!=0 || EmergencySupplies.count(hall,s->s.is(Items.WHEAT))>=3
++          || IntStream.range(0,c.getInventory().getSlots()).mapToObj(c.getInventory()::getStackInSlot)
++             .anyMatch(s->!s.isEmpty() && !(s.is(Items.WHEAT_SEEDS) || s.is(Items.WOODEN_HOE))))return false;
++      var zones=ProtectedZones.footprintsFor(colony);
++      if(!allowed(colony,level,hall.getID(),null,zones) || !allowed(colony,level,farm.getID(),null,zones)
++          || !colony.getPermissions().hasPermission(HutPlacement.owner(colony,level),Action.OPEN_CONTAINER))return false;
++      int units=0;
++      for(int i=0;i<source.getInventory().getSlots();i++){
++          var stack=source.getInventory().getStackInSlot(i);
++          if(!stack.is(Items.WHEAT))continue;
++          if(units!=0 || !SupplyAcquisitions.plain(stack))return false;
++          units=Math.min(12,stack.getCount());
++      }
++      if(units<3)return false;
++      var wheat=new ItemStack(Items.WHEAT,units);
++      var view=PickupStock.inspect(colony,level,farm,source,wheat.copyWithCount(1));
++      if(!view.complete() || view.request() || view.minimum() || view.reserved()!=0 || view.transit()!=0
++          || !ItemHandlerHelper.insertItemStacked(desk.getInventory(),wheat.copy(),true).isEmpty()
++          || !ItemHandlerHelper.insertItemStacked(c.getInventory(),wheat.copy(),true).isEmpty())return false;
++      return collectFromRack(colony,level,actor,List.of(wheat),Set.of(),false,false,false,farm,source,new ArrayList<>(),null)!=null;
++   }
++
+    private static void leaveFarmRack(ServerLevel level,AbstractEntityCitizen actor,IBuilding farm,
+                                       TileEntityRack source,IBuilding hall,ItemStack paid){
+       if(hall==null || !paid.is(Items.WHEAT) || !SupplyAcquisitions.plain(paid)

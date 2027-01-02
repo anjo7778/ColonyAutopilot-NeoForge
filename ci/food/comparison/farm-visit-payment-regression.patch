@@ -1,0 +1,38 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+@@ -4416,4 +4416,11 @@
+    // collectFromRack and its withdrawal, cargo and Hall return checks.
++   private static int idleVisits;
+    static boolean finishFarmVisit(ServerLevel level,AbstractEntityCitizen actor,BuildingFarmer farm,IBuilding hall){
+       var c=actor.getCitizenData();
++      if(idleVisits++<48 && level.getBlockEntity(farm.getID()) instanceof TileEntityRack trace)
++         ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} visitCheck stock={} field={} oldLoad={} time={} state={} slots={}",
++             level.getGameTime(),testGrain(trace.getInventory()),FoundingFarmField.carryingFieldTask(level,actor),
++             farmLoads.containsKey(actor),Math.floorMod(level.getDayTime(),24000L),
++             c.getJob() instanceof JobFarmer f && f.getWorkerAI()!=null?f.getWorkerAI().getState():"none",c.getInventory().getSlots());
+       if(!level.getServer().isSameThread() || c==null || hall==null || !rackDaylight(level)
+@@ -4470,5 +4470,26 @@
+           || !ItemHandlerHelper.insertItemStacked(c.getInventory(),wheat.copy(),true).isEmpty())return false;
+-      return collectFromRack(colony,level,actor,List.of(wheat),Set.of(),false,false,false,farm,source,new ArrayList<>(),null)!=null;
++      int stock=testGrain(source.getInventory()),held=testGrain(c.getInventory()),shared=testGrain(desk.getInventory());
++      if(held!=0 || stock<units || units<3 || !inReach(level,actor,farm.getID()) || !rackDaylight(level)
++          || !FoundingFood.freeToReturnFromRack(actor,farm.getID()) || FoundingTimber.carrying(actor)
++          || !PickupStock.current(colony,level,actor) || c.isWorking() || c.isChild() || actor.isUsingItem()
++          || FoundingFood.hasSupplyErrand(actor,level.getGameTime()) || !actor.getNavigation().isDone()
++          || c.getSaturation()<6 || c.getSaturation()>=8 || FoundingFood.ownsMovement(actor))
++         throw new IllegalStateException("Invalid Farmer rack visit");
++      var result=collectFromRack(colony,level,actor,List.of(wheat),Set.of(),false,false,false,farm,source,new ArrayList<>(),null);
++      int paid=stock-testGrain(source.getInventory()),increase=testGrain(c.getInventory())-held;
++      if(paid<0 || paid>units || increase!=paid || c.getJob()!=job || c.getWorkBuilding()!=farm
++          || testGrain(desk.getInventory())!=shared || paid>0 && (result==null || !FoundingTimber.carrying(actor)
++             || !ItemStack.matches(wheat.copyWithCount(paid),FoundingTimber.cargo(actor))
++             || farmLoads.get(actor)==null || farmLoads.get(actor).job().get()!=job
++             || farmLoads.get(actor).farm().get()!=farm || farmLoads.get(actor).hall().get()!=hall))
++         throw new IllegalStateException("Farm rack visit did not conserve its payment");
++      ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} visitDebit before={} paid={} held={} hour={} sat={}",
++          level.getGameTime(),stock,paid,increase,Math.floorMod(level.getDayTime(),24000L),c.getSaturation());
++      return result!=null;
+    }
+ 
+    private static void leaveFarmRack(ServerLevel level,AbstractEntityCitizen actor,IBuilding farm,

@@ -92,6 +92,9 @@ on:
       first_ripe_serving:
         type: boolean
         default: false
+      farm_visit_payment:
+        type: boolean
+        default: false
       farm_release_observer:
         type: boolean
         default: false
@@ -179,6 +182,7 @@ jobs:
       PAID_KIT_DEPARTURE: ${{ inputs.paid_kit_departure }}
       FARMER_RESIDENCE_CARE: ${{ inputs.farmer_residence_care }}
       RESIDENCE_GATE_OBSERVER: ${{ inputs.residence_gate_observer }}
+      FARM_VISIT_PAYMENT: ${{ inputs.farm_visit_payment }}
       FARM_RELEASE_OBSERVER: ${{ inputs.farm_release_observer }}
       NEARBY_TOP_FACE: ${{ inputs.nearby_top_face }}
       FIRST_BILL_FOLLOWUP: ${{ inputs.first_bill_followup }}
@@ -291,6 +295,9 @@ jobs:
           fi
           if [ "$RESIDENCE_GATE_OBSERVER" = true ]; then
             test "$FARMER_RESIDENCE_CARE" = true
+          fi
+          if [ "$FARM_VISIT_PAYMENT" = true ]; then
+            test "$FARM_RELEASE_OBSERVER" = true
           fi
           if [ "$FARM_RELEASE_OBSERVER" = true ]; then
             test "$NEARBY_TOP_FACE" = true
@@ -665,6 +672,12 @@ jobs:
                                                                                                                   if [ "$FARM_RELEASE_OBSERVER" = true ]; then
                                                                                                                     git apply --recount ci/food/comparison/farm-release-observer.patch
                                                                                                                     git apply --recount ci/food/comparison/post-route-observer.patch
+                                                                                                                    if [ "$FARM_VISIT_PAYMENT" = true ]; then
+                                                                                                                      git apply --recount ci/food/comparison/farm-visit-payment.patch
+                                                                                                                      git apply --recount ci/food/comparison/farm-visit-payment-regression.patch
+                                                                                                                      git apply --recount ci/food/comparison/rack-visit-observer.patch
+                                                                                                                      git apply --recount ci/food/comparison/post-state-observer.patch
+                                                                                                                    fi
                                                                                                                   fi
                                                                                                                 fi
                                                                                                               fi

@@ -1,0 +1,30 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -2020,7 +2020,17 @@
+                      } else if (WorkstationWalk.approach(level, this.actor, this.bush)) {
+                         if (this.arrivedAtRack == 0L) {
++                           if(this.foodSupplyTrip && this.actor.getCitizenData().getWorkBuilding() instanceof BuildingFarmer farm
++                               && this.bush.equals(farm.getID()) && rackFrames++<96)
++                               ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} rackVisit food={} working={} stored={} daylight={}",
++                                   level.getGameTime(),this.actor.getCitizenData().getSaturation(),this.actor.getCitizenData().isWorking(),
++                                   EmergencySupplies.count(farm,s->s.is(Items.WHEAT)),Math.floorMod(level.getDayTime(),24000L));
+                            this.arrivedAtRack = level.getGameTime();
+@@ -2036,5 +2041,10 @@
+                         }
+ 
+                         if (level.getGameTime() - this.arrivedAtRack >= 80L || FoundingTimber.carrying(this.actor)) {
++                           if(this.foodSupplyTrip && this.actor.getCitizenData().getWorkBuilding() instanceof BuildingFarmer farm
++                               && this.bush.equals(farm.getID()) && rackStops++<96)
++                               ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} rackStop waited={} carrying={} stored={}",level.getGameTime(),
++                                   level.getGameTime()-this.arrivedAtRack,FoundingTimber.carrying(this.actor),EmergencySupplies.count(farm,s->s.is(Items.WHEAT)));
+                            this.rackPickup = false;
+                            this.bush = null;
+@@ -2045,4 +2054,5 @@
+          }
+       }
+ 
++      private static int rackFrames,rackStops;
+       public boolean requiresUpdateEveryTick() {
+          return true;
+       }
