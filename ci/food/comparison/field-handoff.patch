@@ -1,0 +1,86 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFarmField.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFarmField.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFarmField.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFarmField.java
+@@ -245,6 +245,8 @@
+                 if(!NativeFarmTeams.suitableFieldFootprint(farm,level,registration)){return "waiting for a valid native field footprint";}
+                 if(registration.isTaken() || module.assignExtension(registration)){
+                     memory.putBoolean(CONFIGURED,true);farmRack.setChanged();tile.setChanged();module.markDirty();
++                    if(farm.getID().equals(registration.getBuildingId()) && module.getOwnedExtensions().contains(registration))
++                        FoundingGrain.handOff(hallRack,registration);
+                     return "assigned the naturally irrigated paid wheat field to its Farmer";
+                 }
+                 return "native Farm declined the paid field";
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -225,8 +225,11 @@
+       long[] plots = rack.getPersistentData().getLongArray(PLOTS);
+       if (!plan.transition() || plots.length > plan.plotLimit(true)) { return null; }
++      var nativeAreas=nativeAreas(colony);
++      if(nativeAreas==null)return null;
+       BlockPos nearest = null;
+       int empty = 0;
+       for (long key : plots) {
+          var soil = BlockPos.of(key);
++         if(assigned(nativeAreas,soil))continue;
+          if (!level.isLoaded(soil) || !level.getBlockState(soil).is(Blocks.FARMLAND)
+                || !level.isEmptyBlock(soil.above()) || deferred(level,actor,soil)
+                || !allowed(colony,level,soil) || !allowed(colony,level,soil.above())) { continue; }
+@@ -251,7 +254,7 @@
+          }
+          for (int slot = 0; slot < bag.getSlots(); slot++) {
+             if (!bag.getStackInSlot(slot).is(ItemTags.HOES)) { continue; }
+-            var chosen = bank(colony,level,hall,rack,actor,recorded,pos -> allowed(colony,level,pos));
++            var chosen = bank(colony,level,hall,rack,actor,recorded,pos -> !assigned(nativeAreas,pos) && allowed(colony,level,pos));
+             if (chosen == null || bankArrival && !original.equals(chosen.soil())) { return null; }
+             return workBank(colony,level,hall,rack,actor,HutPlacement.owner(colony,level),recorded,chosen,slot,true);
+          }
+@@ -385,6 +389,36 @@
+             :"founding wheat plots: "+ready+" ripe, "+growing+" growing, "+plots.length+" plots recorded";
+     }
+ 
++   // Only retire fallback coordinates. Neither crops nor paid grain in transit
++   // change ownership in inventory, and all work outside this field continues.
++   static void handOff(TileEntityRack rack,com.minecolonies.core.colony.buildingextensions.FarmField field){
++      var old=rack.getPersistentData().getLongArray(PLOTS);
++      if(old.length==0 || old.length>512)return;
++      var areas=List.of(NativeFarmTeams.footprint(field));
++      var keep=Arrays.stream(old).filter(key->!assigned(areas,BlockPos.of(key))).toArray();
++      if(keep.length!=old.length){
++         rack.getPersistentData().putLongArray(PLOTS,keep);
++         rack.setChanged();
++      }
++   }
++
++   private static List<SiteSelector.Footprint> nativeAreas(IColony colony){
++      var buildings=colony.getServerBuildingManager().getBuildings().values();
++      if(buildings.size()>512)return null;
++      var result=new ArrayList<SiteSelector.Footprint>();
++      for(var b:buildings){
++         if(!(b instanceof com.minecolonies.core.colony.buildings.workerbuildings.BuildingFarmer farm))continue;
++         var module=farm.getModule(com.minecolonies.core.colony.buildings.modules.BuildingExtensionsModule.class);
++         if(module==null)continue;
++         if(module.getOwnedExtensions().size()>64 || result.size()+module.getOwnedExtensions().size()>256)return null;
++         for(var ext:module.getOwnedExtensions())if(ext instanceof com.minecolonies.core.colony.buildingextensions.FarmField field)
++            result.add(NativeFarmTeams.footprint(field));
++      }
++      return result;
++   }
++
++   private static boolean assigned(List<SiteSelector.Footprint> areas,BlockPos soil){
++      return areas.stream().anyMatch(f->f.intersects(soil.getX(),soil.getZ(),soil.getX(),soil.getZ()));
++   }
++
+    static String work(IColony colony, ServerLevel level, IBuilding hall, AbstractEntityCitizen actor) {
+       if (level.getBlockEntity(hall.getID()) instanceof TileEntityRack rack) {
+          if (harvest(level, actor) != null && HutRecipeProcurement.inReach(level, actor, hall.getID())) {
+@@ -508,6 +542,9 @@
+             List<SiteSelector.Footprint> zones = ProtectedZones.footprintsFor(colony);
++            var nativeAreas=nativeAreas(colony);
++            if(nativeAreas==null)return null;
+             Predicate<BlockPos> allowed = px -> level.isLoaded(px)
++               && !assigned(nativeAreas,px)
+                && level.mayInteract(owner, px)
+                && DistrictPlanning.claimedAnchor(colony, level, px)
+                && zones.stream().noneMatch(z -> z.intersects(px.getX(), px.getZ(), px.getX(), px.getZ()))
+                && colony.getServerBuildingManager().getBuildings().values().stream().noneMatch(b -> b.isInBuilding(px));

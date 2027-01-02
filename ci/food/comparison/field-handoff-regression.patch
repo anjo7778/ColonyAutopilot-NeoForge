@@ -1,0 +1,19 @@
+diff --git a/ci/food/SyntheticFoodRecoveryGameTest.java b/ci/food/SyntheticFoodRecoveryGameTest.java
+--- a/ci/food/SyntheticFoodRecoveryGameTest.java
++++ b/ci/food/SyntheticFoodRecoveryGameTest.java
+@@ -604,6 +604,15 @@
+                         elapsed,plot.getFieldStage(),job.getWorkerAI()==null?"none":job.getWorkerAI().getState(),
+                         stand.blockPosition().distManhattan(centerPlot),fifth.getSaturation(),cells,tilled,planted,ripe,overlap,
+                         count(farmInv,Items.WHEAT_SEEDS),count(farmInv,Items.WHEAT),next,crops);
++                    require(overlap==0,"Founding harvest still overlaps the assigned field");
++                    var tags=stand.getPersistentData();
++                    LogUtils.getLogger().info("FOOD_PLAN t={} farmerCargo hauling={} wheatTrip={} declared={} physical={} harvested={} parcel={} transfer={} inReach={} hallWheat={} hallBread={}",
++                        elapsed,tags.contains("colonyautopilot:founding_log"),"minecraft:wheat".equals(tags.getString("colonyautopilot:founding_log")),
++                        tags.getInt("colonyautopilot:founding_cargo_count"),count(fifth.getInventory(),Items.WHEAT),
++                        tags.getCompound("colonyautopilot:founding_harvested_grain").getInt("count"),
++                        tags.contains("colonyautopilot:first_builder_parcel"),tags.contains("colonyautopilot:raw_storage_transfer"),
++                        method("HutRecipeProcurement","inReach",ServerLevel.class,com.minecolonies.api.entity.citizen.AbstractEntityCitizen.class,BlockPos.class)
++                            .invoke(null,level,stand,hall.getID()),count(rack.getInventory(),Items.WHEAT),count(rack.getInventory(),Items.BREAD));
+                 }
+             }
+             if(elapsed-previousHarvest<DAY) {
