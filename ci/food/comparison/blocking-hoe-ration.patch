@@ -1,0 +1,53 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+@@ -6130,4 +6130,27 @@
+ 
++    static boolean localHoeBlocked(ICitizenData c,ServerLevel level){
++        if(!(c.getWorkBuilding() instanceof BuildingFarmer farm) || !(c.getJob() instanceof JobFarmer)
++            || !level.isLoaded(farm.getID()) || !withoutWarehouse(c.getColony())
++            || !farm.getAllAssignedCitizen().contains(c) || !FoundingFieldSite.nativeWheatHarvest(farm)
++            || !ToolProgression.allows(c.getColony(),new ItemStack(Items.WOODEN_HOE)))return false;
++        var manager=c.getColony().getRequestManager();
++        var requests=farm.getOpenRequestsOfType(c.getId(),TypeToken.of(Tool.class));
++        if(requests.size()>64)return false;
++        for(IRequest<?> req:requests){
++            if(req.getRequest() instanceof Tool tool && tool.matches(new ItemStack(Items.WOODEN_HOE))
++                && ColonyLogistics.isOpen(req.getState()) && ToolIncidents.blocking(c,req)
++                && !ToolIncidents.hasTool(c,tool) && req.getDeliveries().isEmpty() && !req.hasChildren()
++                && manager.getRequestForToken(req.getId())==req && farm.getCitizenForRequest(req.getId()).orElse(null)==c
++                && (manager.getPlayerResolver().getAllAssignedRequests().contains(req.getId())
++                    || manager.getRetryingRequestResolver().getAllAssignedRequests().contains(req.getId()))
++                && EmergencySupplies.count(farm,tool::matches)==0)return true;
++        }
++        return false;
++    }
++
+     private static String foundingSpecialistTool(IColony colony,ServerLevel level,IBuilding hall,TileEntityRack rack,List<AbstractEntityCitizen> adults){
+         return foundingSpecialistTool(colony,level,hall,rack,adults,null);
+     }
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -470,16 +470,18 @@
+     // without ever getting back to the native commissioning threshold.
+-    // Allow one follow-up per Hall per day, only with a spendable kit.
++    // Share one daily follow-up across commissioning and the Farmer's
++    // own blocking hoe request. Neither case changes the work threshold.
+     private static boolean fieldMeal(IColony colony,ServerLevel level,IBuilding hall,AbstractEntityCitizen actor){
+         var c=actor.getCitizenData();
+-        if(!(c.getWorkBuilding() instanceof BuildingFarmer farm) || !waitingFarmer(c)
++        if(!(c.getWorkBuilding() instanceof BuildingFarmer farm) || !waitingFarmer(c,true)
+             || c.getSaturation()>=6 || c.getSaturation()+FoodUtils.getFoodValue(new ItemStack(Items.BREAD),actor)<8
+             || !level.isLoaded(hall.getID()) || !(level.getBlockEntity(hall.getID()) instanceof TileEntityRack rack)
+             || !(level.getBlockEntity(farm.getID()) instanceof TileEntityRack store)
+-            || store.getPersistentData().contains("colonyautopilot:paid_field")
+             || store.getPersistentData().contains("colonyautopilot:field_relocation")
+             || offered(level,hall) || waitForDiner(colony,level,hall,actor))return false;
+         var data=rack.getPersistentData();
+         if(data.contains(FIELD_MEAL) && level.getGameTime()-data.getLong(FIELD_MEAL)<24000L)return false;
++        if(store.getPersistentData().contains("colonyautopilot:paid_field"))
++            return store.getPersistentData().getBoolean("colonyautopilot:paid_field_configured")
++                && HutRecipeProcurement.localHoeBlocked(c,level);
+         var fields=farm.getModule(com.minecolonies.core.colony.buildings.modules.BuildingExtensionsModule.class);
+         if(fields==null || fields.assignManually() || !fields.getOwnedExtensions().isEmpty()

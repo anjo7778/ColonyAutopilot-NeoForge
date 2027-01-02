@@ -59,6 +59,9 @@ on:
       single_wheat_owner:
         type: boolean
         default: false
+      blocking_hoe_ration:
+        type: boolean
+        default: false
       population:
         type: string
         required: true
@@ -80,6 +83,7 @@ jobs:
       PAID_KIT_DEPARTURE: ${{ inputs.paid_kit_departure }}
       FARMER_RESIDENCE_CARE: ${{ inputs.farmer_residence_care }}
       RESIDENCE_GATE_OBSERVER: ${{ inputs.residence_gate_observer }}
+      BLOCKING_HOE_RATION: ${{ inputs.blocking_hoe_ration }}
       SINGLE_WHEAT_OWNER: ${{ inputs.single_wheat_owner }}
       FARM_RACK_RETURN: ${{ inputs.farm_rack_return }}
       HARVEST_RESERVE_MEAL: ${{ inputs.harvest_reserve_meal }}
@@ -159,6 +163,9 @@ jobs:
           fi
           if [ "$RESIDENCE_GATE_OBSERVER" = true ]; then
             test "$FARMER_RESIDENCE_CARE" = true
+          fi
+          if [ "$BLOCKING_HOE_RATION" = true ]; then
+            test "$SINGLE_WHEAT_OWNER" = true
           fi
           if [ "$SINGLE_WHEAT_OWNER" = true ]; then
             test "$FARM_RACK_RETURN" = true
@@ -317,6 +324,10 @@ jobs:
                                                 if [ "$SINGLE_WHEAT_OWNER" = true ]; then
                                                   git apply --recount ci/food/comparison/single-wheat-owner.patch
                                                   git apply --recount ci/food/comparison/single-wheat-owner-regression.patch
+                                                  if [ "$BLOCKING_HOE_RATION" = true ]; then
+                                                    git apply --recount ci/food/comparison/blocking-hoe-ration.patch
+                                                    git apply --recount ci/food/comparison/blocking-hoe-ration-regression.patch
+                                                  fi
                                                 fi
                                               fi
                                             fi
