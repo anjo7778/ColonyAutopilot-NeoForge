@@ -1,0 +1,72 @@
+diff --git a/ci/food/SyntheticFoodRecoveryGameTest.java b/ci/food/SyntheticFoodRecoveryGameTest.java
+--- a/ci/food/SyntheticFoodRecoveryGameTest.java
++++ b/ci/food/SyntheticFoodRecoveryGameTest.java
+@@ -265,6 +265,59 @@
+             residents.add(c);
+             return c;
+         }
++        // Applied only to the separate adult remedy control. Existing job
++        // racks and the fifth resident's home are in place before tick zero.
++        // No kits are moved when a new Farm opens.
++        final List<Item> countedRemedies=List.of(Items.CARROT,Items.POTATO,Items.POPPY,Items.DANDELION,Items.KELP);
++        final Set<ICitizenData> previouslySick=new HashSet<>();
++        List<Integer> lastRemedies=List.of();
++        int sickStarts,cleared;
++        void initialRemedies(List<IBuilding> stations){
++            require(!child && "plains".equals(biome) && "remedies".equals(System.getenv("COMPARISON"))
++                && lastRemedies.isEmpty() && stations.size()==5 && new HashSet<>(stations).size()==5,"Wrong remedy control");
++            var bills=Map.of("influenza",Set.of(Items.CARROT,Items.POTATO),
++                "measles",Set.of(Items.POPPY,Items.DANDELION,Items.KELP));
++            for(var entry:bills.entrySet()){
++                var disease=com.minecolonies.core.datalistener.DiseasesListener.getDisease(
++                    net.minecraft.resources.ResourceLocation.parse("minecolonies:"+entry.getKey()));
++                require(disease!=null && disease.cureItems().size()==entry.getValue().size()
++                    && disease.cureItems().stream().allMatch(line->line.getAmount()==1)
++                    && disease.cureItems().stream().map(line->line.getItemStack().getItem())
++                        .collect(java.util.stream.Collectors.toSet()).equals(entry.getValue()),"Unexpected native remedy bill");
++            }
++            for(var item:countedRemedies)require(available(item)==0,"Unexpected remedy at setup");
++            for(var station:stations){
++                var inv=((TileEntityRack)level.getBlockEntity(station.getID())).getInventory();
++                for(var item:countedRemedies){
++                    require(ItemHandlerHelper.insertItemStacked(inv,new ItemStack(item,2),false).isEmpty()
++                        && count(inv,item)==2,"Remedy rack did not accept two courses");
++                }
++            }
++            observeRemedies();
++            require(lastRemedies.stream().allMatch(n->n==10),"Starting remedy inventory mismatch");
++        }
++
++        void observeRemedies(){
++            for(var resident:residents){
++                if(resident.getCitizenDiseaseHandler().isSick()){
++                    if(previouslySick.add(resident))sickStarts++;
++                }else if(previouslySick.remove(resident))cleared++;
++            }
++            var now=countedRemedies.stream().map(this::available).toList();
++            require(now.stream().allMatch(n->n>=0 && n<=10),"Unexpected remedy surplus");
++            if(!now.equals(lastRemedies) || elapsed%24000==0 || finished)
++                LogUtils.getLogger().info("FOOD_PLAN t={} finiteRemedies carrot,potato,poppy,dandelion,kelp={} sick={} episodes={} cleared={} bread={} seeds={}",
++                    elapsed,now,previouslySick.size(),sickStarts,cleared,available(Items.BREAD),available(Items.WHEAT_SEEDS));
++            lastRemedies=now;
++        }
++
+         void supply(ItemStack stack) {
+             require(!stack.isEmpty() && ItemHandlerHelper.insertItemStacked(rack.getInventory(),stack,false).isEmpty(),"Fixture stock did not fit");
+         }
+@@ -336,6 +389,7 @@
+             supply(new ItemStack(Items.WOODEN_HOE));
+             supply(new ItemStack(Items.WOODEN_AXE));
+             supply(new ItemStack(Items.WOODEN_SHOVEL));
++            initialRemedies(List.of(depot,builder,lab,guard,second));
+             bread=available(Items.BREAD);
+             seedStock=available(Items.WHEAT_SEEDS);
+             require(bread==1 && seedStock==48 && available(Items.WHEAT)==0
+@@ -704,6 +758,7 @@
+             previousBread=bread;
+             if(elapsed%1200==0) {
++                observeRemedies();
+                 boolean fed=residents.stream().allMatch(c->c.getSaturation()>=6);
+                 fedSamples=done.contains("replenished") && fed && seedStock>0 ? fedSamples+1 : 0;
+                 event("sample","observe");
+             }
