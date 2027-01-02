@@ -1,0 +1,48 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -292,6 +292,10 @@
+     // claim, native AI and order. No hauling, reassignment or forced eating.
+     static boolean waitingFarmBuilder(ICitizenData c) {
++        return farmBuilder(c,false);
++    }
++
++    private static boolean farmBuilder(ICitizenData c,boolean dining){
+         if(!(c.getJob() instanceof JobBuilder job) || job.getWorkerAI()==null
+             || !(c.getWorkBuilding() instanceof BuildingBuilder hut) || !hut.hasWorkOrder()
+             || hut.getManualMode() || hut.isDeconstructed() || !hut.getAllAssignedCitizen().contains(c)
+@@ -301,7 +305,18 @@
+         // The native waiting state already permits founding food work.
+         var state=job.getWorkerAI().getState();
+-        if(!"INIT".equals(String.valueOf(state)) && (hut.getNeededResources().isEmpty()
++        if(dining){
++            // The job state freezes while native SEARCH_RESTAURANT owns the
++            // worker. Allow a personal meal only, never a new economic task.
++            if(!"GATHERING_REQUIRED_MATERIALS".equals(String.valueOf(state)) || c.getSaturation()>=6
++                || !(c.getEntity().orElse(null) instanceof com.minecolonies.core.entity.citizen.EntityCitizen citizen)
++                || !"SEARCH_RESTAURANT".equals(String.valueOf(citizen.getCitizenAI().getState()))
++                || !HutRecipeProcurement.withoutWarehouse(c.getColony())
++                || !PickupStock.current(c.getColony(),level,citizen) || FoundingTimber.dryCargoReturnPending(citizen)
++                || !RecoveryWindow.awake(c,level)
++                || DashboardSiteSettings.protectedBuilding(c.getColony(),hut.getID()))return false;
++        }else if(!"INIT".equals(String.valueOf(state)) && (hut.getNeededResources().isEmpty()
+             || state!=com.minecolonies.api.entity.ai.statemachine.states.AIWorkerState.NEEDS_ITEM))return false;
+         var order=hut.getWorkOrder();
+         return order!=null && order.getWorkOrderType()==com.minecolonies.api.colony.workorders.WorkOrderType.BUILD
+@@ -365,6 +380,8 @@
+         boolean builder=waitingFarmBuilder(c);
+         boolean farmer=waitingFarmer(c);
++        boolean seeking=farmBuilder(c,true);
+         for(int i=0;i<c.getInventory().getSlots();i++){
+             var held=c.getInventory().getStackInSlot(i);
++            if(seeking && !held.isEmpty() && !FoodUtils.EDIBLE.test(held))continue;
+             // Founding grain work can leave planting supplies in the bag.
+             // Never consume or move these. The delivery and live task gates still apply.
+@@ -377,6 +394,6 @@
+         // Items rejected by native dining rules stay untouched. A courier
+         // must still have no cargo, pending delivery or legacy custody marker.
+-        if(research || builder || farmer)return true;
++        if(research || builder || farmer || seeking)return true;
+         if(!(c.getJob() instanceof com.minecolonies.core.colony.jobs.JobDeliveryman courier)
+             || !(courier instanceof CourierMealCustody.NativeJob access) || !courier.getTaskQueue().isEmpty())return false;
+         var state=access.colonyautopilot$mealCustody();

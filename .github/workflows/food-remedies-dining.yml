@@ -1,0 +1,23 @@
+name: Builder dining and nearby replanting with finite remedies
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: paired-food
+  cancel-in-progress: false
+jobs:
+  plains:
+    strategy:
+      fail-fast: false
+      matrix:
+        change: [remedies]
+        population: [adults]
+    uses: ./.github/workflows/food-case.yml
+    with:
+      population: ${{ matrix.population }}
+      climate: plains
+      same_visit_remedies: true
+      founding_cargo_audit: true
+      dining_replant: true
+      comparison: ${{ matrix.change }}

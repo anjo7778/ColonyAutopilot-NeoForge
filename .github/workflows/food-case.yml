@@ -11,6 +11,9 @@ on:
       founding_cargo_audit:
         type: boolean
         default: false
+      dining_replant:
+        type: boolean
+        default: false
       population:
         type: string
         required: true
@@ -25,6 +28,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     env:
+      DINING_REPLANT: ${{ inputs.dining_replant }}
       COMPARISON: ${{ inputs.comparison }}
       FOUNDING_CARGO_AUDIT: ${{ inputs.founding_cargo_audit }}
       SAME_VISIT_REMEDIES: ${{ inputs.same_visit_remedies }}
@@ -74,6 +78,9 @@ jobs:
           fi
           if [ "$FOUNDING_CARGO_AUDIT" = true ]; then
             test "$SAME_VISIT_REMEDIES" = true
+          fi
+          if [ "$DINING_REPLANT" = true ]; then
+            test "$FOUNDING_CARGO_AUDIT" = true
           fi
           case "$COMPARISON" in
             base) ;;
@@ -153,6 +160,11 @@ jobs:
                 if [ "$FOUNDING_CARGO_AUDIT" = true ]; then
                   git apply --recount ci/food/comparison/replant-observer.patch
                   git apply --recount ci/food/comparison/founding-cargo-observer.patch
+                  if [ "$DINING_REPLANT" = true ]; then
+                    git apply --recount ci/food/comparison/farm-builder-dining.patch
+                    git apply --recount ci/food/comparison/local-replant.patch
+                    git apply --recount ci/food/comparison/dining-replant-regression.patch
+                  fi
                 fi
               fi ;;
             *) exit 1 ;;

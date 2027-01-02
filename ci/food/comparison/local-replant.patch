@@ -1,0 +1,50 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -618,6 +618,14 @@
+                if (result != null && !level.getBlockState(ripe).equals(Blocks.WHEAT.defaultBlockState().setValue(CropBlock.AGE, 7))) {
++                  // The crop can be in reach while the soil underneath is not.
++                  // Reuse one already surveyed vacancy without another walk.
++                  if (empty != null && seed >= 0 && level.isEmptyBlock(ripe)
++                        && level.getBlockState(ripe.below()).is(Blocks.FARMLAND)
++                        && !HutRecipeProcurement.inReach(level,actor,ripe.below())
++                        && localVacancy(colony,level,hall,rack,actor,empty,seed)) {
++                     use(level,actor,owner,empty,seed,"replanted a nearby founding plot");
++                  }
+                   FoundingFood.continueHarvest(level, actor, hall, ripe);
+                }
+ 
+                return result;
+             } else {
+@@ -827,6 +837,34 @@
+         bankReturns.put(actor,new BankReturn(hall.getID(),soil,stand,proof));return 2;
+     }
+ 
++    private static boolean localVacancy(IColony colony,ServerLevel level,IBuilding hall,TileEntityRack rack,
++                                        AbstractEntityCitizen actor,BlockPos soil,int slot){
++        if(!level.getServer().isSameThread() || !level.isLoaded(soil) || !level.isLoaded(soil.above())
++            || !level.isEmptyBlock(soil.above()) || !level.getBlockState(soil).is(Blocks.FARMLAND)
++            || !HutRecipeProcurement.inReach(level,actor,soil) || dryPlot(actor,hall,soil) || deferred(level,actor,soil)
++            || !WorkstationWalk.entityActive(level,soil) || !WorkstationWalk.activeDryFooting(level,actor)
++            || !PickupStock.current(colony,level,actor) || FoundingTimber.dryCargoReturnPending(actor)
++            || actor.getCitizenData().getJob()!=null || actor.getCitizenData().getWorkBuilding()!=null
++            || HutPlacement.owner(colony,level).isCreative() || HutPlacement.owner(colony,level).isSpectator()
++            || !AutopilotConfig.productionPlanning(colony) || !HutRecipeProcurement.withoutWarehouse(colony)
++            || hall!=colony.getServerBuildingManager().getTownHall() || !level.isLoaded(hall.getID())
++            || level.getBlockEntity(hall.getID())!=rack || !PickupStock.accessible(colony,level,hall,hall.getID())
++            || Arrays.stream(rack.getPersistentData().getLongArray(PLOTS)).limit(512).noneMatch(p->p==soil.asLong())
++            || !AutopilotConfig.masterOn() || !AutopilotConfig.hutProcurement(colony)
++            || !AutopilotConfig.live(colony,AutopilotConfig.GROWTH_ENABLED)
++            || GovernorSettings.mode(colony)!=GovernorSettings.Mode.AUTO || !GovernorSettings.permits(colony,StrategicPolicy.Category.SPENDING)
++            || EmergencyDirector.active(colony,EmergencyDirector.Kind.DEFENSE) || EmergencyDirector.active(colony,EmergencyDirector.Kind.MEDICAL)
++            || !colony.getPermissions().hasPermission(HutPlacement.owner(colony,level),Action.PLACE_BLOCKS)
++            || ProviderMilitary.changeHold(actor.getCitizenData(),MilitaryApi.CitizenOperation.ECONOMIC_WORK,null,soil)!=null)return false;
++        var bag=actor.getCitizenData().getInventory();
++        if(slot>=bag.getSlots() || !bag.getStackInSlot(slot).is(Items.WHEAT_SEEDS) || count(actor,Items.WHEAT_SEEDS)<2)return false;
++        var areas=nativeAreas(colony);
++        return areas!=null && !assigned(areas,soil) && allowed(colony,level,soil) && allowed(colony,level,soil.above());
++    }
++
+     private static void rememberRoute(AbstractEntityCitizen actor,IBuilding hall,BlockPos soil){
+         var data=new net.minecraft.nbt.CompoundTag();data.putLong("hall",hall.getID().asLong());data.putLong("soil",soil.asLong());
+         actor.getPersistentData().put(GRAIN_ROUTE,data);

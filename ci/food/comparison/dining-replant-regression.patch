@@ -1,0 +1,54 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -427,6 +427,7 @@
+    private static int cuts,sown,missing,unreachable,rejected,held,changed,otherSoil,refilled;
++   private static int swapped;
+    static String replantAudit(){
+-      return "cuts="+cuts+" paid="+sown+" noSeed="+missing+" outOfReach="+unreachable
++      return "cuts="+cuts+" paid="+sown+" nearby="+swapped+" noSeed="+missing+" outOfReach="+unreachable
+           +" refused="+rejected+" walkOrReturn="+held+" changed="+changed
+           +" alternativeInReach="+otherSoil+" laterPlanted="+refilled;
+    }
+@@ -642,6 +643,13 @@
+                         && !HutRecipeProcurement.inReach(level,actor,ripe.below())
+                         && localVacancy(colony,level,hall,rack,actor,empty,seed)) {
++                     int oldSeeds=count(actor,Items.WHEAT_SEEDS),oldWheat=count(actor,Items.WHEAT);
+                      use(level,actor,owner,empty,seed,"replanted a nearby founding plot");
++                     boolean planted=level.getBlockState(empty.above()).is(Blocks.WHEAT);
++                     if(oldSeeds-count(actor,Items.WHEAT_SEEDS)!=(planted?1:0)
++                        || oldWheat!=count(actor,Items.WHEAT) || !level.isEmptyBlock(ripe))
++                        throw new IllegalStateException("Unbalanced local replant");
++                     if(planted)swapped++;
+                   }
+                   FoundingFood.continueHarvest(level, actor, hall, ripe);
+                }
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -485,6 +485,14 @@
+                 || !ItemStack.matches(item,stock.extractItem(i,1,true)))return null;
++            var person=actor.getCitizenData();
++            boolean seeking=farmBuilder(person,true);
++            var inv=person.getInventory();
++            var saved=seeking?IntStream.range(0,inv.getSlots()).mapToObj(s->inv.getStackInSlot(s).copy()).toList():java.util.List.<ItemStack>of();
++            var order=seeking?((BuildingBuilder)person.getWorkBuilding()).getWorkOrder():null;
++            var original=person.getJob();
++            int oldStock=stock.getStackInSlot(i).getCount();
+             var loaf=stock.extractItem(i,1,false);
+             if(loaf.isEmpty())return null;
+             double before=actor.getCitizenData().getSaturation();
+             ItemStackUtils.consumeFood(loaf,actor,null);
+             boolean ate=actor.getCitizenData().getSaturation()>before;
++            if(ate && seeking){
++                if(order==null || person.getJob()!=original || !(person.getWorkBuilding() instanceof BuildingBuilder same)
++                    || same.getWorkOrder()!=order || inv.getSlots()!=saved.size()
++                    || IntStream.range(0,inv.getSlots()).anyMatch(s->!ItemStack.matches(saved.get(s),inv.getStackInSlot(s)))
++                    || oldStock-stock.getStackInSlot(i).getCount()!=1)
++                    throw new IllegalStateException("Builder meal disturbed its claim, bag, or paid loaf");
++                ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} searchMeal paid=1 preserved=true food={} fed={}",
++                    level.getGameTime(),before,person.getSaturation());
++            }
+             if(ate)receivedLoaf(rack,actor);
+             if(!ate && !loaf.isEmpty()){
+                 var rest=stock.insertItem(i,loaf,false);
