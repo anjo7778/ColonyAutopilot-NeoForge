@@ -1,0 +1,74 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -960,4 +960,8 @@
+             && (constructionNeedsHay(colony) || paidFieldNeedsGrain(colony,level,hall)));
+     }
+ 
++    static boolean grainNeededElsewhere(IColony colony,ServerLevel level,IBuilding hall){
++        return constructionNeedsHay(colony) || paidFieldNeedsGrain(colony,level,hall);
++    }
++
+     private static boolean constructionNeedsHay(IColony colony){
+         return colony.getServerBuildingManager().getBuildings().values().stream()
+             .filter(com.minecolonies.core.colony.buildings.workerbuildings.BuildingBuilder.class::isInstance)
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+@@ -4510,5 +4510,8 @@
+                  level.getGameTime(),decision,grainBefore,used,made,spent,food,person.getSaturation());
+-             if(farm instanceof BuildingFarmer field && fieldReceiptReady(level,actor,load,hall,field,rack))
++             if(farm instanceof BuildingFarmer field && fieldReceiptReady(level,actor,load,hall,field,rack)){
+                 renewWornHoe(level,actor,load,hall,field,rack);
++                if(decision.equals("baked") || decision.equals("policy") || decision.equals("existing"))
++                   receiptReserve(level,actor,load,hall,field,rack);
++             }
+          }
+          return true;
+       }
+@@ -4601,5 +4604,32 @@
+           level.getGameTime(),outcome,hoes,added,food,seeds);
+    }
+ 
++   // Use only the worktable already in reach after a completed return.
++   // A fed Farmer can leave up to two servings for other hungry residents.
++   // Recheck each recipe, never claim the output or start another walk.
++   private static void receiptReserve(ServerLevel level,AbstractEntityCitizen actor,FarmLoad load,
++                                       IBuilding hall,BuildingFarmer farm,TileEntityRack rack){
++      var colony=hall.getColony();
++      var people=colony.getCitizenManager().getCitizens();
++      if(people.size()>128 || rack.getInventory().getSlots()>128 || !WorkstationWalk.activeDryFooting(level,actor)
++          || actor.getCitizenData().getSaturation()<6 || !TickBudget.optional())return;
++      int target=(int)people.stream().filter(p->!p.isChild() && p!=actor.getCitizenData() && p.getSaturation()<6)
++          .limit(2).count();
++      for(int i=0;i<target;i++){
++         if(EmergencySupplies.count(hall,s->s.is(Items.BREAD))>=target
++             || !fieldReceiptReady(level,actor,load,hall,farm,rack)
++             || FoundingFood.grainNeededElsewhere(colony,level,hall)
++             || StockPolicyPickup.exportable(hall,new ItemStack(Items.WHEAT))<3
++             || ProviderMilitary.changeHold(actor.getCitizenData(),MilitaryApi.CitizenOperation.ECONOMIC_WORK,null,farm.getID())!=null
++             || !bakeAtReceipt(level,hall,rack,actor,false).equals("baked"))break;
++      }
++   }
++
+    // The transfer is complete. A hungry Farmer is already at the Hall
+    // with the same job. Never create another trip or a second claim.
+    private static String mealAfterFarmReceipt(ServerLevel level,IBuilding hall,TileEntityRack rack,AbstractEntityCitizen actor){
+@@ -4623,5 +4649,11 @@
+          return "existing";
+       }
++      return bakeAtReceipt(level,hall,rack,actor,true);
++   }
++
++   private static String bakeAtReceipt(ServerLevel level,IBuilding hall,TileEntityRack rack,AbstractEntityCitizen actor,boolean serve){
++      var colony=hall.getColony();
++      var c=actor.getCitizenData();
+       var wheat=new ItemStack(Items.WHEAT,3);
+       if(!PickupStock.authorize(colony,level,hall,rack,actor,wheat,3,-1))return "stock";
+@@ -4648,5 +4680,5 @@
+       rack.setChanged();
+       stockChanged(colony);
+-      FoundingFood.growerMeal(colony,level,hall,actor);
++      if(serve)FoundingFood.growerMeal(colony,level,hall,actor);
+       return "baked";
+    }

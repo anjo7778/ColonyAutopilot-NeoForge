@@ -1,0 +1,25 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+@@ -4520,6 +4520,22 @@
+                 renewWornHoe(level,actor,load,hall,field,rack);
+-                if(decision.equals("baked") || decision.equals("policy") || decision.equals("existing"))
++                if(decision.equals("baked") || decision.equals("policy") || decision.equals("existing")){
++                   int grain=testGrain(rack.getInventory());
++                   int meals=EmergencySupplies.count(hall,s->s.is(Items.BREAD));
++                   var holding=IntStream.range(0,bag.getSlots()).mapToObj(j->bag.getStackInSlot(j).copy()).toList();
++                   double fed=person.getSaturation();
+                    receiptReserve(level,actor,load,hall,field,rack);
++                   int added=EmergencySupplies.count(hall,s->s.is(Items.BREAD))-meals;
++                   int cost=grain-testGrain(rack.getInventory());
++                   if(added<0 || added>2 || cost!=3*added || added>0 && meals+added>2
++                       || person.getSaturation()!=fed || person.getJob()!=load.job().get() || person.getWorkBuilding()!=field
++                       || holding.size()!=bag.getSlots() || IntStream.range(0,bag.getSlots()).anyMatch(j->!ItemStack.matches(holding.get(j),bag.getStackInSlot(j))))
++                       throw new IllegalStateException("Unbalanced reserve bake or personal gain");
++                   if(added>0)testBreadCommits.merge(rack,added,Integer::sum);
++                   if(grain>=3)ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} extraBake grain={} bread={} paid={} made={} fed={}",
++                       level.getGameTime(),grain,meals,cost,added,fed);
++                }
+              }
+          }
+          return true;
