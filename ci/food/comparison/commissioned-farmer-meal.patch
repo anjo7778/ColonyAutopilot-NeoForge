@@ -1,0 +1,30 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -316,7 +316,25 @@
+         return seat!=null && seat.getAssignedCitizen().contains(c)
+             && seat.getHiringMode()!=com.minecolonies.api.colony.buildings.HiringMode.MANUAL
+             && seat.getHiringMode()!=com.minecolonies.api.colony.buildings.HiringMode.LOCKED
+-            && fields!=null && !fields.assignManually() && fields.getOwnedExtensions().isEmpty();
++            && fields!=null && !fields.assignManually() && (fields.getOwnedExtensions().isEmpty()
++                || fields.getOwnedExtensions().size()==1 && presentBeforeHarvest(level,c,farm));
++    }
++
++    // After the first native assignment the Farmer may still be baking
++    // founding wheat. Only dine at the Hall already in reach. No new trip.
++    private static boolean presentBeforeHarvest(ServerLevel level,ICitizenData c,BuildingFarmer farm){
++        var hall=c.getColony().getServerBuildingManager().getTownHall();
++        var e=c.getEntity().orElse(null);
++        if(hall==null || e==null || e.level()!=level || !level.isLoaded(hall.getID())
++            || !HutRecipeProcurement.inReach(level,e,hall.getID()) || fieldWalk(e,level.getGameTime())
++            || FoundingFieldSite.nativeWheatHarvest(farm)
++            || !(level.getBlockEntity(farm.getID()) instanceof TileEntityRack rack))return false;
++        var n=rack.getPersistentData();
++        if(!n.getBoolean("colonyautopilot:paid_field_configured") || !n.contains("colonyautopilot:paid_field")
++            || n.contains("colonyautopilot:field_relocation"))return false;
++        var at=BlockPos.of(n.getLong("colonyautopilot:paid_field"));
++        return level.isLoaded(at) && level.getBlockState(at).is(ModBlocks.blockScarecrow)
++            && FoodCommissioning.configuredFields(level,farm).stream().anyMatch(field->at.equals(field.getPosition()));
+     }
+ 
+     static boolean canCollectRation(ICitizenData c) {

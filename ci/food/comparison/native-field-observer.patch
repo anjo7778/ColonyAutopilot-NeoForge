@@ -1,0 +1,39 @@
+diff --git a/ci/food/SyntheticFoodRecoveryGameTest.java b/ci/food/SyntheticFoodRecoveryGameTest.java
+--- a/ci/food/SyntheticFoodRecoveryGameTest.java
++++ b/ci/food/SyntheticFoodRecoveryGameTest.java
+@@ -558,6 +558,36 @@
+             int next=stats.getBuildingStatisticsManager().getStatTotal(
+                 StatisticsConstants.ITEM_OBTAINED+";"+Items.WHEAT.getDescriptionId());
+             int crops=colony.getStatisticsManager().getStatTotal(StatisticsConstants.CROPS_HARVESTED);
++            if(elapsed%1200==0){
++                var fields=(List<?>)method("FoodCommissioning","configuredFields",ServerLevel.class,BuildingFarmer.class)
++                    .invoke(null,level,farm);
++                if(fields.size()==1 && fields.get(0) instanceof FarmField plot){
++                    var centerPlot=plot.getPosition();
++                    var stand=fifth.getEntity().orElseThrow();
++                    var farmInv=((TileEntityRack)level.getBlockEntity(farm.getID())).getInventory();
++                    var founding=rack.getPersistentData().getLongArray("colonyautopilot:founding_wheat_plots");
++                    int cells=0,tilled=0,planted=0,ripe=0,overlap=0;
++                    for(int x=-plot.getRadius(net.minecraft.core.Direction.WEST);x<=plot.getRadius(net.minecraft.core.Direction.EAST);x++)
++                        for(int z=-plot.getRadius(net.minecraft.core.Direction.NORTH);z<=plot.getRadius(net.minecraft.core.Direction.SOUTH);z++){
++                            if(x==0 && z==0)continue;
++                            var plant=centerPlot.offset(x,0,z);
++                            require(++cells<=120 && level.isLoaded(plant),"Field footprint no longer bounded and loaded");
++                            if(level.getBlockState(plant.below()).is(Blocks.FARMLAND))tilled++;
++                            var state=level.getBlockState(plant);
++                            if(state.is(Blocks.WHEAT)){
++                                planted++;
++                                if(state.getValue(net.minecraft.world.level.block.CropBlock.AGE)==7)ripe++;
++                            }
++                            if(Arrays.stream(founding).anyMatch(v->v==plant.below().asLong()))overlap++;
++                        }
++                    var job=(com.minecolonies.core.colony.jobs.JobFarmer)fifth.getJob();
++                    LogUtils.getLogger().info("FOOD_PLAN t={} nativeField stage={} worker={} distance={} food={} cells={} tilled={} wheat={} ripe={} fallbackOverlap={} farmSeeds={} farmWheat={} obtained={} crops={}",
++                        elapsed,plot.getFieldStage(),job.getWorkerAI()==null?"none":job.getWorkerAI().getState(),
++                        stand.blockPosition().distManhattan(centerPlot),fifth.getSaturation(),cells,tilled,planted,ripe,overlap,
++                        count(farmInv,Items.WHEAT_SEEDS),count(farmInv,Items.WHEAT),next,crops);
++                }
++            }
+             if(elapsed-previousHarvest<DAY) {
+                 // Discard the rest of the same burst, even if the next day is idle.
+                 wheat=next;
