@@ -1,0 +1,50 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+@@ -4304,4 +4304,6 @@
+                 cargo.copyWithCount(fits),level.getGameTime()));
++            ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} farmLoad units={} held={} reach={}",level.getGameTime(),fits,
++                testGrain(worker.getCitizenData().getInventory()),inReach(level,worker,hall.getID()));
+             return FoundingTimber.gather(colony, level, hall, rack, worker, FoundingTimber.Raw.TIMBER);
+          } else {
+@@ -4360,4 +4362,11 @@
+ 
++   private static int arrivalProbes;
++   private static int testGrain(net.neoforged.neoforge.items.IItemHandler inv){
++      int n=0;
++      for(int slot=0;slot<inv.getSlots();slot++)if(inv.getStackInSlot(slot).is(Items.WHEAT))n+=inv.getStackInSlot(slot).getCount();
++      return n;
++   }
++
+    static boolean receiveFarmWheat(ServerLevel level,AbstractEntityCitizen actor,BlockPos reached){
+       if(!level.getServer().isSameThread())return false;
+       var load=farmLoads.get(actor);
+@@ -4374,6 +4383,15 @@
+          || !level.isLoaded(hall.getID()) || !inReach(level,actor,hall.getID())
+-         || !(level.getBlockEntity(hall.getID()) instanceof TileEntityRack rack)
+-         || !currentFarmLoad(level,actor,load,hall,farm,rack))return false;
++         || !(level.getBlockEntity(hall.getID()) instanceof TileEntityRack rack))return false;
++      boolean allowed=currentFarmLoad(level,actor,load,hall,farm,rack);
++      if(arrivalProbes++<32)ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} wheatGate arrival={} age={} eligible={} declared={} available={} awake={} harvestTag={}",
++          level.getGameTime(),reached!=null,level.getGameTime()-load.started(),allowed,load.item().getCount(),
++          exportableFoundingGrain(actor,load.item()),RecoveryWindow.awake(actor.getCitizenData(),level),
++          actor.getPersistentData().contains("colonyautopilot:founding_harvested_grain"));
++      if(!allowed)return false;
+       var bag=actor.getCitizenData().getInventory();
+       if(bag.getSlots()>128)return false;
++      int before=testGrain(bag),stored=testGrain(rack.getInventory());
+       for(int i=0;i<bag.getSlots();i++){
+@@ -4387,5 +4405,15 @@
+          FoundingTimber.releaseCargo(actor,move.released());
++         int remaining=testGrain(bag);
++         if(move.arrived()!=load.item().getCount() || move.released()!=move.arrived()
++            || before-remaining!=move.arrived() || testGrain(rack.getInventory())-stored!=move.arrived()
++            || farmLoads.containsKey(actor) || FoundingTimber.carrying(actor)
++            || actor.getCitizenData().getWorkBuilding()!=farm || actor.getCitizenData().getJob()!=load.job().get())
++             throw new IllegalStateException("Invalid or unbalanced Farmer wheat receipt");
++         ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} wheatReceipt arrival={} units={} heldBefore={} left={} hallBefore={} hallAfter={} age={}",
++             level.getGameTime(),reached!=null,move.arrived(),before,remaining,stored,testGrain(rack.getInventory()),
++             level.getGameTime()-load.started());
+          rack.setChanged();
+          stockChanged(hall.getColony());
+          return true;

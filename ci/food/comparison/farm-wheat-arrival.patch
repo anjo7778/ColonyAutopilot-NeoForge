@@ -1,0 +1,114 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -152,5 +152,7 @@
+             if (actor == null || actor.level() != level || !actor.isAlive() || actor.isPassenger()
+                 || actor.getTarget() != null || nativeResting(actor) || actor.isUsingItem()) continue;
++            if(citizen.getWorkBuilding() instanceof BuildingFarmer && FoundingTimber.carrying(actor)
++                && HutRecipeProcurement.receiveFarmWheat(level,actor,null))return;
+             var inventory = citizen.getInventory();
+             for (int slot = 0; slot < inventory.getSlots(); slot++) {
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+@@ -1387,5 +1387,6 @@
+    static void finishParcelArrival(ServerLevel level, AbstractEntityCitizen actor, BlockPos reached) {
+       CompoundTag data = actor.getPersistentData();
++      if(FoundingTimber.carrying(actor) && receiveFarmWheat(level,actor,reached))return;
+       if (data.contains("colonyautopilot:first_builder_parcel")) {
+          IColony colony = actor.getCitizenData().getColony();
+@@ -4300,5 +4301,8 @@
+             FoundingTimber.markCollectedSupply(worker, cargo.copyWithCount(fits));
++            farmLoads.put(worker,new FarmLoad(new java.lang.ref.WeakReference<>(farm),
++                new java.lang.ref.WeakReference<>(hall),new java.lang.ref.WeakReference<>(worker.getCitizenData().getJob()),
++                cargo.copyWithCount(fits),level.getGameTime()));
+             return FoundingTimber.gather(colony, level, hall, rack, worker, FoundingTimber.Raw.TIMBER);
+          } else {
+             return null;
+@@ -4310,4 +4314,73 @@
+ 
++   // An ordinary walk to the Hall otherwise only completes a Builder parcel.
++   // Match a fresh return of actual Farm output. Never adopt old cargo on
++   // reload or use a new job, Hall or colony to authorize an earlier load.
++   private record FarmLoad(java.lang.ref.WeakReference<IBuilding> farm,java.lang.ref.WeakReference<IBuilding> hall,
++                           java.lang.ref.WeakReference<?> job,ItemStack item,long started){}
++   private static final java.util.Map<AbstractEntityCitizen,FarmLoad> farmLoads=new java.util.WeakHashMap<>();
++   static void forgetFarmLoad(AbstractEntityCitizen actor){farmLoads.remove(actor);}
++
++   private static boolean currentFarmLoad(ServerLevel level,AbstractEntityCitizen actor,FarmLoad load,
++                                          IBuilding hall,IBuilding farm,TileEntityRack rack){
++      var c=actor.getCitizenData();
++      if(c==null || c.getColony()==null || load!=farmLoads.get(actor) || c.getJob()!=load.job().get()
++         || !(c.getJob() instanceof JobFarmer) || !(farm instanceof BuildingFarmer field) || c.getWorkBuilding()!=farm
++         || !farm.getAllAssignedCitizen().contains(c) || farm.getBuildingLevel()<1 || !level.isLoaded(farm.getID())
++         || !actor.isAlive() || actor.isPassenger() || actor.getTarget()!=null || actor.isUsingItem()
++         || c.isChild() || c.isPaused() || c.isAsleep() || c.getCitizenDiseaseHandler().isSick()
++         || !RecoveryWindow.awake(c,level) || c.getEntity().orElse(null)!=actor || FoundingFood.nativeResting(actor)
++         || onDelivery(actor) || FoundingTimber.dryCargoReturnPending(actor) || FoundingFood.fieldWalk(actor,level.getGameTime())
++         || !ItemStack.matches(load.item(),FoundingTimber.cargo(actor)))return false;
++      var colony=c.getColony();
++      var seat=field.getModule(com.minecolonies.core.colony.buildings.modules.WorkerBuildingModule.class);
++      var plots=field.getModule(com.minecolonies.core.colony.buildings.modules.BuildingExtensionsModule.class);
++      var tags=actor.getPersistentData();
++      return seat!=null && seat.getAssignedCitizen().contains(c) && plots!=null && !plots.assignManually()
++         && seat.getHiringMode()!=com.minecolonies.api.colony.buildings.HiringMode.MANUAL
++         && seat.getHiringMode()!=com.minecolonies.api.colony.buildings.HiringMode.LOCKED
++         && tags.getInt("colonyautopilot:founding_cargo_count")==load.item().getCount()
++         && !tags.contains("colonyautopilot:raw_storage_transfer") && !tags.contains("colonyautopilot:food_storage_transfer")
++         && !tags.contains("colonyautopilot:pre_order_raw") && !tags.contains("colonyautopilot:founding_harvested_grain")
++         && hall==colony.getServerBuildingManager().getTownHall() && level.getBlockEntity(hall.getID())==rack
++         && colony.getWorld()==level && actor.level()==level && AutopilotConfig.masterOn() && withoutWarehouse(colony)
++         && AutopilotConfig.productionPlanning(colony) && AutopilotConfig.hutProcurement(colony)
++         && AutopilotConfig.live(colony,AutopilotConfig.GROWTH_ENABLED) && GovernorSettings.mode(colony)==GovernorSettings.Mode.AUTO
++         && GovernorSettings.permits(colony,StrategicPolicy.Category.SPENDING)
++         && !CareerDirector.training(c) && !WorkforceDirector.protectedEmployment(colony,c)
++         && !EmergencyDirector.active(colony,EmergencyDirector.Kind.DEFENSE) && !EmergencyDirector.active(colony,EmergencyDirector.Kind.MEDICAL)
++         && ProviderMilitary.changeHold(c,MilitaryApi.CitizenOperation.ECONOMIC_WORK,null,hall.getID())==null
++         && PickupStock.accessible(colony,level,hall,hall.getID()) && PickupStock.accessible(colony,level,farm,farm.getID())
++         && NativeFarmerDump.allowed(colony,level,actor.blockPosition()) && inReach(level,actor,hall.getID())
++         && exportableFoundingGrain(actor,load.item())>=load.item().getCount();
++   }
++
++   static boolean receiveFarmWheat(ServerLevel level,AbstractEntityCitizen actor,BlockPos reached){
++      if(!level.getServer().isSameThread())return false;
++      var load=farmLoads.get(actor);
++      if(load==null || level.getGameTime()<load.started() || level.getGameTime()-load.started()>12000)return false;
++      var farm=load.farm().get();
++      var hall=load.hall().get();
++      if(hall==null || farm==null || reached!=null && !reached.equals(hall.getID())
++         || !level.isLoaded(hall.getID()) || !inReach(level,actor,hall.getID())
++         || !(level.getBlockEntity(hall.getID()) instanceof TileEntityRack rack)
++         || !currentFarmLoad(level,actor,load,hall,farm,rack))return false;
++      var bag=actor.getCitizenData().getInventory();
++      if(bag.getSlots()>128)return false;
++      for(int i=0;i<bag.getSlots();i++){
++         if(!ItemStack.isSameItemSameComponents(bag.getStackInSlot(i),load.item()))continue;
++         var move=PickupTransaction.quote(bag,i,rack.getInventory(),load.item(),level.getGameTime());
++         if(move==null)continue;
++         move.commit(level.getGameTime(),()->bag==actor.getCitizenData().getInventory()
++             && currentFarmLoad(level,actor,load,hall,farm,rack),rest->Block.popResource(level,hall.getID(),rest));
++         if(move.released()==0)return false;
++         FoundingTimber.releaseCargo(actor,move.released());
++         rack.setChanged();
++         stockChanged(hall.getColony());
++         return true;
++      }
++      return false;
++   }
++
+    static int exportableFoundingGrain(AbstractEntityCitizen worker, ItemStack sample) {
+       ICitizenData person = worker.getCitizenData();
+       IBuilding workplace = person.getWorkBuilding();
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingTimber.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingTimber.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingTimber.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingTimber.java
+@@ -87,4 +87,5 @@
+     static void markCollectedSupply(AbstractEntityCitizen worker,ItemStack collected){
++        HutRecipeProcurement.forgetFarmLoad(worker);
+         FoundingProspecting.closeBatch(worker);
+         worker.getPersistentData().putString(CARGO,BuiltInRegistries.ITEM.getKey(collected.getItem()).toString());
+@@ -248,4 +249,5 @@
+     static void releaseCargo(AbstractEntityCitizen worker,int amount){
++        HutRecipeProcurement.forgetFarmLoad(worker);
+         STONE_LOADS.remove(worker);
+         FoundingProspecting.closeBatch(worker);

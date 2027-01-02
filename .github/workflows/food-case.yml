@@ -44,6 +44,9 @@ on:
       first_field_ration:
         type: boolean
         default: false
+      farm_wheat_arrival:
+        type: boolean
+        default: false
       population:
         type: string
         required: true
@@ -65,6 +68,7 @@ jobs:
       PAID_KIT_DEPARTURE: ${{ inputs.paid_kit_departure }}
       FARMER_RESIDENCE_CARE: ${{ inputs.farmer_residence_care }}
       RESIDENCE_GATE_OBSERVER: ${{ inputs.residence_gate_observer }}
+      FARM_WHEAT_ARRIVAL: ${{ inputs.farm_wheat_arrival }}
       FIRST_FIELD_RATION: ${{ inputs.first_field_ration }}
       PROTECT_ACTIVE_REMEDY: ${{ inputs.protect_active_remedy }}
       FARMER_TRANSACTION_MEAL: ${{ inputs.farmer_transaction_meal }}
@@ -139,6 +143,9 @@ jobs:
           fi
           if [ "$RESIDENCE_GATE_OBSERVER" = true ]; then
             test "$FARMER_RESIDENCE_CARE" = true
+          fi
+          if [ "$FARM_WHEAT_ARRIVAL" = true ]; then
+            test "$FIRST_FIELD_RATION" = true
           fi
           if [ "$FIRST_FIELD_RATION" = true ]; then
             test "$PROTECT_ACTIVE_REMEDY" = true
@@ -267,6 +274,10 @@ jobs:
                                       if [ "$FIRST_FIELD_RATION" = true ]; then
                                         git apply --recount ci/food/comparison/first-field-ration.patch
                                         git apply --recount ci/food/comparison/first-field-ration-regression.patch
+                                        if [ "$FARM_WHEAT_ARRIVAL" = true ]; then
+                                          git apply --recount ci/food/comparison/farm-wheat-arrival.patch
+                                          git apply --recount ci/food/comparison/farm-wheat-arrival-regression.patch
+                                        fi
                                       fi
                                     fi
                                   fi
