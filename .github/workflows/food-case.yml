@@ -5,6 +5,9 @@ on:
       comparison:
         type: string
         default: base
+      same_visit_remedies:
+        type: boolean
+        default: false
       population:
         type: string
         required: true
@@ -20,6 +23,7 @@ jobs:
     timeout-minutes: 180
     env:
       COMPARISON: ${{ inputs.comparison }}
+      SAME_VISIT_REMEDIES: ${{ inputs.same_visit_remedies }}
       AUTOPILOT_FOOD_CASE: ${{ inputs.population }}
       AUTOPILOT_FOOD_BIOME: ${{ inputs.climate }}
       OH_BASE: 1cf7cd36ffb8e6e3d18dbf276f0711bbf2bc5ed2
@@ -61,6 +65,9 @@ jobs:
           test "$(git -C paired rev-parse HEAD)" = "$OH_BASE"
           PYTHONPATH=ci/food python3 -c 'from public_gate import *; public_profiles(Path.cwd())'
           for patch in ci/layers/*.patch; do git apply --whitespace=nowarn --recount "$patch"; done
+          if [ "$SAME_VISIT_REMEDIES" = true ]; then
+            test "$COMPARISON/$AUTOPILOT_FOOD_CASE/$AUTOPILOT_FOOD_BIOME" = remedies/adults/plains
+          fi
           case "$COMPARISON" in
             base) ;;
             hall|support|seeds|builder|custody|arrival|wheat|placement|bill|grower|farmer|gates|patient|remedies|commissioned|scarecrow|handoff|same-visit)
@@ -115,23 +122,27 @@ jobs:
                 git apply --recount ci/food/comparison/patient-hall-meal.patch
                 git apply --recount ci/food/comparison/patient-meal-regression.patch
               fi
-              if [ "$COMPARISON" = remedies ]; then
-                git apply --recount ci/food/comparison/finite-remedy-control.patch
-              elif [[ "$COMPARISON" == commissioned || "$COMPARISON" == scarecrow || "$COMPARISON" == handoff || "$COMPARISON" == same-visit ]]; then
+              if [[ "$SAME_VISIT_REMEDIES" == true || "$COMPARISON" == commissioned || "$COMPARISON" == scarecrow || "$COMPARISON" == handoff || "$COMPARISON" == same-visit ]]; then
                 git apply --recount ci/food/comparison/commissioned-farmer-meal.patch
                 git apply --recount ci/food/comparison/native-field-observer.patch
-                if [[ "$COMPARISON" == scarecrow || "$COMPARISON" == handoff || "$COMPARISON" == same-visit ]]; then
+                if [[ "$SAME_VISIT_REMEDIES" == true || "$COMPARISON" == scarecrow || "$COMPARISON" == handoff || "$COMPARISON" == same-visit ]]; then
                   git apply --recount ci/food/comparison/native-scarecrow-support.patch
                   git apply --recount ci/food/comparison/native-scarecrow-regression.patch
                 fi
-                if [[ "$COMPARISON" == handoff || "$COMPARISON" == same-visit ]]; then
+                if [[ "$SAME_VISIT_REMEDIES" == true || "$COMPARISON" == handoff || "$COMPARISON" == same-visit ]]; then
                   git apply --recount ci/food/comparison/field-handoff.patch
                   git apply --recount ci/food/comparison/field-handoff-regression.patch
                 fi
-                if [ "$COMPARISON" = same-visit ]; then
+                if [ "$SAME_VISIT_REMEDIES" = true ]; then
+                  git apply --recount ci/food/comparison/field-tool-observer.patch
+                fi
+                if [[ "$SAME_VISIT_REMEDIES" == true || "$COMPARISON" == same-visit ]]; then
                   git apply --recount ci/food/comparison/field-on-arrival.patch
                   git apply --recount ci/food/comparison/field-on-arrival-regression.patch
                 fi
+              fi
+              if [ "$COMPARISON" = remedies ]; then
+                git apply --recount ci/food/comparison/finite-remedy-control.patch
               fi ;;
             *) exit 1 ;;
           esac

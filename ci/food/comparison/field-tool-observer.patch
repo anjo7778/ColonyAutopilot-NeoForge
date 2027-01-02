@@ -1,0 +1,39 @@
+diff --git a/ci/food/SyntheticFoodRecoveryGameTest.java b/ci/food/SyntheticFoodRecoveryGameTest.java
+--- a/ci/food/SyntheticFoodRecoveryGameTest.java
++++ b/ci/food/SyntheticFoodRecoveryGameTest.java
+@@ -600,6 +600,35 @@
+                         method("HutRecipeProcurement","inReach",ServerLevel.class,com.minecolonies.api.entity.citizen.AbstractEntityCitizen.class,BlockPos.class)
+                             .invoke(null,level,stand,hall.getID()),count(rack.getInventory(),Items.WHEAT),count(rack.getInventory(),Items.BREAD));
++                    var hoe=new com.minecolonies.api.colony.requestsystem.requestable.Tool(
++                        com.minecolonies.api.equipment.ModEquipmentTypes.hoe.get(),0,farm.getMaxEquipmentLevel());
++                    var tools=fifth.getInventory();
++                    int life=0;
++                    for(int i=0;i<tools.getSlots();i++){
++                        var stack=tools.getStackInSlot(i);
++                        if(!stack.isEmpty() && hoe.matches(stack))
++                            life=Math.max(life,stack.getMaxDamage()-stack.getDamageValue());
++                    }
++                    if(life<=8 || elapsed%12000==0){
++                        var mgr=colony.getRequestManager();
++                        int pending=0,blocking=0,local=0;
++                        for(Object candidate:farm.getOpenRequestsOfType(fifth.getId(),com.google.common.reflect.TypeToken.of(
++                            com.minecolonies.api.colony.requestsystem.requestable.Tool.class))){
++                            if(!(candidate instanceof com.minecolonies.api.colony.requestsystem.request.IRequest<?> req)
++                                || !(req.getRequest() instanceof com.minecolonies.api.colony.requestsystem.requestable.Tool requested)
++                                || !requested.matches(new ItemStack(Items.WOODEN_HOE)))continue;
++                            pending++;
++                            if(!Boolean.TRUE.equals(method("ToolIncidents","blocking",ICitizenData.class,
++                                com.minecolonies.api.colony.requestsystem.request.IRequest.class).invoke(null,fifth,req)))continue;
++                            blocking++;
++                            if(mgr.getPlayerResolver().getAllAssignedRequests().contains(req.getId())
++                                || mgr.getRetryingRequestResolver().getAllAssignedRequests().contains(req.getId()))local++;
++                        }
++                        var shared=rack.getInventory();
++                        LogUtils.getLogger().info("FOOD_PLAN t={} farmTool bestLife={} woodenTotal={} farm={} hall={} otherBags={} oakLogs={} oakPlanks={} sticks={} pending={} blocking={} local={}",
++                            elapsed,life,available(Items.WOODEN_HOE),count(farmInv,Items.WOODEN_HOE),count(shared,Items.WOODEN_HOE),
++                            residents.stream().filter(c->c!=fifth).mapToInt(c->count(c.getInventory(),Items.WOODEN_HOE)).sum(),
++                            count(shared,Items.OAK_LOG),count(shared,Items.OAK_PLANKS),count(shared,Items.STICK),pending,blocking,local);
++                    }
+                 }
+             }
+             if(elapsed-previousHarvest<DAY) {

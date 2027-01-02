@@ -1,0 +1,21 @@
+name: Compare same-visit field setup with finite remedies and Farmer tool tracking
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: paired-food
+  cancel-in-progress: false
+jobs:
+  plains:
+    strategy:
+      fail-fast: false
+      matrix:
+        change: [remedies]
+        population: [adults]
+    uses: ./.github/workflows/food-case.yml
+    with:
+      population: ${{ matrix.population }}
+      climate: plains
+      same_visit_remedies: true
+      comparison: ${{ matrix.change }}
