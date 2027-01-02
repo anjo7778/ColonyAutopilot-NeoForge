@@ -1,0 +1,40 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -428,4 +428,5 @@
+    private static int swapped;
++   private static int freshCuts,faceCalls,faceSeeds;
+    // Single synthetic run only. At most one extra ray per missed cut.
+    // Keep the original distance bound. Only inspect the exposed top face.
+@@ -448,4 +449,5 @@
+           +" beyond="+beyond+" screened="+screened+" visibleTop="+visibleTop
++          +" freshCuts="+freshCuts+" faceCalls="+faceCalls+" faceSeeds="+faceSeeds
+           +" freeNear="+freeNear+" farmerNear="+farmerNear+" otherNear="+otherNear;
+    }
+@@ -752,5 +754,17 @@
+                   if(planting==null && paidSeed>priorSeed && paidSeed>=2 && !HutRecipeProcurement.inReach(level,actor,ripe.below())){
++                     int carried=count(actor,Items.WHEAT);
++                     freshCuts++;
+                      planting=sowExposedFace(colony,level,hall,rack,actor,ripe.below(),priorSeed);
++                     boolean placed=level.getBlockState(ripe).is(Blocks.WHEAT);
++                     if(placed)faceSeeds++;
++                     if(paidSeed-count(actor,Items.WHEAT_SEEDS)!=(placed?1:0)
++                        || count(actor,Items.WHEAT_SEEDS)<priorSeed || count(actor,Items.WHEAT)!=carried
++                        || faceSeeds>faceCalls || faceCalls>freshCuts
++                        || placed && (level.getBlockState(ripe).getValue(CropBlock.AGE)!=0 || planting==null))
++                        throw new IllegalStateException("Exposed soil replant did not conserve grain or seed");
+                   }
+                   cuts++;
+@@ -1370,4 +1382,11 @@
+             var stack=c.getInventory().getStackInSlot(slot);
+-            if(ItemStack.isSameItemSameComponents(stack,new ItemStack(Items.WHEAT_SEEDS)))
++            if(ItemStack.isSameItemSameComponents(stack,new ItemStack(Items.WHEAT_SEEDS))){
++                if(actor.getEyePosition().distanceToSqr(hit.getLocation())>13.0 || hit.getDirection()!=Direction.UP
++                    || !hit.getBlockPos().equals(soil) || !level.isEmptyBlock(soil.above())
++                    || !PickupStock.current(colony,level,actor) || !paidWorkReady(level,actor,soil,false))
++                    throw new IllegalStateException("Replant lost physical access");
++                faceCalls++;
+                 return interactPlot(level,actor,owner,hit,slot,"replanted exposed founding plot");
++            }
+         }
+         return null;

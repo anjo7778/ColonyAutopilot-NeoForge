@@ -1,0 +1,82 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -735,5 +735,6 @@
+             if (ripe != null) {
++               int priorSeed=count(actor,Items.WHEAT_SEEDS);
+                String result = gather(level, hall, actor, owner, ripe);
+                int paidSeed=count(actor,Items.WHEAT_SEEDS);
+                String planting=null;
+@@ -752,5 +753,9 @@
+                }
+                if("harvested the founding wheat plot".equals(result)){
++                  if(planting==null && paidSeed>priorSeed && paidSeed>=2 && !HutRecipeProcurement.inReach(level,actor,ripe.below())){
++                     planting=sowExposedFace(colony,level,hall,rack,actor,ripe.below(),priorSeed);
++                  }
+                   cuts++;
+                   if(level.getBlockState(ripe).is(Blocks.WHEAT)){
+@@ -1322,13 +1327,65 @@
+         return maySearch?activeReturn(colony,level,hall,actor,soil,stand)>0:activeReturnReady(colony,level,hall,actor,stand);
+     }
+ 
++    // Only the plot just harvested and a new seed from that cut. A hit
++    // on the top face can be closer than the centre of a farmland block.
++    // No change to reach for walking, harvesting, racks or any other use.
++    private static String sowExposedFace(IColony colony,ServerLevel level,IBuilding hall,TileEntityRack rack,
++                                         AbstractEntityCitizen actor,BlockPos soil,int priorSeed){
++        var c=actor.getCitizenData();
++        if(!PickupStock.current(colony,level,actor) || !harvestReturnAllowed(colony,level,hall,actor)
++            || !AutopilotConfig.masterOn() || !AutopilotConfig.productionPlanning(colony)
++            || !HutRecipeProcurement.withoutWarehouse(colony) || !WorkstationWalk.activeDryFooting(level,actor)
++            || !WorkstationWalk.entityActive(level,soil) || !WorkstationWalk.entityActive(level,soil.above())
++            || !level.getBlockState(soil).is(Blocks.FARMLAND) || !level.isEmptyBlock(soil.above())
++            || !allowed(colony,level,soil) || !allowed(colony,level,soil.above())
++            || level.getBlockEntity(hall.getID())!=rack || dryPlot(actor,hall,soil) && !soil.equals(strictWorkSoil(level,actor,soil))
++            || Arrays.stream(rack.getPersistentData().getLongArray(PLOTS)).limit(512).noneMatch(p->p==soil.asLong())
++            || ProviderMilitary.changeHold(c,MilitaryApi.CitizenOperation.ECONOMIC_WORK,null,soil)!=null
++            || c.getInventory().getSlots()>128 || FoundingFood.hasSupplyErrand(actor,level.getGameTime()))return null;
++        if(c.getJob()!=null || c.getWorkBuilding()!=null){
++            if(!(c.getJob() instanceof com.minecolonies.core.colony.jobs.JobBuilder)
++                || !(c.getWorkBuilding() instanceof com.minecolonies.core.colony.buildings.workerbuildings.BuildingBuilder hut)
++                || hut.hasWorkOrder() || hut.getColony()!=colony || !hut.getAllAssignedCitizen().contains(c)
++                || DashboardSiteSettings.protectedBuilding(colony,hut.getID()))return null;
++            var seat=hut.getModule(com.minecolonies.core.colony.buildings.modules.WorkerBuildingModule.class);
++            if(seat==null || seat.getHiringMode()==com.minecolonies.api.colony.buildings.HiringMode.MANUAL
++                || seat.getHiringMode()==com.minecolonies.api.colony.buildings.HiringMode.LOCKED)return null;
++        }
++        var areas=nativeAreas(colony);
++        var owner=HutPlacement.owner(colony,level);
++        if(areas==null || assigned(areas,soil) || owner.isCreative() || owner.isSpectator())return null;
++        var eyes=actor.getEyePosition();
++        var point=new Vec3(Math.clamp(eyes.x,soil.getX()+0.02,soil.getX()+0.98),soil.getY()+0.9374,
++            Math.clamp(eyes.z,soil.getZ()+0.02,soil.getZ()+0.98));
++        if(eyes.distanceToSqr(point)>13.0)return null;
++        var hit=level.clip(new net.minecraft.world.level.ClipContext(eyes,point,
++            net.minecraft.world.level.ClipContext.Block.OUTLINE,net.minecraft.world.level.ClipContext.Fluid.NONE,actor));
++        if(hit.getType()!=net.minecraft.world.phys.HitResult.Type.BLOCK || !hit.getBlockPos().equals(soil)
++            || hit.getDirection()!=Direction.UP || eyes.distanceToSqr(hit.getLocation())>13.0
++            || !paidWorkReady(level,actor,soil,false) || count(actor,Items.WHEAT_SEEDS)<=Math.max(1,priorSeed))return null;
++        for(int slot=0;slot<c.getInventory().getSlots();slot++){
++            var stack=c.getInventory().getStackInSlot(slot);
++            if(ItemStack.isSameItemSameComponents(stack,new ItemStack(Items.WHEAT_SEEDS)))
++                return interactPlot(level,actor,owner,hit,slot,"replanted exposed founding plot");
++        }
++        return null;
++    }
++
+     private static String use(ServerLevel level,AbstractEntityCitizen actor,net.minecraft.server.level.ServerPlayer owner,BlockPos at,int slot,String action){
+         if(!FoundingFood.approachGrainTask(level,actor,at)){return "walking to the founding wheat plot";}
+         if(!paidWorkReady(level,actor,at,true)){return "waiting for an active dry Hall return before working the founding wheat plot";}
++        return interactPlot(level,actor,owner,new BlockHitResult(Vec3.atCenterOf(at).add(0,.49,0),Direction.UP,at,false),slot,action);
++    }
++
++    private static String interactPlot(ServerLevel level,AbstractEntityCitizen actor,net.minecraft.server.level.ServerPlayer owner,BlockHitResult hit,int slot,String action){
+         var bag=actor.getCitizenData().getInventory();
+         var old=owner.getMainHandItem();
+         try{
+             owner.setItemInHand(InteractionHand.MAIN_HAND,bag.getStackInSlot(slot).copy());
+-            var used=owner.gameMode.useItemOn(owner,level,owner.getMainHandItem(),InteractionHand.MAIN_HAND,
+-                new BlockHitResult(Vec3.atCenterOf(at).add(0,.49,0),Direction.UP,at,false));
++            var used=owner.gameMode.useItemOn(owner,level,owner.getMainHandItem(),InteractionHand.MAIN_HAND,hit);
+             bag.setStackInSlot(slot,owner.getMainHandItem().copy());
+             if(used.consumesAction()){actor.swing(InteractionHand.MAIN_HAND);return action;}
