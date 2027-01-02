@@ -41,6 +41,9 @@ on:
       protect_active_remedy:
         type: boolean
         default: false
+      first_field_ration:
+        type: boolean
+        default: false
       population:
         type: string
         required: true
@@ -62,6 +65,7 @@ jobs:
       PAID_KIT_DEPARTURE: ${{ inputs.paid_kit_departure }}
       FARMER_RESIDENCE_CARE: ${{ inputs.farmer_residence_care }}
       RESIDENCE_GATE_OBSERVER: ${{ inputs.residence_gate_observer }}
+      FIRST_FIELD_RATION: ${{ inputs.first_field_ration }}
       PROTECT_ACTIVE_REMEDY: ${{ inputs.protect_active_remedy }}
       FARMER_TRANSACTION_MEAL: ${{ inputs.farmer_transaction_meal }}
       COMMITTED_DINING: ${{ inputs.committed_dining }}
@@ -135,6 +139,9 @@ jobs:
           fi
           if [ "$RESIDENCE_GATE_OBSERVER" = true ]; then
             test "$FARMER_RESIDENCE_CARE" = true
+          fi
+          if [ "$FIRST_FIELD_RATION" = true ]; then
+            test "$PROTECT_ACTIVE_REMEDY" = true
           fi
           if [ "$PROTECT_ACTIVE_REMEDY" = true ]; then
             test "$FARMER_TRANSACTION_MEAL" = true
@@ -257,6 +264,10 @@ jobs:
                                       git apply --recount ci/food/comparison/protect-active-remedy.patch
                                       git apply --recount ci/food/comparison/protect-active-remedy-regression.patch
                                       git apply --recount ci/food/comparison/replant-reach-observer.patch
+                                      if [ "$FIRST_FIELD_RATION" = true ]; then
+                                        git apply --recount ci/food/comparison/first-field-ration.patch
+                                        git apply --recount ci/food/comparison/first-field-ration-regression.patch
+                                      fi
                                     fi
                                   fi
                                 fi

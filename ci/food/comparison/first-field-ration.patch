@@ -1,0 +1,51 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -459,6 +459,36 @@
+ 
++    private static final String FIELD_MEAL="colonyautopilot:last_first_field_meal";
++
++    // Before the first field, the only Farmer can bake a fresh loaf
++    // without ever getting back to the native commissioning threshold.
++    // Allow one follow-up per Hall per day, only with a spendable kit.
++    private static boolean fieldMeal(IColony colony,ServerLevel level,IBuilding hall,AbstractEntityCitizen actor){
++        var c=actor.getCitizenData();
++        if(!(c.getWorkBuilding() instanceof BuildingFarmer farm) || !waitingFarmer(c)
++            || c.getSaturation()>=6 || c.getSaturation()+FoodUtils.getFoodValue(new ItemStack(Items.BREAD),actor)<8
++            || !level.isLoaded(hall.getID()) || !(level.getBlockEntity(hall.getID()) instanceof TileEntityRack rack)
++            || !(level.getBlockEntity(farm.getID()) instanceof TileEntityRack store)
++            || store.getPersistentData().contains("colonyautopilot:paid_field")
++            || store.getPersistentData().contains("colonyautopilot:field_relocation")
++            || offered(level,hall) || waitForDiner(colony,level,hall,actor))return false;
++        var data=rack.getPersistentData();
++        if(data.contains(FIELD_MEAL) && level.getGameTime()-data.getLong(FIELD_MEAL)<24000L)return false;
++        var fields=farm.getModule(com.minecolonies.core.colony.buildings.modules.BuildingExtensionsModule.class);
++        if(fields==null || fields.assignManually() || !fields.getOwnedExtensions().isEmpty()
++            || rack.getInventory().getSlots()>128 || c.getInventory().getSlots()>128)return false;
++        var kit=new ItemStack(ModBlocks.blockScarecrow);
++        return IntStream.range(0,c.getInventory().getSlots()).noneMatch(i->c.getInventory().getStackInSlot(i).is(kit.getItem()))
++            && net.neoforged.neoforge.items.ItemHandlerHelper.insertItemStacked(c.getInventory(),kit.copy(),true).isEmpty()
++            && IntStream.range(0,rack.getInventory().getSlots()).anyMatch(i->ItemStack.matches(kit,rack.getInventory().extractItem(i,1,true)))
++            && PickupStock.authorize(colony,level,hall,rack,actor,kit,1,-1);
++    }
++
+     // Called only on an actual harvest deposit or committed bread recipe.
+     // The idle grower is already here. Do not interrupt a reserved walk,
+     // issue a second trip, or take anything the citizen could eat from the bag.
+@@ -515,4 +545,6 @@
+             || !reserveMealDue(colony,level,hall) || yieldLoaf(colony,level,hall,actor))return;
+-        if(EmergencySupplies.count(hall,s->s.is(Items.BREAD))==1 && (offered(level,hall) || lastCollector(level,hall,actor)))return;
++        boolean single=EmergencySupplies.count(hall,s->s.is(Items.BREAD))==1;
++        boolean followUp=single && lastCollector(level,hall,actor);
++        if(single && offered(level,hall) || followUp && (!onSiteFarmer || !fieldMeal(colony,level,hall,actor)))return;
+         var stock=((TileEntityRack)level.getBlockEntity(hall.getID())).getInventory();
+         java.util.function.IntSupplier bread=()->IntStream.range(0,stock.getSlots()).map(i->{
+@@ -538,5 +570,10 @@
+         boolean ate=consumeAtHall(colony,level,hall,actor)!=null;
++        if(ate && followUp && level.getBlockEntity(hall.getID()) instanceof TileEntityRack source){
++            source.getPersistentData().putLong(FIELD_MEAL,level.getGameTime());
++            source.setChanged();
++        }
+         int after=bread.getAsInt();
+         if(ate!=(c.getSaturation()>food) || before-after!=(ate?1:0))
+             throw new IllegalStateException("Unbalanced paid grower meal");

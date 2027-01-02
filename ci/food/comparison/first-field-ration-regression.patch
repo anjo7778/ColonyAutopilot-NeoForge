@@ -1,0 +1,27 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -550,8 +550,22 @@
+             throw new IllegalStateException("Invalid Builder transaction or ordinary walk widened");
++        var receiptRack=(TileEntityRack)level.getBlockEntity(hall.getID());
++        long oldStamp=receiptRack.getPersistentData().getLong(FIELD_MEAL);
++        if(followUp && (!onSiteFarmer || before!=1 || !fieldMeal(colony,level,hall,actor)
++            || !lastCollector(level,hall,actor) || offered(level,hall) || waitForDiner(colony,level,hall,actor)))
++            throw new IllegalStateException("Invalid second helping for field work");
+         boolean ate=consumeAtHall(colony,level,hall,actor)!=null;
+         if(ate && followUp && level.getBlockEntity(hall.getID()) instanceof TileEntityRack source){
+             source.getPersistentData().putLong(FIELD_MEAL,level.getGameTime());
+             source.setChanged();
+         }
+         int after=bread.getAsInt();
++        long stamp=receiptRack.getPersistentData().getLong(FIELD_MEAL);
++        if(stamp!=(ate && followUp?level.getGameTime():oldStamp))
++            throw new IllegalStateException("Field meal cooldown not tied to payment");
++        if(ate && followUp){
++            if(after!=0 || !receiptRack.getPersistentData().contains(FIELD_MEAL))
++                throw new IllegalStateException("Field meal payment not conserved");
++            ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} fieldMeal paid=1 food={} fed={} ready={} prior={}",
++                level.getGameTime(),food,c.getSaturation(),c.getSaturation()>=8,oldStamp);
++        }
+         if(ate!=(c.getSaturation()>food) || before-after!=(ate?1:0))
+             throw new IllegalStateException("Unbalanced paid grower meal");
