@@ -1,0 +1,28 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFieldSite.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFieldSite.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFieldSite.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFieldSite.java
+@@ -73,5 +73,7 @@
+         if(search.retry>now && search.retry-now<=1200){return null;}
+         if(search.cursor>=OFFSETS.size()){search.cursor=0;}
++        int from=search.cursor,water=0,support=0;
+         for(int examined=0;examined<ANCHORS_PER_REVIEW && search.cursor<OFFSETS.size() && TickBudget.optional();examined++){
+             TickBudget.spend(8);
+@@ -82,4 +84,7 @@
+             var soil=new BlockPos(at.getX(),SiteSelector.groundHeight(level,at.getX(),at.getZ())-1,at.getZ());
+-            if(Math.abs(soil.getY()-farm.getID().getY())>12 || !probe.anchor(soil,false) || !probe.hydrated(soil)){continue;}
++            if(Math.abs(soil.getY()-farm.getID().getY())>12 || !probe.anchor(soil,false))continue;
++            support++;
++            if(!probe.hydrated(soil))continue;
++            water++;
+             var site=probe.rectangle(soil);
+             if(site!=null){
+                 if(excluded==null && samples++<4)observeGain(level,farm,site,obstacles,roads);
+@@ -90,6 +95,9 @@
+         if(search.cursor>=OFFSETS.size()){search.retry=now+1200;}
++        if(excluded==null && searchFrames++<64)ColonyAutopilot.LOGGER.info(
++            "FOOD_PLAN t={} fieldCursor before={} after={} supports={} wet={} total={}",now,from,search.cursor,support,water,OFFSETS.size());
+         return null;
+     }
++    private static int searchFrames;
+ 
+     // Synthetic-only readout for the first eligible scarecrow footprint.

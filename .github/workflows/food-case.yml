@@ -92,6 +92,9 @@ on:
       first_ripe_serving:
         type: boolean
         default: false
+      kit_after_loaf:
+        type: boolean
+        default: false
       row_departure:
         type: boolean
         default: false
@@ -200,6 +203,7 @@ jobs:
       PAID_KIT_DEPARTURE: ${{ inputs.paid_kit_departure }}
       FARMER_RESIDENCE_CARE: ${{ inputs.farmer_residence_care }}
       RESIDENCE_GATE_OBSERVER: ${{ inputs.residence_gate_observer }}
+      KIT_AFTER_LOAF: ${{ inputs.kit_after_loaf }}
       ROW_DEPARTURE: ${{ inputs.row_departure }}
       FARM_RELEASE_QUOTE: ${{ inputs.farm_release_quote }}
       SPLIT_RACK_LOAF: ${{ inputs.split_rack_loaf }}
@@ -319,6 +323,9 @@ jobs:
           fi
           if [ "$RESIDENCE_GATE_OBSERVER" = true ]; then
             test "$FARMER_RESIDENCE_CARE" = true
+          fi
+          if [ "$KIT_AFTER_LOAF" = true ]; then
+            test "$ROW_DEPARTURE" = true
           fi
           if [ "$ROW_DEPARTURE" = true ]; then
             test "$FARM_RELEASE_QUOTE" = true
@@ -743,6 +750,11 @@ jobs:
                                                                                                                                   git apply --recount ci/food/comparison/row-departure.patch
                                                                                                                                   git apply --recount ci/food/comparison/row-departure-regression.patch
                                                                                                                                   git apply --recount ci/food/comparison/field-gain-observer.patch
+                                                                                                                                  if [ "$KIT_AFTER_LOAF" = true ]; then
+                                                                                                                                    git apply --recount ci/food/comparison/kit-after-loaf.patch
+                                                                                                                                    git apply --recount ci/food/comparison/kit-after-loaf-regression.patch
+                                                                                                                                    git apply --recount ci/food/comparison/field-search-observer.patch
+                                                                                                                                  fi
                                                                                                                                 fi
                                                                                                                               fi
                                                                                                                             fi

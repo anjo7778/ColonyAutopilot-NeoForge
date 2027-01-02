@@ -1,0 +1,41 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFarmField.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFarmField.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFarmField.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFarmField.java
+@@ -161,4 +161,14 @@
+     static void afterLoaf(IColony colony,ServerLevel level,IBuilding hall,AbstractEntityCitizen worker){
+         var c=worker.getCitizenData();
++        if(c.getWorkBuilding() instanceof BuildingFarmer trace && level.isLoaded(trace.getID())
++            && level.getBlockEntity(trace.getID()) instanceof TileEntityRack tile && !tile.getPersistentData().contains(PLACED)){
++            var ai=c.getJob() instanceof com.minecolonies.core.colony.jobs.JobFarmer p?p.getWorkerAI():null;
++            ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} mealKitGate working={} state={} allowed={} tools={} near={} busy={} fed={} first={}",
++                level.getGameTime(),c.isWorking(),ai==null?"absent":ai.getState(),c.getJob()!=null && c.getJob().canAIBeInterrupted(),
++                HutRecipeProcurement.farmToolsOnly(c),HutRecipeProcurement.inReach(level,worker,hall.getID()),
++                FoundingFood.ownsMovement(worker),c.getSaturation(),firstField(colony,level,hall,worker,trace));
++        }
+         if(!level.getServer().isSameThread() || !AutopilotConfig.masterOn() || !GovernorSettings.enabled(colony)
+             || !AutopilotConfig.productionPlanning(colony) || !FoundingFood.reserveContext(colony,level,hall)
+@@ -188,4 +198,28 @@
+             || seat.getHiringMode()==com.minecolonies.api.colony.buildings.HiringMode.LOCKED)return;
++        var before=worker.getNavigation().getPath();
++        var task=citizen.getCitizenAI().getState();
++        var item=ModBlocks.blockScarecrow.asItem();
++        java.util.function.ToIntFunction<net.neoforged.neoforge.items.IItemHandler> amount=inv->
++            java.util.stream.IntStream.range(0,inv.getSlots()).map(i->{
++                var stack=inv.getStackInSlot(i);return stack.is(item)?stack.getCount():0;
++            }).sum();
++        int stock=amount.applyAsInt(rack.getInventory());
++        double fed=c.getSaturation();
++        int bread=EmergencySupplies.count(hall,s->s.is(net.minecraft.world.item.Items.BREAD));
++        if(amount.applyAsInt(c.getInventory())!=0 || fed<8 || !HutRecipeProcurement.inReach(level,worker,hall.getID())
++            || !firstField(colony,level,hall,worker,farm) || c.isChild() || c.isWorking())
++            throw new IllegalStateException("Illegal post-meal field visit");
+         collectKit(colony,level,hall,rack,worker,farm,true);
++        int debit=stock-amount.applyAsInt(rack.getInventory());
++        if(debit<0 || debit>1 || debit!=amount.applyAsInt(c.getInventory()) || before!=worker.getNavigation().getPath()
++            || task!=citizen.getCitizenAI().getState() || job!=c.getJob() || c.getWorkBuilding()!=farm
++            || fed!=c.getSaturation() || bread!=EmergencySupplies.count(hall,s->s.is(net.minecraft.world.item.Items.BREAD))
++            || FoundingFood.ownsMovement(worker))
++            throw new IllegalStateException("Post-meal kit changed movement, meal, employment or stock balance");
++        ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} mealKit paid={} before={} fed={} unchanged=true",
++            level.getGameTime(),debit,stock,fed);
+     }

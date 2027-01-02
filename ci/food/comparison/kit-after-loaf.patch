@@ -1,0 +1,75 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -808,4 +808,6 @@
+     private static final java.util.Map<AbstractEntityCitizen,PaidSearch> paidSearches=new java.util.WeakHashMap<>();
++    private static final java.util.Map<AbstractEntityCitizen,java.lang.ref.WeakReference<PaidSearch>> checkedKits=
++        new java.util.WeakHashMap<>();
+ 
+     private static void rememberPaidSearch(ServerLevel level,AbstractEntityCitizen actor,IBuilding hall){
+@@ -822,4 +824,17 @@
+         long age=level.getGameTime()-paid.tick();
+         if(age<0 || age>300){paidSearches.remove(actor);return false;}
++        // This callback is after the paid meal and all its inventory
++        // checks. Leave the native task and its return state untouched.
++        if(age>0 && age<=40 && restaurant==null && "GO_TO_HUT".equals(String.valueOf(next))
++            && (checkedKits.get(actor)==null || checkedKits.get(actor).get()!=paid)){
++            checkedKits.put(actor,new java.lang.ref.WeakReference<>(paid));
++            var person=actor.getCitizenData();
++            var desk=paid.hall().get();
++            if(person!=null && desk!=null && person.getJob()==paid.job().get() && person.getWorkBuilding()==paid.farm().get()
++                && person.getSaturation()>=8 && person.getSaturation()<=paid.fed() && person.getColony()==desk.getColony()
++                && !hasHarvestErrand(actor,level.getGameTime()) && !hasSupplyErrand(actor,level.getGameTime()))
++                FoundingFarmField.afterLoaf(desk.getColony(),level,desk,actor);
++        }
+         if(seekProbes++<48)ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} paidVisit age={} next={} restaurant={} fed={}",
+             level.getGameTime(),age,next,restaurant!=null,actor.getCitizenData()==null?-1:actor.getCitizenData().getSaturation());
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFarmField.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFarmField.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFarmField.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFarmField.java
+@@ -162,5 +162,39 @@
+         return false;
+     }
+ 
++    // A paid meal can be the only visit with the Farmer within reach
++    // and fed enough to take custody. Never replace a native food walk.
++    static void afterLoaf(IColony colony,ServerLevel level,IBuilding hall,AbstractEntityCitizen worker){
++        var c=worker.getCitizenData();
++        if(!level.getServer().isSameThread() || !AutopilotConfig.masterOn() || !GovernorSettings.enabled(colony)
++            || !AutopilotConfig.productionPlanning(colony) || !FoundingFood.reserveContext(colony,level,hall)
++            || !(c.getWorkBuilding() instanceof BuildingFarmer farm) || farm.getBuildingLevel()!=1
++            || !firstField(colony,level,hall,worker,farm) || !RecoveryWindow.awake(c,level)
++            || c.getCitizenDiseaseHandler().isSick() || c.isWorking() || worker.isUsingItem()
++            || !(worker instanceof com.minecolonies.core.entity.citizen.EntityCitizen citizen)
++            || citizen.getCitizenAI()==null || citizen.getCitizenAI().getState()!=com.minecolonies.core.entity.ai.minimal.EntityAIEatTask.EatingState.GO_TO_HUT
++            || !(c.getJob() instanceof com.minecolonies.core.colony.jobs.JobFarmer job) || job.getWorkerAI()==null
++            || !"IDLE".equals(String.valueOf(job.getWorkerAI().getState())) || !job.canAIBeInterrupted()
++            || !HutRecipeProcurement.farmToolsOnly(c) || FoundingFood.ownsMovement(worker)
++            || FoundingTimber.carrying(worker) || CitizenWoodConversion.carrying(worker) || CarpenterPrerequisite.carrying(worker)
++            || worker.getPersistentData().contains("colonyautopilot:founding_harvested_grain")
++            || !HutRecipeProcurement.inReach(level,worker,hall.getID()) || !NativeFarmerDump.allowed(colony,level,worker.blockPosition())
++            || !PickupStock.accessible(colony,level,farm,farm.getID()) || !PickupStock.accessible(colony,level,hall,hall.getID())
++            || !(level.getBlockEntity(hall.getID()) instanceof TileEntityRack rack)
++            || ProviderMilitary.changeHold(c,com.backwards.colonyautopilot.api.MilitaryApi.CitizenOperation.ECONOMIC_WORK,null,farm.getID())!=null
++            || ProviderMilitary.changeHold(c,com.backwards.colonyautopilot.api.MilitaryApi.CitizenOperation.ECONOMIC_WORK,null,hall.getID())!=null)return;
++        var seat=farm.getModule(com.minecolonies.core.colony.buildings.modules.WorkerBuildingModule.class);
++        if(seat==null || !seat.getAssignedCitizen().contains(c)
++            || seat.getHiringMode()==com.minecolonies.api.colony.buildings.HiringMode.MANUAL
++            || seat.getHiringMode()==com.minecolonies.api.colony.buildings.HiringMode.LOCKED)return;
++        collectKit(colony,level,hall,rack,worker,farm,true);
++    }
++
+     private static String collectKit(IColony colony,ServerLevel level,IBuilding hall,TileEntityRack rack,
+                                      AbstractEntityCitizen worker,BuildingFarmer farm){
++        return collectKit(colony,level,hall,rack,worker,farm,false);
++    }
++
++    private static String collectKit(IColony colony,ServerLevel level,IBuilding hall,TileEntityRack rack,
++                                     AbstractEntityCitizen worker,BuildingFarmer farm,boolean atMeal){
+         var bag=worker.getCitizenData().getInventory();
+         var source=rack.getInventory();
+@@ -224,4 +258,5 @@
+                     ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} kitHoe result={} delta={} seeds={} kit=1",level.getGameTime(),resultHoe,delta,seeds);
++                    if(atMeal)return "Farmer collected one paid scarecrow during the Hall meal";
+                     if(resultHoe.equals("table_reach")){
+                         var stand=HutRecipeProcurement.nearbyBenchStand(colony,level,hall,rack,worker);
