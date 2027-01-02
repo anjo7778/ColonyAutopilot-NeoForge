@@ -26,6 +26,9 @@ on:
       paid_kit_departure:
         type: boolean
         default: false
+      farmer_residence_care:
+        type: boolean
+        default: false
       population:
         type: string
         required: true
@@ -45,6 +48,7 @@ jobs:
       PAID_BILL_WALK: ${{ inputs.paid_bill_walk }}
       ACTIVE_DINING: ${{ inputs.active_dining }}
       PAID_KIT_DEPARTURE: ${{ inputs.paid_kit_departure }}
+      FARMER_RESIDENCE_CARE: ${{ inputs.farmer_residence_care }}
       COMPARISON: ${{ inputs.comparison }}
       FOUNDING_CARGO_AUDIT: ${{ inputs.founding_cargo_audit }}
       SAME_VISIT_REMEDIES: ${{ inputs.same_visit_remedies }}
@@ -109,6 +113,9 @@ jobs:
           fi
           if [ "$PAID_KIT_DEPARTURE" = true ]; then
             test "$ACTIVE_DINING" = true
+          fi
+          if [ "$FARMER_RESIDENCE_CARE" = true ]; then
+            test "$PAID_KIT_DEPARTURE" = true
           fi
           case "$COMPARISON" in
             base) ;;
@@ -205,6 +212,10 @@ jobs:
                           if [ "$PAID_KIT_DEPARTURE" = true ]; then
                             git apply --recount ci/food/comparison/paid-kit-departure.patch
                             git apply --recount ci/food/comparison/paid-kit-departure-regression.patch
+                            if [ "$FARMER_RESIDENCE_CARE" = true ]; then
+                              git apply --recount ci/food/comparison/farmer-residence-care.patch
+                              git apply --recount ci/food/comparison/farmer-residence-care-regression.patch
+                            fi
                           fi
                         fi
                       fi

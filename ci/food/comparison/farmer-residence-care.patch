@@ -1,0 +1,52 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java b/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java
+@@ -439,6 +439,51 @@
+    private static EarlyCitizenCare.Context context(EntityCitizen patient) {
+-      return context(patient, true);
++      var work=context(patient,true);
++      if(work==null || !(work.job() instanceof JobFarmer) || !(work.hut() instanceof BuildingFarmer)
++            || !work.cargo().isEmpty() || !HutRecipeProcurement.withoutWarehouse(work.colony())
++            || !AutopilotConfig.hutProcurement(work.colony()) || !AutopilotConfig.masterOn())return work;
++      return farmerResidence(work);
++   }
++
++   // The first Farmer can become ill after hiring while their counted
++   // supplies are still at home. Retain the real job and all native disease
++   // handling. The normal arrival and commit checks call context() again.
++   private static Context farmerResidence(Context work){
++      var person=work.person();
++      var home=person.getHomeBuilding();
++      var colony=work.colony();
++      var level=work.level();
++      if(home==null || home.getBuildingType()!=ModBuildings.home.get() || home.getColony()!=colony
++            || home.getBuildingLevel()<1 || UpgradeDirector.tornDown(home) || work.hut().getBuildingLevel()!=1
++            || !coveredResident(colony,level,person) || !PickupStock.accessible(colony,level,home,home.getID())
++            || !allowed(colony,level,home.getID())
++            || ProviderMilitary.changeHold(person,MilitaryApi.CitizenOperation.ECONOMIC_WORK,null,home.getID())!=null)return work;
++      var living=home.getModule(LivingBuildingModule.class);
++      if(living==null || living.getClass()!=LivingBuildingModule.class || living.getBuilding()!=home
++            || living.getHiringMode()==HiringMode.MANUAL || living.getHiringMode()==HiringMode.LOCKED
++            || living.getAssignedCitizen().size()!=1 || living.getAssignedCitizen().iterator().next()!=person)return work;
++      var resident=new Context(level,colony,person,home,work.job(),work.disease(),work.cures(),work.cargo());
++      var active=requests(work);
++      var farmStock=racks(work);
++      var personal=racks(resident);
++      if(active==null || farmStock==null || personal==null || personal.size()!=1
++            || !personal.getFirst().getBlockPos().equals(home.getID()))return work;
++      boolean missing=false;
++      for(var cure:work.cures()){
++         if(has(work,cure))continue;
++         var item=cure.getItemStack().copyWithCount(1);
++         if(freeStock(work,farmStock,item,active)!=0 || competing(work,item,active)
++               || active.stream().anyMatch(req->!settled(req) && owned(work,req,item))
++               || competing(resident,item,active) || freeStock(resident,personal,item,active)<1
++               || home.getModules(com.minecolonies.core.colony.buildings.modules.MinimumStockModule.class)
++                  .stream().anyMatch(floor->floor.isStocked(item)))return work;
++         missing=true;
++      }
++      return missing?resident:work;
+    }
+ 
+    private static EarlyCitizenCare.Context context(EntityCitizen patient, boolean mutation) {
+       if (patient.level() instanceof ServerLevel level

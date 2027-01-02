@@ -1,0 +1,46 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java b/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java
+@@ -1518,9 +1518,23 @@
+                }
+             }
++            boolean atHome=context.job() instanceof JobFarmer && context.hut()==context.person().getHomeBuilding();
++            var originalWork=context.person().getWorkBuilding();
++            var medicine=selected.item().copy();
++            long homeBefore=atHome?exactCount(source,medicine):0L;
++            long bagBefore=atHome?exactCount(bag,medicine):0L;
+             if (!before.commit(joined, new HutRecipeProcurement.Step(selected.item(), after))) {
+                return false;
+             }
++            if(atHome){
++               if(context.person().getJob()!=context.job() || context.person().getWorkBuilding()!=originalWork
++                     || context.person().getHomeBuilding()!=context.hut()
++                     || exactCount(source,medicine)!=homeBefore-1 || exactCount(bag,medicine)!=bagBefore+1
++                     || !context.person().getCitizenDiseaseHandler().isSick())
++                  throw new IllegalStateException("Invalid home medicine payment or premature cure");
++               ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} residentRemedy debit=1 received=1 remaining={} farm=true",
++                   context.level().getGameTime(),homeBefore-1);
++            }
+ 
+             if (abandoned != null) {
+                TREATMENTS.put((JobDeliveryman)context.job(), new Treatment(abandoned, current.disease(),
+diff --git a/ci/food/SyntheticFoodRecoveryGameTest.java b/ci/food/SyntheticFoodRecoveryGameTest.java
+--- a/ci/food/SyntheticFoodRecoveryGameTest.java
++++ b/ci/food/SyntheticFoodRecoveryGameTest.java
+@@ -320,6 +320,18 @@
+             require(now.stream().allMatch(n->n>=0 && n<=10),"Unexpected remedy surplus");
++            if(fifth.getCitizenDiseaseHandler().isSick() && fifth.getWorkBuilding() instanceof BuildingFarmer workplace
++                && (elapsed%12000==0 || !now.equals(lastRemedies))){
++                var home=fifth.getHomeBuilding();
++                var live=fifth.getEntity().orElseThrow();
++                if(home!=null && level.getBlockEntity(home.getID()) instanceof TileEntityRack personal
++                    && level.getBlockEntity(workplace.getID()) instanceof TileEntityRack farmStore)
++                    LogUtils.getLogger().info("FOOD_PLAN t={} farmerCare home={} work={} bag={} native={}",elapsed,
++                        countedRemedies.stream().map(i->count(personal.getInventory(),i)).toList(),
++                        countedRemedies.stream().map(i->count(farmStore.getInventory(),i)).toList(),
++                        countedRemedies.stream().map(i->count(fifth.getInventory(),i)).toList(),
++                        live instanceof com.minecolonies.core.entity.citizen.EntityCitizen actor?actor.getCitizenAI().getState():"unknown");
++            }
+             if(!now.equals(lastRemedies) || elapsed%24000==0 || finished)
+                 LogUtils.getLogger().info("FOOD_PLAN t={} finiteRemedies carrot,potato,poppy,dandelion,kelp={} sick={} episodes={} cleared={} bread={} seeds={}",
+                     elapsed,now,previouslySick.size(),sickStarts,cleared,available(Items.BREAD),available(Items.WHEAT_SEEDS));
