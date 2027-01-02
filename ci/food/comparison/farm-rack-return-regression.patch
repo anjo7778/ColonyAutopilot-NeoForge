@@ -1,0 +1,37 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+@@ -4349,7 +4349,14 @@
+       farmLoads.put(actor,load);
++      ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} rackWheat paid={} allowed={} free={} fits={}",
++         level.getGameTime(),paid.getCount(),validFarmReturn(level,actor,load,hall,farm,rack),
++         FoundingFood.freeToReturnFromRack(actor,source.getBlockPos()),
++         ItemHandlerHelper.insertItemStacked(rack.getInventory(),paid.copy(),true).isEmpty());
+       if(!validFarmReturn(level,actor,load,hall,farm,rack)
+          || !ItemHandlerHelper.insertItemStacked(rack.getInventory(),paid.copy(),true).isEmpty()
+          || !FoundingFood.freeToReturnFromRack(actor,source.getBlockPos()))return;
+@@ -4357,5 +4364,10 @@
+       if(FoundingFood.approachFoundingTask(level,actor,hall.getID()))
+          receiveFarmWheat(level,actor,hall.getID());
++      else {
++         if(!ItemStack.matches(FoundingTimber.cargo(actor),paid) || farmLoads.get(actor)!=load)
++            throw new IllegalStateException("Farm departure lost cargo");
++         ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} rackWheatWalk units={} held={} moving={}",level.getGameTime(),paid.getCount(),
++            testGrain(actor.getCitizenData().getInventory()),FoundingFood.ownsMovement(actor));
++      }
+    }
+ 
+    private static boolean validFarmReturn(ServerLevel level,AbstractEntityCitizen actor,FarmLoad load,
+@@ -4694,5 +4706,6 @@
+                               || !ItemStack.matches(stack,inv.extractItem(slot,stack.getCount(),true))))return null;
++                           int rackBefore=farmGrain?testGrain(inv):0,bagBefore=farmGrain?testGrain(bag):0;
+                            ItemStack actual = inv.extractItem(slot, stack.getCount(), false);
+                            if (!actual.isEmpty()) {
+@@ -4709,5 +4722,8 @@
+                                  rack.setChanged();
+                                  stockChanged(colony);
++                                 if(farmGrain && (rackBefore-testGrain(inv)!=moved || testGrain(bag)-bagBefore!=moved
++                                     || !ItemStack.matches(FoundingTimber.cargo(helper),actual.copyWithCount(moved))))
++                                    throw new IllegalStateException("Unbalanced native Farm rack pickup");
+                                  if(farmGrain)leaveFarmRack(level,helper,supplier,rack,hall,actual.copyWithCount(moved));
+                                  return "collected " + moved + " " + actual.getHoverName().getString() + " from " + supplier.getBuildingDisplayName();

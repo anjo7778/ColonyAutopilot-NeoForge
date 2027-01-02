@@ -1,0 +1,80 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+@@ -4334,5 +4334,32 @@
+    private static boolean currentFarmLoad(ServerLevel level,AbstractEntityCitizen actor,FarmLoad load,
+                                           IBuilding hall,IBuilding farm,TileEntityRack rack){
++      return inReach(level,actor,hall.getID()) && validFarmReturn(level,actor,load,hall,farm,rack);
++   }
++
++   private static void leaveFarmRack(ServerLevel level,AbstractEntityCitizen actor,IBuilding farm,
++                                      TileEntityRack source,IBuilding hall,ItemStack paid){
++      if(hall==null || !paid.is(Items.WHEAT) || !SupplyAcquisitions.plain(paid)
++         || !level.isLoaded(hall.getID()) || !(level.getBlockEntity(hall.getID()) instanceof TileEntityRack rack)
++         || !inReach(level,actor,source.getBlockPos()) || level.getBlockEntity(source.getBlockPos())!=source)return;
++      var load=new FarmLoad(new java.lang.ref.WeakReference<>(farm),new java.lang.ref.WeakReference<>(hall),
++         new java.lang.ref.WeakReference<>(actor.getCitizenData().getJob()),paid.copy(),level.getGameTime());
++      farmLoads.put(actor,load);
++      if(!validFarmReturn(level,actor,load,hall,farm,rack)
++         || !ItemHandlerHelper.insertItemStacked(rack.getInventory(),paid.copy(),true).isEmpty()
++         || !FoundingFood.freeToReturnFromRack(actor,source.getBlockPos()))return;
++      // Replace only the completed pickup walk. The Hall receipt independently
++      // checks live access, exact units, commitments, capacity and reach.
++      if(FoundingFood.approachFoundingTask(level,actor,hall.getID()))
++         receiveFarmWheat(level,actor,hall.getID());
++   }
++
++   private static boolean validFarmReturn(ServerLevel level,AbstractEntityCitizen actor,FarmLoad load,
++                                          IBuilding hall,IBuilding farm,TileEntityRack rack){
+       var c=actor.getCitizenData();
+       if(c==null || c.getColony()==null || load!=farmLoads.get(actor) || c.getJob()!=load.job().get()
+@@ -4366,5 +4393,5 @@
+          && PickupStock.accessible(colony,level,hall,hall.getID()) && PickupStock.accessible(colony,level,farm,farm.getID())
+-         && NativeFarmerDump.allowed(colony,level,actor.blockPosition()) && inReach(level,actor,hall.getID())
++         && NativeFarmerDump.allowed(colony,level,actor.blockPosition())
+          && exportableFoundingGrain(actor,load.item())>=load.item().getCount();
+    }
+@@ -4645,6 +4672,16 @@
+                               return "walking to collect " + sample.getHoverName().getString() + " from " + supplier.getBuildingDisplayName();
+                            }
+ 
+-                           ItemStack actual = inv.extractItem(slot, stack.getCount(), false);
++                           boolean farmGrain=grain && supplier instanceof BuildingFarmer && helper.getCitizenData().getJob() instanceof JobFarmer;
++                           var committed=farmGrain?supplier.reservedStacksExcluding(null):null;
++                           if(farmGrain && (committed==null || committed.size()>512 || !PickupStock.current(colony,level,helper)
++                              || hall==null || !PickupStock.accessible(colony,level,hall,hall.getID())
++                              || !RecoveryWindow.awake(helper.getCitizenData(),level)
++                              || !FoundingFood.freeToReturnFromRack(helper,rack.getBlockPos())
++                              || ProviderMilitary.changeHold(helper.getCitizenData(),MilitaryApi.CitizenOperation.ECONOMIC_WORK,null,hall.getID())!=null
++                              || !PickupStock.accessible(colony,level,supplier,rack.getBlockPos())
++                              || !inReach(level,helper,rack.getBlockPos()) || !nativeOutputRequests(supplier,stack).isEmpty()
++                              || supplier.getModules(com.minecolonies.core.colony.buildings.modules.MinimumStockModule.class)
++                                 .stream().anyMatch(floor->floor.isStocked(stack))
++                              || committed.entrySet().stream().anyMatch(e->
++                                 e.getKey()==null || e.getValue()==null || e.getValue()!=0 && ItemStack.isSameItemSameComponents(e.getKey().getItemStack(),stack))
++                              || !ItemStack.matches(stack,inv.extractItem(slot,stack.getCount(),true))))return null;
++                           ItemStack actual = inv.extractItem(slot, stack.getCount(), false);
+                            if (!actual.isEmpty()) {
+                               ItemStack excess = ItemHandlerHelper.insertItemStacked(bag, actual.copy(), false);
+                               int moved = actual.getCount() - excess.getCount();
+@@ -4658,6 +4695,7 @@
+                                  FoundingTimber.markCollectedSupply(helper, actual.copyWithCount(moved));
+                                  rack.setChanged();
+                                  stockChanged(colony);
++                                 if(farmGrain)leaveFarmRack(level,helper,supplier,rack,hall,actual.copyWithCount(moved));
+                                  return "collected " + moved + " " + actual.getHoverName().getString() + " from " + supplier.getBuildingDisplayName();
+                               }
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -942,4 +942,11 @@
+ 
++    static boolean freeToReturnFromRack(AbstractEntityCitizen actor,BlockPos source){
++        return actor.goalSelector.getAvailableGoals().stream().noneMatch(g->
++            g.getGoal() instanceof ForageTrip trip && trip.bush!=null && trip.canUse()
++                && !(trip.rackPickup && trip.foodSupplyTrip && source.equals(trip.bush)));
++    }
++
+     static boolean approachSupplyRack(ServerLevel level,AbstractEntityCitizen actor,BlockPos rack){
+         if(WorkstationWalk.approach(level,actor,rack)){return true;}
+         var trip=taskGoal(level,actor,rack);
