@@ -1,0 +1,73 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+@@ -6160,6 +6160,9 @@
+         var bench=station(colony,level,hall,rack,null,ProtectedZones.footprintsFor(colony));
+-        if(bench==null || !inReach(level,worker,bench.table()) || !validStation(colony,level,bench,null)
+-            || !level.mayInteract(HutPlacement.owner(colony,level),bench.table())
+-            || ProviderMilitary.changeHold(c,MilitaryApi.CitizenOperation.ECONOMIC_WORK,null,bench.table())!=null)return "table";
++        if(bench==null)return "table_missing";
++        if(!inReach(level,worker,bench.table()))return "table_reach";
++        if(!validStation(colony,level,bench,null))return "table_invalid";
++        if(!level.mayInteract(HutPlacement.owner(colony,level),bench.table()))return "table_permission";
++        if(ProviderMilitary.changeHold(c,MilitaryApi.CitizenOperation.ECONOMIC_WORK,null,bench.table())!=null)return "table_veto";
+         // Bound the search to plain, extractable, uncommitted inputs for a
+         // wooden hoe. The ordinary recipe engine verifies every table result.
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java b/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java
+@@ -513,6 +513,37 @@
+       return relevant.size()==active.size() || competing(work,item,relevant);
+    }
+ 
++   // Synthetic inspection only. Never use the guard as a supply worker,
++   // ask the goal to start, change authority, or move any cure items.
++   private static String sampledGuardCare(ICitizenData c){
++       var hut=c.getWorkBuilding();
++       if(!(c.getJob() instanceof AbstractJobGuard) || hut==null || !c.getCitizenDiseaseHandler().isSick()
++           || !(c.getEntity().orElse(null) instanceof EntityCitizen actor)
++           || !(actor.level() instanceof ServerLevel level) || !level.isLoaded(hut.getID())
++           || !(level.getBlockEntity(hut.getID()) instanceof TileEntityRack rack))return "unavailable";
++       var colony=c.getColony();
++       var disease=c.getCitizenDiseaseHandler().getDisease();
++       if(!supported(disease))return "unsupported";
++       var bill=new java.util.ArrayList<String>();
++       for(var line:disease.cureItems()){
++           var sample=line.getItemStack();
++           var view=PickupStock.inspect(colony,level,hut,rack,sample);
++           int held=0,stock=0;
++           var bag=c.getInventory();
++           for(int i=0;i<Math.min(128,bag.getSlots());i++)if(ItemStack.isSameItemSameComponents(sample,bag.getStackInSlot(i)))
++               held+=bag.getStackInSlot(i).getCount();
++           for(int i=0;i<Math.min(128,rack.getInventory().getSlots());i++)if(ItemStack.isSameItemSameComponents(sample,rack.getInventory().getStackInSlot(i)))
++               stock+=rack.getInventory().getStackInSlot(i).getCount();
++           bill.add(line.getAmount()+"/"+held+"/"+stock+"/"+view.request()+"/"+view.reserved()+"/"+view.minimum()+"/"+view.complete());
++       }
++       return "state="+actor.getCitizenAI().getState()+" reach="+HutRecipeProcurement.inReach(level,actor,hut.getID())
++           +" defense="+EmergencyDirector.active(colony,EmergencyDirector.Kind.DEFENSE)
++           +" protected="+WorkforceDirector.protectedEmployment(colony,c)
++           +" veto="+(ProviderMilitary.changeHold(c,MilitaryApi.CitizenOperation.ECONOMIC_WORK,null,hut.getID())!=null)
++           +" assigned="+hut.getAllAssignedCitizen().contains(c)+" bill,held,rack,request,reserved,floor,known="+bill;
++   }
++
+    private static EarlyCitizenCare.Context context(EntityCitizen patient, boolean mutation) {
+       if (patient.level() instanceof ServerLevel level
+          && level.getServer().isSameThread()
+diff --git a/ci/food/SyntheticFoodRecoveryGameTest.java b/ci/food/SyntheticFoodRecoveryGameTest.java
+--- a/ci/food/SyntheticFoodRecoveryGameTest.java
++++ b/ci/food/SyntheticFoodRecoveryGameTest.java
+@@ -946,5 +946,14 @@
+             if(elapsed%1200==0) {
+                 observeRemedies();
++                var soldier=residents.get(3);
++                if(elapsed%6000==0 && soldier.getCitizenDiseaseHandler().isSick()){
++                    try{
++                        var report=method("EarlyCitizenCare","sampledGuardCare",ICitizenData.class).invoke(null,soldier);
++                        LogUtils.getLogger().info("FOOD_PLAN t={} guardCare {}",elapsed,report);
++                    }catch(Exception e){
++                        throw new IllegalStateException("Guard status unavailable",e);
++                    }
++                }
+                 boolean fed=residents.stream().allMatch(c->c.getSaturation()>=6);
+                 fedSamples=done.contains("replenished") && fed && seedStock>0 ? fedSamples+1 : 0;
+                 event("sample","observe");

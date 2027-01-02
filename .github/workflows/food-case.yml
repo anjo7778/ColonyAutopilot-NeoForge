@@ -68,6 +68,9 @@ on:
       spare_and_builder:
         type: boolean
         default: false
+      field_time_audit:
+        type: boolean
+        default: false
       population:
         type: string
         required: true
@@ -89,6 +92,7 @@ jobs:
       PAID_KIT_DEPARTURE: ${{ inputs.paid_kit_departure }}
       FARMER_RESIDENCE_CARE: ${{ inputs.farmer_residence_care }}
       RESIDENCE_GATE_OBSERVER: ${{ inputs.residence_gate_observer }}
+      FIELD_TIME_AUDIT: ${{ inputs.field_time_audit }}
       SPARE_AND_BUILDER: ${{ inputs.spare_and_builder }}
       FIELD_HOE: ${{ inputs.field_hoe }}
       BLOCKING_HOE_RATION: ${{ inputs.blocking_hoe_ration }}
@@ -171,6 +175,9 @@ jobs:
           fi
           if [ "$RESIDENCE_GATE_OBSERVER" = true ]; then
             test "$FARMER_RESIDENCE_CARE" = true
+          fi
+          if [ "$FIELD_TIME_AUDIT" = true ]; then
+            test "$SPARE_AND_BUILDER" = true
           fi
           if [ "$SPARE_AND_BUILDER" = true ]; then
             test "$FIELD_HOE" = true
@@ -348,6 +355,10 @@ jobs:
                                                         git apply --recount ci/food/comparison/field-hoe-stock.patch
                                                         git apply --recount ci/food/comparison/idle-builder-dining.patch
                                                         git apply --recount ci/food/comparison/idle-builder-dining-regression.patch
+                                                        if [ "$FIELD_TIME_AUDIT" = true ]; then
+                                                          git apply --recount ci/food/comparison/field-time-observer.patch
+                                                          git apply --recount ci/food/comparison/care-table-observer.patch
+                                                        fi
                                                       fi
                                                     fi
                                                   fi
