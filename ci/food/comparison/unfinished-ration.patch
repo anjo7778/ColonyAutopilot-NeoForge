@@ -2,7 +2,8 @@ diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.jav
 --- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
 +++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
 @@ -207,5 +207,7 @@
-             long since=now-person.getPersistentData().getLong(last);
+                     .filter(i->!c.getInventory().getStackInSlot(i).isEmpty()).count());
+             }
 -            if(person.getPersistentData().contains(last) && since>=0 && since<2400 || !WorkstationWalk.inInteractionRange(person.blockPosition().distSqr(hall.getID()),true)
 +            boolean cooling=person.getPersistentData().contains(last) && since>=0 && since<2400;
 +            if(cooling && !mayRequeue(colony,level,hall,person,now)
