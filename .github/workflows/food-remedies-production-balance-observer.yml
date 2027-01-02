@@ -1,0 +1,55 @@
+name: Observe early carrot transfers and founding plot use
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: paired-food
+  cancel-in-progress: false
+jobs:
+  plains:
+    strategy:
+      fail-fast: false
+      matrix:
+        change: [remedies]
+        population: [adults]
+    uses: ./.github/workflows/food-case.yml
+    with:
+      population: ${{ matrix.population }}
+      climate: plains
+      same_visit_remedies: true
+      founding_cargo_audit: true
+      dining_replant: true
+      builder_return: true
+      paid_bill_walk: true
+      active_dining: true
+      paid_kit_departure: true
+      farmer_residence_care: true
+      residence_gate_observer: true
+      committed_dining: true
+      farmer_transaction_meal: true
+      protect_active_remedy: true
+      first_field_ration: true
+      farm_wheat_arrival: true
+      residence_pickup_scope: true
+      harvest_reserve_meal: true
+      farm_rack_return: true
+      single_wheat_owner: true
+      blocking_hoe_ration: true
+      field_hoe: true
+      spare_and_builder: true
+      field_time_audit: true
+      ripe_field_meal: true
+      farmer_search: true
+      finish_cuts: true
+      builder_first_bill: true
+      receipt_baking: true
+      field_bench_step: true
+      first_ripe_serving: true
+      stationary_care: true
+      exposed_seed: true
+      daylight_farm_return: true
+      worn_hoe_return: true
+      paid_farmer_search: true
+      production_balance_observer: true
+      comparison: ${{ matrix.change }}

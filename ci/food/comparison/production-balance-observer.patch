@@ -1,0 +1,127 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -438,4 +438,51 @@
+    private static int cuts,sown,missing,unreachable,rejected,held,changed,otherSoil,refilled;
++   // Hosted fixture only. The rectangle is the union of the two irrigation
++   // squares. Count surface eligibility only. Do not request paths, mutate
++   // the search cursor, or issue a permit from these observations.
++   static String plotSample(IColony colony,ServerLevel level,IBuilding hall,TileEntityRack rack,BlockPos center){
++       var bounds=nativeAreas(colony);
++       var stored=rack.getPersistentData().getLongArray(PLOTS);
++       if(bounds==null || stored.length>512)return "unknown";
++       var plots=Arrays.stream(stored).boxed().collect(java.util.stream.Collectors.toSet());
++       int[] cells=new int[8];
++       for(int x=28;x<=36;x++)for(int z=8;z<=22;z++){
++          var at=center.offset(x,-1,z);
++          if(!level.isLoaded(at) || !level.isLoaded(at.above())){cells[0]++;continue;}
++          if(assigned(bounds,at)){cells[1]++;continue;}
++          var state=level.getBlockState(at);
++          var above=level.getBlockState(at.above());
++          if(plots.contains(at.asLong())){
++             if(!state.is(Blocks.FARMLAND))cells[2]++;
++             else if(above.isAir())cells[3]++;
++             else if(above.is(Blocks.WHEAT))cells[4]++;
++             else cells[5]++;
++          }else if((state.is(Blocks.DIRT) || state.is(Blocks.GRASS_BLOCK))
++              && (above.isAir() || above.is(Blocks.SHORT_GRASS))
++              && WorkstationWalk.entityActive(level,at) && WorkstationWalk.entityActive(level,at.above())
++              && allowed(colony,level,at) && allowed(colony,level,at.above()) && irrigated(level,at))cells[6]++;
++          else cells[7]++;
++       }
++       return "limit="+plotLimit(colony,level,hall)+" recorded="+plots.size()
++          +" unloaded,native,lost,empty,wheat,other,natural,blocked="+Arrays.toString(cells)
++          +" bankCalls="+bankCalls+" tills="+bankTills+" cutByRole="+Arrays.toString(cutRole);
++   }
++   private static int bankCalls,bankTills;
++   private static final int[] cutRole=new int[5];
++   private static int cutRole(ICitizenData c){
++       if(c.getJob()==null)return 0;
++       if(c.getJob() instanceof com.minecolonies.core.colony.jobs.JobBuilder)return 1;
++       if(c.getJob() instanceof com.minecolonies.core.colony.jobs.JobFarmer)return 2;
++       if(c.getJob() instanceof com.minecolonies.core.colony.jobs.AbstractJobGuard)return 3;
++       return 4;
++   }
++
+    private static int swapped;
+    private static int freshCuts,faceCalls,faceSeeds;
+    // Single synthetic run only. At most one extra ray per missed cut.
+@@ -747,4 +790,5 @@
+                   cuts++;
++                  cutRole[cutRole(actor.getCitizenData())]++;
+                   if(level.getBlockState(ripe).is(Blocks.WHEAT)){
+@@ -835,4 +879,5 @@
+          if (level.getBlockState(best).is(Blocks.FARMLAND)) {
++            bankTills++;
+             plots.add(best.asLong());
+             rack.getPersistentData().putLongArray("colonyautopilot:founding_wheat_plots", plots.stream().mapToLong(Long::longValue).toArray());
+@@ -866,4 +911,5 @@
+         AbstractEntityCitizen actor,java.util.Set<Long> plots,java.util.function.Predicate<BlockPos> allowed){
++        bankCalls++;
+         var saved=actor.getPersistentData();
+         var hint=saved.getCompound(BANK_HINT);
+diff --git a/ci/food/SyntheticFoodRecoveryGameTest.java b/ci/food/SyntheticFoodRecoveryGameTest.java
+--- a/ci/food/SyntheticFoodRecoveryGameTest.java
++++ b/ci/food/SyntheticFoodRecoveryGameTest.java
+@@ -288,4 +288,31 @@
+         int sickStarts,cleared;
++        List<IBuilding> medicalSites=List.of();
++        String previousCarrots="";
++        int earlyChanges;
++        void traceCarrots(){
++            if(child || medicalSites.size()!=5 || elapsed>1200 || earlyChanges>=24)return;
++            var actor=residents.get(3);
++            var tower=medicalSites.get(3);
++            if(!level.isLoaded(tower.getID()) || !(level.getBlockEntity(tower.getID()) instanceof TileEntityRack stock))return;
++            var guard=actor.getEntity().orElse(null);
++            int source=count(stock.getInventory(),Items.CARROT),held=count(actor.getInventory(),Items.CARROT);
++            var bags=residents.stream().map(c->count(c.getInventory(),Items.CARROT)).toList();
++            String key=source+"/"+held+"/"+bags;
++            if(key.equals(previousCarrots) && elapsed!=1200)return;
++            previousCarrots=key;
++            earlyChanges++;
++            var sites=medicalSites.stream().map(b->level.isLoaded(b.getID())
++                && level.getBlockEntity(b.getID()) instanceof TileEntityRack r?count(r.getInventory(),Items.CARROT):-1).toList();
++            LogUtils.getLogger().info("FOOD_PLAN t={} earlyCarrot racks={} bags={} total={} food={} sick={} state={} distance={}",
++                elapsed,sites,bags,available(Items.CARROT),actor.getSaturation(),actor.getCitizenDiseaseHandler().isSick(),
++                guard instanceof com.minecolonies.core.entity.citizen.EntityCitizen e && e.getCitizenAI()!=null?
++                    String.valueOf(e.getCitizenAI().getState()):"unknown",
++                guard==null?-1:guard.blockPosition().distManhattan(tower.getID()));
++        }
+         void initialRemedies(List<IBuilding> stations){
+             require(!child && "plains".equals(biome) && "remedies".equals(System.getenv("COMPARISON"))
+@@ -313,4 +340,6 @@
+             observeRemedies();
+             require(lastRemedies.stream().allMatch(n->n==10),"Starting remedy inventory mismatch");
++            medicalSites=List.copyOf(stations);
++            traceCarrots();
+         }
+ 
+@@ -690,5 +719,6 @@
+                 elapsed=level.getGameTime()-start;
++                traceCarrots();
+                 colony.getPackageManager().getCloseSubscribers().add(observer);
+                 stage="roles";
+                 household();
+@@ -813,4 +843,7 @@
+                 LogUtils.getLogger().info("FOOD_PLAN t={} replant {}",
+                     elapsed,method("FoundingGrain","replantAudit").invoke(null));
++                if(elapsed%24000==0)LogUtils.getLogger().info("FOOD_PLAN t={} plotSample {}",elapsed,
++                    method("FoundingGrain","plotSample",com.minecolonies.api.colony.IColony.class,ServerLevel.class,
++                        IBuilding.class,TileEntityRack.class,BlockPos.class).invoke(null,colony,level,hall,rack,center));
+                 var crew=builder.getAllAssignedCitizen().stream().limit(4).map(c->c.getJob()==null
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -163,4 +163,6 @@
+                     if(activeRemedy(citizen,stack)){doseSkip(citizen,stack,"carried");continue;}
++                    if(stack.is(Items.CARROT))ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} carrotMeal origin=carried guard={} held={}",
++                        level.getGameTime(),citizen.getJob() instanceof com.minecolonies.core.colony.jobs.AbstractJobGuard,stack.getCount());
+                     ItemStackUtils.consumeFood(stack, actor, null);
+                     return;
+@@ -970,4 +972,6 @@
+                if(activeRemedy(actor.getCitizenData(),stack)){doseSkip(actor.getCitizenData(),stack,"review");continue;}
++               if(stack.is(Items.CARROT))ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} carrotMeal origin=review guard={} held={}",
++                   level.getGameTime(),actor.getCitizenData().getJob() instanceof com.minecolonies.core.colony.jobs.AbstractJobGuard,stack.getCount());
+                double before = actor.getCitizenData().getSaturation();
+                ItemStackUtils.consumeFood(stack, actor, null);
