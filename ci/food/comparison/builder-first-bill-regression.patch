@@ -1,0 +1,43 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -522,5 +522,16 @@
+    }
+ 
++   private static int billHolds;
+    static String work(IColony colony, ServerLevel level, IBuilding hall, AbstractEntityCitizen actor) {
+       if(FoundingFood.paidBillWalk(actor,level.getGameTime()))return null;
+-      if(openingBill(colony,level,actor))return null;
++      if(openingBill(colony,level,actor)){
++          var c=actor.getCitizenData();
++          var age=level.getGameTime()-builderMeals.get(actor).paid();
++          if(age<0 || age>=1200 || c.getSaturation()<=2.5 || !FoundingFood.waitingFarmBuilder(c)
++              || HutRecipeProcurement.onDelivery(actor) || FoundingTimber.carrying(actor)
++              || count(actor,Items.WHEAT)!=0 || actor.getPersistentData().contains(HARVEST))
++              throw new IllegalStateException("Builder bill window interrupted cargo or lost worker");
++          if(billHolds++<32)ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} billWindow age={} food={}",level.getGameTime(),age,c.getSaturation());
++          return null;
++      }
+       if(finishingCuts(colony,level,hall,actor))return null;
+diff --git a/ci/food/SyntheticFoodRecoveryGameTest.java b/ci/food/SyntheticFoodRecoveryGameTest.java
+--- a/ci/food/SyntheticFoodRecoveryGameTest.java
++++ b/ci/food/SyntheticFoodRecoveryGameTest.java
+@@ -725,5 +725,14 @@
+                 double current=worker.getSaturation();
+                 boolean walking=com.backwards.colonyautopilot.FoundingFood.ownsMealMovement(actor);
++                if(done.contains("claimed") && worker.getWorkBuilding() instanceof com.minecolonies.core.colony.buildings.workerbuildings.BuildingBuilder hut
++                    && worker.getJob() instanceof com.minecolonies.core.colony.jobs.JobBuilder job && job.getWorkerAI()!=null){
++                    String state=String.valueOf(job.getWorkerAI().getState());
++                    int lines=hut.getNeededResources().size();
++                    if(!billSeen && lines>0 || elapsed%24000==0){
++                        LogUtils.getLogger().info("FOOD_PLAN t={} billTiming first={} lines={} state={} food={} walking={}",elapsed,!billSeen && lines>0,lines,state,current,walking);
++                    }
++                    billSeen|=lines>0;
++                }
+                 long offer=data.getLong("colonyautopilot:last_ration_walk");
+                 int stock=count(rack.getInventory(),Items.BREAD);
+@@ -795,4 +804,5 @@
+         int builderEvents;
++        boolean billSeen;
+         long billSample;
+         int billEvents;

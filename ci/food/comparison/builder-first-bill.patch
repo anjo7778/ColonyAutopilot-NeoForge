@@ -1,0 +1,55 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -732,4 +732,8 @@
+             }
+-            if(ate)receivedLoaf(rack,actor);
++            if(ate){
++                receivedLoaf(rack,actor);
++                if(!patient)FoundingGrain.noteBuilderMeal(level,actor);
++            }
+             if(!ate && !loaf.isEmpty()){
+                 var rest=stock.insertItem(i,loaf,false);
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -495,6 +495,42 @@
+    private static int cutEvents;
+ 
++   // Give the native Builder time to open the Farm's first material bill.
++   // This only declines new fallback work. A carried harvest, an active
++   // errand and native food search all remain eligible for completion.
++   private record BuilderMeal(java.lang.ref.WeakReference<Object> job,java.lang.ref.WeakReference<Object> order,long paid){}
++   private static final WeakHashMap<AbstractEntityCitizen,BuilderMeal> builderMeals=new WeakHashMap<>();
++
++   static void noteBuilderMeal(ServerLevel level,AbstractEntityCitizen actor){
++       var c=actor.getCitizenData();
++       if(!(c.getWorkBuilding() instanceof com.minecolonies.core.colony.buildings.workerbuildings.BuildingBuilder hut)
++           || !FoundingFood.waitingFarmBuilder(c) || !hut.getNeededResources().isEmpty()
++           || !PickupStock.current(c.getColony(),level,actor))return;
++       builderMeals.put(actor,new BuilderMeal(new java.lang.ref.WeakReference<Object>(c.getJob()),
++           new java.lang.ref.WeakReference<Object>(hut.getWorkOrder()),level.getGameTime()));
++   }
++
++   private static boolean openingBill(IColony colony,ServerLevel level,AbstractEntityCitizen actor){
++       var meal=builderMeals.get(actor);
++       if(meal==null)return false;
++       var c=actor.getCitizenData();
++       long age=level.getGameTime()-meal.paid();
++       if(age<0 || age>=1200 || meal.job().get()!=c.getJob()
++           || !(c.getWorkBuilding() instanceof com.minecolonies.core.colony.buildings.workerbuildings.BuildingBuilder hut)
++           || !hut.hasWorkOrder() || meal.order().get()!=hut.getWorkOrder() || !hut.getNeededResources().isEmpty()){
++           builderMeals.remove(actor);
++           return false;
++       }
++       return c.getSaturation()>2.5 && FoundingFood.waitingFarmBuilder(c)
++           && PickupStock.current(colony,level,actor) && HutRecipeProcurement.withoutWarehouse(colony)
++           && !FoundingFood.ownsMovement(actor) && !FoundingTimber.dryCargoReturnPending(actor)
++           && !actor.getPersistentData().contains(HARVEST) && !actor.getPersistentData().contains(GRAIN_ROUTE)
++           && count(actor,Items.WHEAT)==0 && !FoundingFood.hasSupplyErrand(actor,level.getGameTime());
++   }
++
+    static String work(IColony colony, ServerLevel level, IBuilding hall, AbstractEntityCitizen actor) {
+       if(FoundingFood.paidBillWalk(actor,level.getGameTime()))return null;
++      if(openingBill(colony,level,actor))return null;
+       if(finishingCuts(colony,level,hall,actor))return null;

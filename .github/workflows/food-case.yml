@@ -80,6 +80,9 @@ on:
       finish_cuts:
         type: boolean
         default: false
+      builder_first_bill:
+        type: boolean
+        default: false
       population:
         type: string
         required: true
@@ -101,6 +104,7 @@ jobs:
       PAID_KIT_DEPARTURE: ${{ inputs.paid_kit_departure }}
       FARMER_RESIDENCE_CARE: ${{ inputs.farmer_residence_care }}
       RESIDENCE_GATE_OBSERVER: ${{ inputs.residence_gate_observer }}
+      BUILDER_FIRST_BILL: ${{ inputs.builder_first_bill }}
       FINISH_CUTS: ${{ inputs.finish_cuts }}
       FARMER_SEARCH: ${{ inputs.farmer_search }}
       RIPE_FIELD_MEAL: ${{ inputs.ripe_field_meal }}
@@ -187,6 +191,9 @@ jobs:
           fi
           if [ "$RESIDENCE_GATE_OBSERVER" = true ]; then
             test "$FARMER_RESIDENCE_CARE" = true
+          fi
+          if [ "$BUILDER_FIRST_BILL" = true ]; then
+            test "$FINISH_CUTS" = true
           fi
           if [ "$FINISH_CUTS" = true ]; then
             test "$FARMER_SEARCH" = true
@@ -389,6 +396,10 @@ jobs:
                                                               if [ "$FINISH_CUTS" = true ]; then
                                                                 git apply --recount ci/food/comparison/finish-cuts.patch
                                                                 git apply --recount ci/food/comparison/finish-cuts-regression.patch
+                                                                if [ "$BUILDER_FIRST_BILL" = true ]; then
+                                                                  git apply --recount ci/food/comparison/builder-first-bill.patch
+                                                                  git apply --recount ci/food/comparison/builder-first-bill-regression.patch
+                                                                fi
                                                               fi
                                                             fi
                                                           fi
