@@ -1,0 +1,77 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -1594,6 +1594,17 @@
+     static void markMealSupplyTrip(AbstractEntityCitizen actor){
+         for(var entry:actor.goalSelector.getAvailableGoals()){
+-            if(entry.getGoal() instanceof ForageTrip trip && trip.rackPickup && trip.bush!=null){trip.foodSupplyTrip=true;}
++            if(entry.getGoal() instanceof ForageTrip trip && trip.rackPickup && trip.bush!=null){
++                trip.foodSupplyTrip=true;
++                var c=actor.getCitizenData();
++                if(c.getWorkBuilding() instanceof BuildingFarmer farm && trip.bush.equals(farm.getID())
++                    && c.getJob() instanceof com.minecolonies.core.colony.jobs.JobFarmer && c.getColony()!=null){
++                    trip.rackWorker=new java.lang.ref.WeakReference<Object>(c.getJob());
++                    trip.rackFarm=new java.lang.ref.WeakReference<>(farm);
++                    trip.rackHall=new java.lang.ref.WeakReference<>(c.getColony().getServerBuildingManager().getTownHall());
++                }
++            }
+         }
+     }
+@@ -1702,4 +1713,7 @@
+       goal.rackPickup = false;
+       goal.foodSupplyTrip = false;
++      goal.rackWorker=null;
++      goal.rackFarm=null;
++      goal.rackHall=null;
+       goal.arrivedAtRack = 0L;
+@@ -1830,4 +1844,7 @@
+       private boolean rackPickup;
+       private boolean foodSupplyTrip;
++      private java.lang.ref.WeakReference<Object> rackWorker;
++      private java.lang.ref.WeakReference<BuildingFarmer> rackFarm;
++      private java.lang.ref.WeakReference<IBuilding> rackHall;
+       private boolean dryTrip;
+       private FoundingGrain.Journey grainJourney;
+@@ -2290,5 +2307,17 @@
+                            this.arrivedAtRack = level.getGameTime();
++                           // One fresh decision at the intended Farm rack.
++                           // The 80-tick wait can expire before the next review.
++                           var c=this.actor.getCitizenData();
++                           if(this.rackPickup && this.foodSupplyTrip && this.travelOnly && this.expires>=this.arrivedAtRack
++                               && c!=null && this.rackWorker!=null && this.rackWorker.get()==c.getJob()
++                               && c.getWorkBuilding() instanceof BuildingFarmer source && this.rackFarm.get()==source
++                               && source.getID().equals(this.bush) && !eatingNow(this.actor)
++                               && c.getSaturation()>2.5 && c.getSaturation()<6
++                               && HutRecipeProcurement.finishFarmVisit(level,this.actor,source,this.rackHall.get(),true))
++                               return;
+                         }
+ 
+                         if (level.getGameTime() - this.arrivedAtRack >= 80L || FoundingTimber.carrying(this.actor)) {
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+@@ -4420,4 +4420,9 @@
+    static boolean finishFarmVisit(ServerLevel level,AbstractEntityCitizen actor,BuildingFarmer farm,IBuilding hall){
++      return finishFarmVisit(level,actor,farm,hall,false);
++   }
++
++   static boolean finishFarmVisit(ServerLevel level,AbstractEntityCitizen actor,BuildingFarmer farm,IBuilding hall,boolean arriving){
+       var c=actor.getCitizenData();
+       if(idleVisits++<48 && level.getBlockEntity(farm.getID()) instanceof TileEntityRack trace)
+@@ -4429,4 +4434,6 @@
+       if(!level.getServer().isSameThread() || c==null || hall==null || !rackDaylight(level)
+-          || c.getSaturation()<6 || c.getSaturation()>=8 || c.isWorking() || actor.isUsingItem() || FoundingFood.nativeResting(actor)
++          || (arriving ? c.getSaturation()<=2.5 || c.getSaturation()>=6 || !FoundingFood.hasSupplyErrand(actor,level.getGameTime())
++                       : c.getSaturation()<6 || c.getSaturation()>=8)
++          || c.isWorking() || actor.isUsingItem() || FoundingFood.nativeResting(actor)
+           || !RecoveryWindow.awake(c,level) || !(c.getJob() instanceof JobFarmer job)
+           || job.getWorkerAI()==null || !"IDLE".equals(String.valueOf(job.getWorkerAI().getState()))
+@@ -4496,6 +4503,7 @@
+           || !PickupStock.current(colony,level,actor) || c.isWorking() || c.isChild() || actor.isUsingItem()
+-          || FoundingFood.hasSupplyErrand(actor,level.getGameTime()) || !actor.getNavigation().isDone()
+-          || c.getSaturation()<6 || c.getSaturation()>=8 || FoundingFood.ownsMovement(actor))
++          || FoundingFood.hasSupplyErrand(actor,level.getGameTime())!=arriving
++          || (arriving ? c.getSaturation()<=2.5 || c.getSaturation()>=6
++                       : !actor.getNavigation().isDone() || c.getSaturation()<6 || c.getSaturation()>=8 || FoundingFood.ownsMovement(actor)))
+          throw new IllegalStateException("Invalid Farmer rack visit");
+       var result=collectFromRack(colony,level,actor,List.of(wheat),Set.of(),false,false,false,farm,source,new ArrayList<>(),null);

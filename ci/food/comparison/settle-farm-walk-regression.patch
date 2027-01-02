@@ -1,0 +1,45 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+@@ -4424,4 +4424,32 @@
+       return finishFarmVisit(level,actor,farm,hall,false);
+    }
+ 
++   private static int visitSamples;
++   private static void traceVisit(ServerLevel level,AbstractEntityCitizen actor,BuildingFarmer farm,IBuilding hall,boolean arriving){
++      if(visitSamples>=64 || hall==null || !level.isLoaded(hall.getID()) || !level.isLoaded(farm.getID())
++          || !(level.getBlockEntity(farm.getID()) instanceof TileEntityRack source)
++          || !(level.getBlockEntity(hall.getID()) instanceof TileEntityRack desk)
++          || source.getInventory().getSlots()>128 || desk.getInventory().getSlots()>128 || testGrain(source.getInventory())<3)return;
++      var c=actor.getCitizenData();
++      var colony=c.getColony();
++      int stacks=0,extra=0;
++      for(int i=0;i<source.getInventory().getSlots();i++)if(source.getInventory().getStackInSlot(i).is(Items.WHEAT))stacks++;
++      for(int i=0;i<Math.min(128,c.getInventory().getSlots());i++){
++         var s=c.getInventory().getStackInSlot(i);
++         if(!s.isEmpty() && !s.is(Items.WHEAT_SEEDS) && !s.is(Items.WOODEN_HOE))extra++;
++      }
++      var v=PickupStock.inspect(colony,level,farm,source,new ItemStack(Items.WHEAT));
++      visitSamples++;
++      ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} visitStock arrival={} held={} native={} idle={} current={} response={} reach={} wheat={} bread={} extras={} stacks={} known={} request={} minimum={} reserved={} transit={}",
++          level.getGameTime(),arriving,testGrain(c.getInventory()),FoundingFieldSite.nativeWheatHarvest(farm),
++          c.getJob() instanceof JobFarmer f && f.getWorkerAI()!=null && "IDLE".equals(String.valueOf(f.getWorkerAI().getState()))
++              && !c.isWorking() && f.canAIBeInterrupted(),PickupStock.current(colony,level,actor),FoundingFood.reserveContext(colony,level,hall),
++          inReach(level,actor,farm.getID()),testGrain(desk.getInventory()),EmergencySupplies.count(hall,s->s.is(Items.BREAD)),
++          extra,stacks,v.complete(),v.request(),v.minimum(),v.reserved(),v.transit());
++   }
++
+    static boolean finishFarmVisit(ServerLevel level,AbstractEntityCitizen actor,BuildingFarmer farm,IBuilding hall,boolean arriving){
+       var c=actor.getCitizenData();
++      traceVisit(level,actor,farm,hall,arriving);
+       if(idleVisits++<48 && level.getBlockEntity(farm.getID()) instanceof TileEntityRack trace)
+@@ -4510,4 +4538,10 @@
+          throw new IllegalStateException("Farm rack visit did not conserve its payment");
++      if(arriving && (c.getSaturation()<=2.5 || c.getSaturation()>=6 || !inReach(level,actor,farm.getID())
++          || !rackDaylight(level) || paid>0 && (farmLoads.get(actor).started()!=level.getGameTime()
++              || !ItemStack.matches(farmLoads.get(actor).item(),wheat.copyWithCount(paid)))))
++         throw new IllegalStateException("Invalid on-arrival payment");
++      if(arriving)ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} visitSettled paid={} remaining={}",
++          level.getGameTime(),paid,stock-paid);
+       ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} visitDebit before={} paid={} held={} hour={} sat={}",
+           level.getGameTime(),stock,paid,increase,Math.floorMod(level.getDayTime(),24000L));
