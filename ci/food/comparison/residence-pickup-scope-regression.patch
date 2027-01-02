@@ -1,0 +1,23 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java b/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java
+@@ -470,5 +470,20 @@
+       for(var cure:base.cures()){
+          var item=cure.getItemStack().copyWithCount(1);
++         var local=active.stream().filter(r->!settled(r) && workStorage(base,r.getRequester().getLocation())).toList();
++         long general=local.stream().filter(r->r.getRequest() instanceof Pickup).count();
++         long empty=local.stream().filter(r->r.getRequest() instanceof Pickup && !r.hasParent() && !r.hasChildren()
++             && r.getDeliveries().isEmpty() && !workStorage(resident,r.getRequester().getLocation())).count();
++         long matching=local.stream().filter(r->r.getRequest() instanceof IDeliverable d && d.matches(item)).count();
++         long routes=active.stream().filter(r->!settled(r) && r.getRequest() instanceof Delivery d
++             && ItemStack.isSameItemSameComponents(d.getStack(),item)
++             && (workStorage(base,d.getStart()) || workStorage(base,d.getTarget()))).count();
++         boolean hold=blocksHomeCourse(base,resident,farmStock,item,active);
++         if(!has(base,cure) && selected!=null && selected.hut()==home && (hold || competing(resident,item,active)
++             || freeStock(resident,personal,item,active)<1 || competing(base,item,active) && empty==0))
++            throw new IllegalStateException("Home treatment overrode a medicine commitment");
++         ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} careScope item={} pickup={} isolated={} matching={} routes={} hold={}",
++            level.getGameTime(),item.getItem(),general,empty,matching,routes,hold);
+          ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} careBill type={} held={} farmFree={} workClaim={} ownOrder={} homeFree={} homeClaim={} minimum={} racks={}",
+             level.getGameTime(),item.getItem(),has(base,cure),freeStock(base,farmStock,item,active),competing(base,item,active),
+             active.stream().anyMatch(req->!settled(req) && owned(base,req,item)),

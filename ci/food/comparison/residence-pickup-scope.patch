@@ -1,0 +1,38 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java b/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java
+@@ -519,7 +519,7 @@
+          if(has(work,cure))continue;
+          var item=cure.getItemStack().copyWithCount(1);
+-         if(freeStock(work,farmStock,item,active)!=0 || competing(work,item,active)
++         if(freeStock(work,farmStock,item,active)!=0 || blocksHomeCourse(work,resident,farmStock,item,active)
+                || active.stream().anyMatch(req->!settled(req) && owned(work,req,item))
+                || competing(resident,item,active) || freeStock(resident,personal,item,active)<1
+                || home.getModules(com.minecolonies.core.colony.buildings.modules.MinimumStockModule.class)
+@@ -528,6 +528,27 @@
+       return missing?resident:work;
+    }
+ 
++   // A general pickup at a Farm does not cover an independent residence
++   // rack. Narrow only this cross-building check. Keep the complete request
++   // set for all source debits, deliveries and the patient's own care orders.
++   private static boolean blocksHomeCourse(Context work,Context resident,List<TileEntityRack> farmStock,
++                                           ItemStack item,List<IRequest<?>> active){
++      if(!competing(work,item,active))return false;
++      if(work.hut()==resident.hut() || work.hut().getContainers().contains(resident.hut().getID())
++          || farmStock.stream().anyMatch(r->r.getBlockPos().equals(resident.hut().getID())
++              || exactCount(r.getInventory(),item)>0))return true;
++      var reserved=work.hut().reservedStacksExcluding(null);
++      if(reserved==null || reserved.size()>4096 || reserved.entrySet().stream().anyMatch(e->
++          e.getKey()==null || e.getValue()==null || e.getValue()<0
++          || e.getValue()>0 && ItemStack.isSameItemSameComponents(e.getKey().getItemStack(),item)))return true;
++      var relevant=active.stream().filter(req->!(req.getRequest() instanceof Pickup)
++          || settled(req) || req.hasParent() || req.hasChildren() || !req.getDeliveries().isEmpty()
++          || !workStorage(work,req.getRequester().getLocation()) || workStorage(resident,req.getRequester().getLocation())
++          || req.getRequest() instanceof IDeliverable demand && demand.matches(item)).toList();
++      return relevant.size()==active.size() || competing(work,item,relevant);
++   }
++
+    private static EarlyCitizenCare.Context context(EntityCitizen patient, boolean mutation) {
+       if (patient.level() instanceof ServerLevel level
+          && level.getServer().isSameThread()
