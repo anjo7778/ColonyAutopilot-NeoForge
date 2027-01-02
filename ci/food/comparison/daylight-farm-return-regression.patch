@@ -1,0 +1,43 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+@@ -4347,4 +4347,12 @@
+    }
+ 
++   private static int duskHolds;
+    private static boolean rackDaylight(ServerLevel level){
++      if(!timeForRackWalk(10999,true) || timeForRackWalk(11000,true) || timeForRackWalk(12400,true)
++           || timeForRackWalk(23999,true) || !timeForRackWalk(24000,true)
++           || !timeForRackWalk(12400,false) || timeForRackWalk(-1,true))
++         throw new IllegalStateException("Rack walk daylight boundary changed");
+       return timeForRackWalk(level.getDayTime(),level.getGameRules().getBoolean(net.minecraft.world.level.GameRules.RULE_DAYLIGHT)
+           && !level.dimensionType().hasFixedTime());
+@@ -4379,6 +4387,14 @@
+           || !rackWalks.remove(load))return false;
++      int held=testGrain(bag),stored=testGrain(rack.getInventory());
+       FoundingFood.approachFoundingTask(level,actor,hall.getID());
++      if(testGrain(bag)!=held || testGrain(rack.getInventory())!=stored || rackWalks.contains(load)
++          || farmLoads.get(actor)!=load || !ItemStack.matches(load.item(),FoundingTimber.cargo(actor))
++          || age<240 || age>11000 || !rackDaylight(level) || FoundingFood.nativeResting(actor))
++         throw new IllegalStateException("Interrupted Farm return changed its receipt or grain");
++      ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} rackRetry age={} units={} moving={}",level.getGameTime(),
++          age,load.item().getCount(),FoundingFood.ownsMovement(actor));
+       return true;
+    }
+@@ -4790,5 +4806,10 @@
+                            boolean farmGrain=grain && supplier instanceof BuildingFarmer && helper.getCitizenData().getJob() instanceof JobFarmer;
+-                           if(farmGrain && !rackDaylight(level) && (hall==null || !inReach(level,helper,hall.getID())))return null;
++                           if(farmGrain && !rackDaylight(level) && (hall==null || !inReach(level,helper,hall.getID()))){
++                              if(duskHolds++<32)ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} rackDusk time={} offered={} physical={} held={}",
++                                  level.getGameTime(),Math.floorMod(level.getDayTime(),24000L),stack.getCount(),testGrain(inv),testGrain(bag));
++                              return null;
++                           }
+                            if (!FoundingFood.approachSupplyRack(level, helper, rack.getBlockPos())) {
+                               return "walking to collect " + sample.getHoverName().getString() + " from " + supplier.getBuildingDisplayName();
+@@ -4811,4 +4832,7 @@
+                               || !ItemStack.matches(stack,inv.extractItem(slot,stack.getCount(),true))))return null;
++                           if(farmGrain && !rackDaylight(level) && !inReach(level,helper,hall.getID()))
++                              throw new IllegalStateException("Withdrew stranded overnight wheat");
+                            int rackBefore=farmGrain?testGrain(inv):0,bagBefore=farmGrain?testGrain(bag):0;
+                            ItemStack actual = inv.extractItem(slot, stack.getCount(), false);
+                            if (!actual.isEmpty()) {

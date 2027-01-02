@@ -1,0 +1,79 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -164,5 +164,7 @@
+             if(citizen.getWorkBuilding() instanceof BuildingFarmer && FoundingTimber.carrying(actor)
+                 && HutRecipeProcurement.receiveFarmWheat(level,actor,null))return;
++            if(citizen.getWorkBuilding() instanceof BuildingFarmer && FoundingTimber.carrying(actor)
++                && HutRecipeProcurement.resumeRackWheat(level,actor))return;
+             var inventory = citizen.getInventory();
+             for (int slot = 0; slot < inventory.getSlots(); slot++) {
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+@@ -4340,4 +4340,46 @@
+       return inReach(level,actor,hall.getID()) && validFarmReturn(level,actor,load,hall,farm,rack);
+    }
+ 
++   // Wait at the source instead of withdrawing a late load. The original
++   // receipt is valid for 12000 game ticks and cannot outlive a full night.
++   static boolean timeForRackWalk(long day,boolean cycles){
++      return !cycles || Math.floorMod(day,24000L)<11000L;
++   }
++
++   private static boolean rackDaylight(ServerLevel level){
++      return timeForRackWalk(level.getDayTime(),level.getGameRules().getBoolean(net.minecraft.world.level.GameRules.RULE_DAYLIGHT)
++          && !level.dimensionType().hasFixedTime());
++   }
++
++   // One retry for a lost pickup walk. Never take ownership of persisted
++   // cargo, extend its original deadline or cancel an active goal.
++   private static final java.util.Set<FarmLoad> rackWalks=java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
++   static boolean resumeRackWheat(ServerLevel level,AbstractEntityCitizen actor){
++      if(!level.getServer().isSameThread() || !rackDaylight(level))return false;
++      var load=farmLoads.get(actor);
++      if(load==null || !rackWalks.contains(load))return false;
++      long age=level.getGameTime()-load.started();
++      var hall=load.hall().get();
++      var farm=load.farm().get();
++      if(age<240 || age>11000 || hall==null || farm==null || !level.isLoaded(hall.getID())
++          || !(level.getBlockEntity(hall.getID()) instanceof TileEntityRack rack)
++          || inReach(level,actor,hall.getID()) || !actor.getNavigation().isDone()
++          || !validFarmReturn(level,actor,load,hall,farm,rack) || !FoundingTimber.carrying(actor)
++          || FoundingFood.ownsMovement(actor) || FoundingFood.hasSupplyErrand(actor,level.getGameTime())
++          || !(actor instanceof com.minecolonies.core.entity.citizen.EntityCitizen citizen)
++          || citizen.getCitizenAI()==null || actor.getCitizenData().isWorking()
++          || !actor.getCitizenData().getJob().canAIBeInterrupted())return false;
++      var state=String.valueOf(citizen.getCitizenAI().getState());
++      if(!"IDLE".equals(state) && !"WANDER".equals(state) && !"CHECK_FOR_FOOD".equals(state)
++          && !"SEARCH_RESTAURANT".equals(state))return false;
++      var bag=actor.getCitizenData().getInventory();
++      if(bag.getSlots()>128 || rack.getInventory().getSlots()>128
++          || IntStream.range(0,bag.getSlots()).anyMatch(i->FoodUtils.EDIBLE.test(bag.getStackInSlot(i)))
++          || !ItemHandlerHelper.insertItemStacked(rack.getInventory(),load.item().copy(),true).isEmpty()
++          || !rackWalks.remove(load))return false;
++      FoundingFood.approachFoundingTask(level,actor,hall.getID());
++      return true;
++   }
++
+    private static void leaveFarmRack(ServerLevel level,AbstractEntityCitizen actor,IBuilding farm,
+                                       TileEntityRack source,IBuilding hall,ItemStack paid){
+       if(hall==null || !paid.is(Items.WHEAT) || !SupplyAcquisitions.plain(paid)
+@@ -4357,4 +4399,5 @@
+       // Replace only the completed pickup walk. The Hall receipt independently
+       // checks live access, exact units, commitments, capacity and reach.
++      rackWalks.add(load);
+       if(FoundingFood.approachFoundingTask(level,actor,hall.getID()))
+          receiveFarmWheat(level,actor,hall.getID());
+@@ -4744,9 +4787,11 @@
+                         ItemStack stack = inv.extractItem(slot, Math.min(surplus, Math.min(16, count)), true);
+                         if (ItemHandlerHelper.insertItemStacked(bag, stack, true).isEmpty()) {
++                           boolean farmGrain=grain && supplier instanceof BuildingFarmer && helper.getCitizenData().getJob() instanceof JobFarmer;
++                           if(farmGrain && !rackDaylight(level) && (hall==null || !inReach(level,helper,hall.getID())))return null;
+                            if (!FoundingFood.approachSupplyRack(level, helper, rack.getBlockPos())) {
+                               return "walking to collect " + sample.getHoverName().getString() + " from " + supplier.getBuildingDisplayName();
+                            }
+ 
+-                           boolean farmGrain=grain && supplier instanceof BuildingFarmer && helper.getCitizenData().getJob() instanceof JobFarmer;
+                            var committed=farmGrain?supplier.reservedStacksExcluding(null):null;
+                            if(farmGrain && (committed==null || committed.size()>512 || !PickupStock.current(colony,level,helper)
