@@ -92,6 +92,9 @@ on:
       first_ripe_serving:
         type: boolean
         default: false
+      bake_on_plot_return:
+        type: boolean
+        default: false
       first_field_second_bake:
         type: boolean
         default: false
@@ -230,6 +233,7 @@ jobs:
       PAID_KIT_DEPARTURE: ${{ inputs.paid_kit_departure }}
       FARMER_RESIDENCE_CARE: ${{ inputs.farmer_residence_care }}
       RESIDENCE_GATE_OBSERVER: ${{ inputs.residence_gate_observer }}
+      BAKE_ON_PLOT_RETURN: ${{ inputs.bake_on_plot_return }}
       FIRST_FIELD_SECOND_BAKE: ${{ inputs.first_field_second_bake }}
       PASSING_SHORT_BATCH: ${{ inputs.passing_short_batch }}
       PASSING_GAP_REASONS: ${{ inputs.passing_gap_reasons }}
@@ -359,6 +363,9 @@ jobs:
           fi
           if [ "$RESIDENCE_GATE_OBSERVER" = true ]; then
             test "$FARMER_RESIDENCE_CARE" = true
+          fi
+          if [ "$BAKE_ON_PLOT_RETURN" = true ]; then
+            test "$FIRST_FIELD_SECOND_BAKE" = true
           fi
           if [ "$FIRST_FIELD_SECOND_BAKE" = true ]; then
             test "$PASSING_SHORT_BATCH" = true
@@ -851,6 +858,10 @@ jobs:
                                                                                                                                                     if [ "$FIRST_FIELD_SECOND_BAKE" = true ]; then
                                                                                                                                                       git apply --recount ci/food/comparison/first-field-second-bake.patch
                                                                                                                                                       git apply --recount ci/food/comparison/first-field-second-bake-regression.patch
+                                                                                                                                                      if [ "$BAKE_ON_PLOT_RETURN" = true ]; then
+                                                                                                                                                        git apply --recount ci/food/comparison/bake-on-plot-return.patch
+                                                                                                                                                        git apply --recount ci/food/comparison/bake-on-plot-return-regression.patch
+                                                                                                                                                      fi
                                                                                                                                                     fi
                                                                                                                                                   fi
                                                                                                                                                 fi

@@ -1,0 +1,26 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -1129,4 +1129,23 @@
+             || HutPlacement.owner(colony,level).isSpectator())return;
+-        HutRecipeProcurement.bakeFieldServing(level,hall,rack,actor);
++        var c=actor.getCitizenData();
++        var job=c.getJob();
++        var work=c.getWorkBuilding();
++        double food=c.getSaturation();
++        var sample=new ItemStack(Items.WHEAT);
++        int raw=wheatIn(rack,sample);
++        int seed=count(actor,Items.WHEAT_SEEDS);
++        if(moved<=0 || raw<3 || cutRole(c)>1 || count(actor,Items.WHEAT)!=0 || !rowWorker(actor,colony,level)
++            || !HutRecipeProcurement.inReach(level,actor,hall.getID()) || FoundingTimber.carrying(actor))
++            throw new IllegalStateException("Invalid fallback grain return");
++        boolean baked=HutRecipeProcurement.bakeFieldServing(level,hall,rack,actor);
++        if(raw-wheatIn(rack,sample)!=(baked?3:0) || EmergencySupplies.count(hall,s->s.is(Items.BREAD))!=(baked?1:0)
++            || count(actor,Items.WHEAT)!=0 || count(actor,Items.WHEAT_SEEDS)!=seed
++            || c.getJob()!=job || c.getWorkBuilding()!=work || c.getSaturation()!=food)
++            throw new IllegalStateException("Fallback recipe changed custody or failed payment");
++        ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} plotOven role={} returned={} before={} paid={} shared={}",
++            level.getGameTime(),cutRole(c),moved,raw,baked?3:0,baked?1:0);
+     }
+ 
+     private static int freshTillUses,freshTillPaid;

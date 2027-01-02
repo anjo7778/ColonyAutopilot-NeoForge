@@ -1,0 +1,42 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -371,5 +371,6 @@
+                         actor.getPersistentData().remove("colonyautopilot:founding_grain_route");
+                         FoundingFood.grainTransactionMeal(colony,level,hall,actor);
++                        bakePlotReturn(colony,level,hall,rack,actor,moved);
+                      }
+ 
+                      return "stored paid founding wheat for bread";
+@@ -805,5 +806,6 @@
+                         actor.getPersistentData().remove("colonyautopilot:founding_grain_route");
++                        bakePlotReturn(colony,level,hall,rack,actor,offered-rest.getCount());
+                      }
+ 
+                      return "stored harvested wheat for bread";
+@@ -1100,3 +1102,28 @@
+     private static final String ROW_TIME="colonyautopilot:last_grain_edge";
++
++    // Depositing from a fallback plot previously stopped with raw wheat
++    // even when both the Hall and its table were in physical reach.
++    // Finish at most one shared recipe, never start a walk or take a loaf.
++    private static void bakePlotReturn(IColony colony,ServerLevel level,IBuilding hall,TileEntityRack rack,
++                                       AbstractEntityCitizen actor,int moved){
++        if(moved<=0 || !level.getServer().isSameThread() || !TickBudget.optional()
++            || !AutopilotConfig.masterOn() || !GovernorSettings.enabled(colony) || !AutopilotConfig.productionPlanning(colony)
++            || !HutRecipeProcurement.withoutWarehouse(colony) || !FoundingFood.reserveContext(colony,level,hall)
++            || !level.isLoaded(hall.getID()) || hall!=colony.getServerBuildingManager().getTownHall()
++            || level.getBlockEntity(hall.getID())!=rack || rack.getInventory().getSlots()>128
++            || !PickupStock.current(colony,level,actor) || !RecoveryWindow.awake(actor.getCitizenData(),level)
++            || actor.isUsingItem() || !rowWorker(actor,colony,level) || !harvestReturnAllowed(colony,level,hall,actor)
++            || !WorkstationWalk.activeDryFooting(level,actor) || !HutRecipeProcurement.inReach(level,actor,hall.getID())
++            || !PickupStock.accessible(colony,level,hall,hall.getID()) || !colony.getWorkManager().getWorkOrders().isEmpty()
++            || !rack.getPersistentData().contains("colonyautopilot:founding_table")
++            || EmergencySupplies.count(hall,s->s.is(Items.BREAD))!=0 || EmergencySupplies.count(hall,s->s.is(Items.WHEAT))<3
++            || actor.getPersistentData().contains(GRAIN_ROUTE) || actor.getPersistentData().contains(HARVEST)
++            || count(actor,Items.WHEAT)!=0 || HutPlacement.owner(colony,level).isCreative()
++            || HutPlacement.owner(colony,level).isSpectator())return;
++        HutRecipeProcurement.bakeFieldServing(level,hall,rack,actor);
++    }
++
+     private static int freshTillUses,freshTillPaid;
