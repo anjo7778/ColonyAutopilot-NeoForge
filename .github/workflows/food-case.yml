@@ -20,6 +20,9 @@ on:
       paid_bill_walk:
         type: boolean
         default: false
+      active_dining:
+        type: boolean
+        default: false
       population:
         type: string
         required: true
@@ -37,6 +40,7 @@ jobs:
       DINING_REPLANT: ${{ inputs.dining_replant }}
       BUILDER_RETURN: ${{ inputs.builder_return }}
       PAID_BILL_WALK: ${{ inputs.paid_bill_walk }}
+      ACTIVE_DINING: ${{ inputs.active_dining }}
       COMPARISON: ${{ inputs.comparison }}
       FOUNDING_CARGO_AUDIT: ${{ inputs.founding_cargo_audit }}
       SAME_VISIT_REMEDIES: ${{ inputs.same_visit_remedies }}
@@ -95,6 +99,9 @@ jobs:
           fi
           if [ "$PAID_BILL_WALK" = true ]; then
             test "$BUILDER_RETURN" = true
+          fi
+          if [ "$ACTIVE_DINING" = true ]; then
+            test "$PAID_BILL_WALK" = true
           fi
           case "$COMPARISON" in
             base) ;;
@@ -185,6 +192,10 @@ jobs:
                       if [ "$PAID_BILL_WALK" = true ]; then
                         git apply --recount ci/food/comparison/paid-bill-walk.patch
                         git apply --recount ci/food/comparison/paid-bill-walk-regression.patch
+                      if [ "$ACTIVE_DINING" = true ]; then
+                        git apply --recount ci/food/comparison/active-food-search.patch
+                        git apply --recount ci/food/comparison/active-food-search-regression.patch
+                      fi
                       fi
                     fi
                   fi

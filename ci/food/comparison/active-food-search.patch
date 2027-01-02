@@ -1,0 +1,29 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -305,11 +305,11 @@
+         var state=job.getWorkerAI().getState();
+         if(dining){
+-            // The job state freezes while native SEARCH_RESTAURANT owns the
+-            // worker. Allow a personal meal only, never a new economic task.
+-            if(!"GATHERING_REQUIRED_MATERIALS".equals(String.valueOf(state)) || c.getSaturation()>=6
++            // The worker AI can remain at any suspended construction step.
++            // Require the live citizen AI to be looking for a meal instead.
++            if(c.getSaturation()>=6
+                 || !(c.getEntity().orElse(null) instanceof com.minecolonies.core.entity.citizen.EntityCitizen citizen)
+-                || !"SEARCH_RESTAURANT".equals(String.valueOf(citizen.getCitizenAI().getState()))
++                || !lookingForMeal(String.valueOf(citizen.getCitizenAI().getState()))
+                 || !HutRecipeProcurement.withoutWarehouse(c.getColony())
+                 || !PickupStock.current(c.getColony(),level,citizen) || FoundingTimber.dryCargoReturnPending(citizen)
+                 || !RecoveryWindow.awake(c,level)
+@@ -360,6 +360,10 @@
+             && FoodCommissioning.configuredFields(level,farm).stream().anyMatch(field->at.equals(field.getPosition()));
+     }
+ 
++    static boolean lookingForMeal(String state){
++        return "SEARCH_RESTAURANT".equals(state) || "CHECK_FOR_FOOD".equals(state);
++    }
++
+     static boolean canCollectRation(ICitizenData c) {
+         if(c.getJob()==null || c.getInventory().getSlots()>128)return false;
+         boolean research=c.getJob() instanceof com.minecolonies.core.colony.jobs.JobResearch

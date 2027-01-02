@@ -1,0 +1,15 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -520,6 +520,11 @@
+             var person=actor.getCitizenData();
+             boolean seeking=farmBuilder(person,true) || !patient && waitingFarmBuilder(person);
++            if(seeking && !waitingFarmBuilder(person)){
++                var active=((com.minecolonies.core.entity.citizen.EntityCitizen)actor).getCitizenAI().getState();
++                if(!"SEARCH_RESTAURANT".equals(String.valueOf(active)) && !"CHECK_FOR_FOOD".equals(String.valueOf(active)))
++                    throw new IllegalStateException("Builder no longer seeking food at purchase");
++                ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} searchDining native={} held={}",level.getGameTime(),active,((JobBuilder)person.getJob()).getWorkerAI().getState());
++            }
+             var inv=person.getInventory();
+             var saved=seeking?IntStream.range(0,inv.getSlots()).mapToObj(s->inv.getStackInSlot(s).copy()).toList():java.util.List.<ItemStack>of();
+             var order=seeking?((BuildingBuilder)person.getWorkBuilding()).getWorkOrder():null;
