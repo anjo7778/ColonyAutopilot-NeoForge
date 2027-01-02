@@ -1,0 +1,41 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -163,5 +163,10 @@
+                 || actor.getTarget() != null || nativeResting(actor) || actor.isUsingItem()) continue;
+-            if(eatingNow(actor))continue;
++            if(eatingNow(actor)){
++                if(level.getGameTime()<1400 && citizen.getJob() instanceof com.minecolonies.core.colony.jobs.AbstractJobGuard)
++                    ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} nativeBite food={} path=carried",level.getGameTime(),citizen.getSaturation());
++                continue;
++            }
+             if(citizen.getWorkBuilding() instanceof BuildingFarmer && FoundingTimber.carrying(actor)
+                 && HutRecipeProcurement.receiveFarmWheat(level,actor,null))return;
+@@ -172,4 +177,5 @@
+                         level.getGameTime(),citizen.getJob() instanceof com.minecolonies.core.colony.jobs.AbstractJobGuard,stack.getCount());
++                    if(eatingNow(actor))throw new IllegalStateException("Duplicate meal debit during native bite");
+                     ItemStackUtils.consumeFood(stack, actor, null);
+                     return;
+@@ -983,5 +989,6 @@
+                    level.getGameTime(),actor.getCitizenData().getJob() instanceof com.minecolonies.core.colony.jobs.AbstractJobGuard,stack.getCount());
++               if(eatingNow(actor))throw new IllegalStateException("Duplicate review debit during native bite");
+                double before = actor.getCitizenData().getSaturation();
+                ItemStackUtils.consumeFood(stack, actor, null);
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -759,5 +759,16 @@
+             if (empty != null && grain < 9 && (actor.getCitizenData().getSaturation() >= 10.0 || refill) && HutRecipeProcurement.inReach(level, actor, empty)) {
++               int originalSeeds=refill?count(actor,Items.WHEAT_SEEDS):0;
+                String planted = use(level, actor, owner, empty, seed, "planted wheat at the founding plot");
++               if(refill){
++                  int units=originalSeeds-count(actor,Items.WHEAT_SEEDS);
++                  if(units!=(level.getBlockState(empty.above()).is(Blocks.WHEAT)?1:0)
++                      || originalSeeds<2 || count(actor,Items.WHEAT)!=0 || actor.getCitizenData().getJob()!=null
++                      || actor.getCitizenData().getWorkBuilding()!=null || assigned(nativeAreas,empty)
++                      || reachableCut || !checkCuts || HutRecipeProcurement.inReach(level,actor,ripe))
++                     throw new IllegalStateException("Invalid in-reach shortage replant");
++                  ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} refillSeed vacant={} recorded={} spent={}",level.getGameTime(),vacant,plots.size(),units);
++               }
+                if (level.getBlockState(empty.above()).is(Blocks.WHEAT)) {
+                   refilled++;

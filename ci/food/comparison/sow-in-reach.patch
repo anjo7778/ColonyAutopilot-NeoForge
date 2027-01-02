@@ -1,0 +1,49 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -714,5 +714,6 @@
+             BlockPos ripe = null;
+             BlockPos empty = null;
++            int vacant=0;
++            boolean reachableCut=false;
++            boolean checkCuts=seed>=0 && grain==0 && plots.size()<=96 && actor.getCitizenData().getJob()==null
++                && actor.getCitizenData().getWorkBuilding()==null && actor.getCitizenData().getSaturation()>2.5
++                && actor.getCitizenData().getSaturation()<10 && count(actor,Items.WHEAT)==0;
+             double ripeCost = Double.MAX_VALUE;
+             double emptyCost = Double.MAX_VALUE;
+@@ -735,5 +736,6 @@
+                   BlockState plant = level.getBlockState(soil.above());
++                  if(plant.isAir())vacant++;
++                  else if(checkCuts && !reachableCut && plant.is(Blocks.WHEAT)
++                      && ((CropBlock)plant.getBlock()).isMaxAge(plant)
++                      && HutRecipeProcurement.inReach(level,actor,soil.above()))reachableCut=true;
+                   double cost = actor.distanceToSqr(Vec3.atCenterOf(soil));
+                   if (plant.is(Blocks.WHEAT) && ((CropBlock)plant.getBlock()).isMaxAge(plant) && cost < ripeCost) {
+@@ -746,6 +748,27 @@
+             }
+ 
+-            if (empty != null && grain < 9 && actor.getCitizenData().getSaturation() >= 10.0 && HutRecipeProcurement.inReach(level, actor, empty)) {
++            // A distant ripe plot otherwise outranks every vacancy for as
++            // long as anyone is hungry. Refill one already accessible cell
++            // before walking away. Never defer a cut in reach or a return.
++            boolean refill=false;
++            if(checkCuts && !reachableCut && empty!=null && ripe!=null
++                && vacant>=Math.max(4,Math.ceilDiv(plots.size(),4))
++                && actor.getCitizenData().getSaturation()>2.5 && actor.getCitizenData().getSaturation()<10
++                && !HutRecipeProcurement.inReach(level,actor,ripe)
++                && !actor.getPersistentData().contains(HARVEST) && !actor.getPersistentData().contains(GRAIN_ROUTE)
++                && !FoundingFood.hasSupplyErrand(actor,level.getGameTime())
++                && harvestReturnAllowed(colony,level,hall,actor) && localVacancy(colony,level,hall,rack,actor,empty,seed)
++                && SupplyAcquisitions.plain(bag.getStackInSlot(seed))){
++               var data=actor.getPersistentData();
++               String key="colonyautopilot:last_vacancy_seed";
++               long since=level.getGameTime()-data.getLong(key);
++               if(!data.contains(key) || since<0 || since>=80){
++                  data.putLong(key,level.getGameTime());
++                  refill=true;
++               }
++            }
++            if (empty != null && grain < 9 && (actor.getCitizenData().getSaturation() >= 10.0 || refill) && HutRecipeProcurement.inReach(level, actor, empty)) {
+                String planted = use(level, actor, owner, empty, seed, "planted wheat at the founding plot");
+                if (level.getBlockState(empty.above()).is(Blocks.WHEAT)) {
+                   refilled++;

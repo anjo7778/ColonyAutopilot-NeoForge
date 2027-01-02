@@ -92,6 +92,9 @@ on:
       first_ripe_serving:
         type: boolean
         default: false
+      single_diner_and_sow:
+        type: boolean
+        default: false
       production_balance_observer:
         type: boolean
         default: false
@@ -131,6 +134,7 @@ jobs:
       PAID_KIT_DEPARTURE: ${{ inputs.paid_kit_departure }}
       FARMER_RESIDENCE_CARE: ${{ inputs.farmer_residence_care }}
       RESIDENCE_GATE_OBSERVER: ${{ inputs.residence_gate_observer }}
+      SINGLE_DINER_AND_SOW: ${{ inputs.single_diner_and_sow }}
       PRODUCTION_BALANCE_OBSERVER: ${{ inputs.production_balance_observer }}
       PAID_FARMER_SEARCH: ${{ inputs.paid_farmer_search }}
       WORN_HOE_RETURN: ${{ inputs.worn_hoe_return }}
@@ -227,6 +231,9 @@ jobs:
           fi
           if [ "$RESIDENCE_GATE_OBSERVER" = true ]; then
             test "$FARMER_RESIDENCE_CARE" = true
+          fi
+          if [ "$SINGLE_DINER_AND_SOW" = true ]; then
+            test "$PRODUCTION_BALANCE_OBSERVER" = true
           fi
           if [ "$PRODUCTION_BALANCE_OBSERVER" = true ]; then
             test "$PAID_FARMER_SEARCH" = true
@@ -488,6 +495,11 @@ jobs:
                                                                                   git apply --recount ci/food/comparison/paid-farmer-search-regression.patch
                                                                                   if [ "$PRODUCTION_BALANCE_OBSERVER" = true ]; then
                                                                                     git apply --recount ci/food/comparison/production-balance-observer.patch
+                                                                                    if [ "$SINGLE_DINER_AND_SOW" = true ]; then
+                                                                                      git apply --recount ci/food/comparison/single-diner.patch
+                                                                                      git apply --recount ci/food/comparison/sow-in-reach.patch
+                                                                                      git apply --recount ci/food/comparison/single-diner-and-sow-regression.patch
+                                                                                    fi
                                                                                   fi
                                                                                 fi
                                                                               fi

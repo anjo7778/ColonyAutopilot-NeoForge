@@ -1,0 +1,26 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -149,4 +149,10 @@
+     }
+ 
++    // The native eat animation already owns this bag and will debit it.
++    private static boolean eatingNow(AbstractEntityCitizen actor){
++        return actor instanceof com.minecolonies.core.entity.citizen.EntityCitizen citizen
++            && citizen.getCitizenAI()!=null && citizen.getCitizenAI().getState() instanceof com.minecolonies.core.entity.ai.minimal.EntityAIEatTask.EatingState state
++            && "EAT".equals(String.valueOf(state));
++    }
++
+     // One native meal per automatic review. Never move stock between citizens.
+     static void carriedMeal(IColony colony, ServerLevel level, java.util.List<ICitizenData> residents) {
+         if (!GovernorSettings.enabled(colony) || GovernorSettings.mode(colony) != GovernorSettings.Mode.AUTO
+@@ -161,4 +168,5 @@
+                 || actor.getTarget() != null || nativeResting(actor) || actor.isUsingItem()) continue;
++            if(eatingNow(actor))continue;
+             if(citizen.getWorkBuilding() instanceof BuildingFarmer && FoundingTimber.carrying(actor)
+                 && HutRecipeProcurement.receiveFarmWheat(level,actor,null))return;
+@@ -927,5 +935,6 @@
+       actor.getPersistentData().putLong("colonyautopilot:last_forage_turn", level.getGameTime());
++      if(eatingNow(actor))return null;
+       if (actor.getCitizenData().getSaturation() >= 16.0) {
+          String recovered = HutRecipeProcurement.recoverFoodGrain(colony, level, hall, actor);
