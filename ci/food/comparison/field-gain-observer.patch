@@ -1,0 +1,65 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFieldSite.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFieldSite.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFieldSite.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFieldSite.java
+@@ -83,5 +83,8 @@
+             var site=probe.rectangle(soil);
+-            if(site!=null){search.found=site;return site;}
++            if(site!=null){
++                if(excluded==null && samples++<4)observeGain(level,farm,site,obstacles,roads);
++                search.found=site;return site;
++            }
+         }
+         if(search.cursor>=OFFSETS.size()){search.retry=now+1200;}
+         return null;
+@@ -90,4 +93,55 @@
+     }
+ 
++    // Synthetic-only readout for the first eligible scarecrow footprint.
++    // Compare adjacent anchor options without changing the selected site,
++    // shared search cursor, cache, walking goals or colony inventory.
++    private static int samples;
++    private static void observeGain(ServerLevel level,IBuilding farm,Site first,List<SiteSelector.Footprint> obstacles,Set<Long> roads){
++        var colony=farm.getColony();
++        var hall=colony.getServerBuildingManager().getTownHall();
++        if(hall==null || !level.isLoaded(hall.getID()) || !(level.getBlockEntity(hall.getID())
++            instanceof com.minecolonies.core.tileentities.TileEntityRack desk))return;
++        var saved=desk.getPersistentData().getLongArray("colonyautopilot:founding_wheat_plots");
++        if(saved.length>128)return;
++        var reserved=java.util.Arrays.stream(saved).boxed().collect(java.util.stream.Collectors.toSet());
++        var probe=new Probe(level,colony,obstacles,roads);
++        int original=(1+first.east()+first.west())*(1+first.north()+first.south())-1;
++        int gain=newCells(first,reserved),best=gain,size=original,seeds=0,life=0,candidates=0;
++        if(farm.getAllAssignedCitizen().size()==1){
++            var bag=farm.getAllAssignedCitizen().iterator().next().getInventory();
++            if(bag.getSlots()<=128)for(int i=0;i<bag.getSlots();i++){
++                var stack=bag.getStackInSlot(i);
++                if(stack.is(Items.WHEAT_SEEDS))seeds+=stack.getCount();
++                if(stack.is(Items.WOODEN_HOE))life=Math.max(life,stack.getMaxDamage()-stack.getDamageValue());
++            }
++        }
++        for(var direction:Direction.Plane.HORIZONTAL){
++            var at=first.soil().relative(direction,RADIUS);
++            int dx=at.getX()-farm.getID().getX(),dz=at.getZ()-farm.getID().getZ();
++            if(dx*dx+dz*dz<100 || dx*dx+dz*dz>48*48 || !level.isLoaded(at)
++                || !probe.anchor(at,false) || !probe.hydrated(at))continue;
++            var other=probe.rectangle(at);
++            if(other==null || !probe.valid(other,false))continue;
++            candidates++;
++            int area=(1+other.east()+other.west())*(1+other.north()+other.south())-1;
++            int fresh=newCells(other,reserved);
++            if(area>=original && fresh>best){best=fresh;size=area;}
++        }
++        ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} fieldGain recorded={} chosen={} new={} options={} best={} newBest={} seeds={} life={}",
++            level.getGameTime(),reserved.size(),original,gain,candidates,size,best,seeds,life);
++    }
++
++    private static int newCells(Site site,Set<Long> reserved){
++        int fresh=0;
++        for(int x=-site.west();x<=site.east();x++)for(int z=-site.north();z<=site.south();z++)
++            if((x!=0 || z!=0) && !reserved.contains(site.soil().offset(x,0,z).asLong()))fresh++;
++        return fresh;
++    }
++
+     static boolean valid(ServerLevel level,IColony colony,Site site,List<SiteSelector.Footprint> obstacles,Set<Long> roads,boolean installed){
+         return site!=null && new Probe(level,colony,obstacles,roads).valid(site,installed);
+     }

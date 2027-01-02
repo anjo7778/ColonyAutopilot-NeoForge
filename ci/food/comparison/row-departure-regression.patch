@@ -1,0 +1,31 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -981,5 +981,16 @@
+                    || count(actor,Items.WHEAT)!=0 || ++rowTill>rowChoice)
+                    throw new IllegalStateException("Unexpected row payment");
++               var note=actor.getPersistentData().getCompound(BANK_HINT);
++               long age=level.getGameTime()-note.getLong("edgeStart");
++               if(age>600){
++                  var proof=rowWalks.get(actor);
++                  if(age>1200 || proof==null || proof.hint()!=note || proof.hall().get()!=hall
++                      || !note.contains("edgeDeparted") || note.getLong("edgeDeparted")!=proof.started()
++                      || proof.started()<note.getLong("edgeStart") || proof.started()-note.getLong("edgeStart")>600
++                      || level.getGameTime()<proof.started() || level.getGameTime()-proof.started()>600
++                      || proof.job().get()!=actor.getCitizenData().getJob() || proof.work().get()!=actor.getCitizenData().getWorkBuilding())
++                     throw new IllegalStateException("Expired or reassigned row departure");
++                  ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} rowArrival age={} walking={} role={} debit=1",
++                      level.getGameTime(),age,level.getGameTime()-proof.started(),cutRole(actor.getCitizenData()));
++               }
+             }
+             if(irrigated(level,best))rack.getPersistentData().remove(REJECTED_BANKS);
+             bankTills++;
+@@ -1004,4 +1015,9 @@
+                 new java.lang.ref.WeakReference<IBuilding>(c.getWorkBuilding())));
++            ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} rowDepart age={} role={}",
++                level.getGameTime(),level.getGameTime()-hint.getLong("edgeStart"),cutRole(c));
+          }
++         if(prior!=null && prior.hint()==hint && rowWalks.get(actor)!=prior)
++            throw new IllegalStateException("Repeated row departure extended walk");
+          if (idle) { FoundingFood.markReplant(actor,best); }
+          return "walking along the proved dry route to the founding wheat bank";

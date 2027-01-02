@@ -1,0 +1,65 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -998,5 +998,15 @@
+          if(actor.getPersistentData().getCompound(BANK_HINT).contains("edgeStart"))rowPath[7]++;
+          rememberRoute(actor, hall, best);
+          FoundingFood.walkForGrain(level, actor, new FoundingGrain.Journey(hall.getID(), best, stand, true, FoundingGrain.GrainTask.BANK));
++         var hint=actor.getPersistentData().getCompound(BANK_HINT);
++         var prior=rowWalks.get(actor);
++         if(hint.contains("edgeStart") && !hint.contains("edgeDeparted") && (prior==null || prior.hint()!=hint)
++             && level.getGameTime()>=hint.getLong("edgeStart") && level.getGameTime()-hint.getLong("edgeStart")<=600
++             && activeReturnReady(colony,level,hall,actor,stand) && edgeReady(colony,level,hall,rack,actor)){
++            var c=actor.getCitizenData();
++            // The saved hint can only prevent a second start. It never grants extra time.
++            hint.putLong("edgeDeparted",level.getGameTime());
++            rowWalks.put(actor,new RowWalk(hint,level.getGameTime(),new java.lang.ref.WeakReference<IBuilding>(hall),
++                c.getJob()!=null,new java.lang.ref.WeakReference<Object>(c.getJob()),
++                new java.lang.ref.WeakReference<IBuilding>(c.getWorkBuilding())));
++         }
+          if (idle) { FoundingFood.markReplant(actor,best); }
+          return "walking along the proved dry route to the founding wheat bank";
+@@ -1050,4 +1060,24 @@
+     private static final String ROW_TIME="colonyautopilot:last_grain_edge";
+     private static int freshTillUses,freshTillPaid;
+ 
++    // A return proof and an outbound path need separate planning turns.
++    // Give the first actual walk its own bounded interval. Remember no
++    // permissions or path decisions, and never renew on retry or reload.
++    private record RowWalk(CompoundTag hint,long started,java.lang.ref.WeakReference<IBuilding> hall,
++                           boolean employed,java.lang.ref.WeakReference<Object> job,java.lang.ref.WeakReference<IBuilding> work){}
++    private static final WeakHashMap<AbstractEntityCitizen,RowWalk> rowWalks=new WeakHashMap<>();
++
++    private static boolean rowTime(ServerLevel level,IBuilding hall,AbstractEntityCitizen actor,CompoundTag hint){
++        long now=level.getGameTime(),start=hint.getLong("edgeStart");
++        if(start<0 || now<start)return false;
++        if(now-start<=600)return true;
++        var walk=rowWalks.get(actor);
++        var c=actor.getCitizenData();
++        return now-start<=1200 && walk!=null && walk.hint()==hint && walk.hall().get()==hall
++            && hint.contains("edgeDeparted") && hint.getLong("edgeDeparted")==walk.started()
++            && walk.started()>=start && walk.started()-start<=600 && walk.started()<=now && now-walk.started()<=600
++            && c!=null && walk.employed()==(c.getJob()!=null) && walk.job().get()==c.getJob()
++            && c.getColony()==hall.getColony() && walk.work().get()==c.getWorkBuilding() && RecoveryWindow.awake(c,level)
++            && activeReturnReady(c.getColony(),level,hall,actor,BlockPos.of(hint.getLong("soil")).above());
++    }
++
+     // While still standing on the newly tilled cell, pay for one seed.
+     // No extra movement, and a failed interaction leaves an ordinary vacancy.
+@@ -1164,6 +1194,6 @@
+                 long since=level.getGameTime()-hint.getLong("edgeStart");
+-                if(since<0 || since>600 || !edgeReady(colony,level,hall,rack,actor) || !level.isLoaded(soil.above())
++                if(!rowTime(level,hall,actor,hint) || !edgeReady(colony,level,hall,rack,actor) || !level.isLoaded(soil.above())
+                     || !level.isEmptyBlock(soil.above()) || deferred(level,actor,soil)
+@@ -1240,4 +1270,5 @@
+     private static void clearHint(AbstractEntityCitizen actor){
++        rowWalks.remove(actor);
+         if(actor.getPersistentData().getCompound(BANK_HINT).contains("edgeStart"))rowPath[10]++;
+         actor.getPersistentData().remove(BANK_HINT);bankReturns.remove(actor);
+@@ -2040,5 +2071,4 @@
+             CompoundTag hint = actor.getPersistentData().getCompound("colonyautopilot:founding_bank_hint");
+-            if(hint.contains("edgeStart") && (level.getGameTime()<hint.getLong("edgeStart")
+-                || level.getGameTime()-hint.getLong("edgeStart")>600 || !rowWorker(actor,colony,level)
++            if(hint.contains("edgeStart") && (!rowTime(level,hall,actor,hint) || !rowWorker(actor,colony,level)
+                 || !PickupStock.current(colony,level,actor)
+                 || ProviderMilitary.changeHold(person,MilitaryApi.CitizenOperation.ECONOMIC_WORK,null,soil)!=null))return false;
