@@ -1,0 +1,58 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+@@ -4350,3 +4350,11 @@
+    private static final java.util.Map<AbstractEntityCitizen,FarmLoad> farmLoads=new java.util.WeakHashMap<>();
+-   static void forgetFarmLoad(AbstractEntityCitizen actor){farmLoads.remove(actor);}
++   static void forgetFarmLoad(AbstractEntityCitizen actor){
++      var previous=farmLoads.remove(actor);
++      if(previous!=null && actor.level() instanceof ServerLevel level)
++         ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} loadEnd started={} units={} held={} nearHall={}",
++             level.getGameTime(),previous.started(),previous.item().getCount(),testGrain(actor.getCitizenData().getInventory()),
++             previous.hall().get()!=null && inReach(level,actor,previous.hall().get().getID()));
++   }
++
++   static long loadStart(AbstractEntityCitizen actor){var load=farmLoads.get(actor);return load==null?-1:load.started();}
+ 
+    private static boolean currentFarmLoad(ServerLevel level,AbstractEntityCitizen actor,FarmLoad load,
+@@ -4366,4 +4374,4 @@
+    private static int arrivalProbes;
+-   private static int testGrain(net.neoforged.neoforge.items.IItemHandler inv){
++   static int testGrain(net.neoforged.neoforge.items.IItemHandler inv){
+       int n=0;
+       for(int slot=0;slot<inv.getSlots();slot++)if(inv.getStackInSlot(slot).is(Items.WHEAT))n+=inv.getStackInSlot(slot).getCount();
+@@ -4546,4 +4554,12 @@
+       int stock=testGrain(source.getInventory()),held=testGrain(c.getInventory()),shared=testGrain(desk.getInventory());
+-      if(held!=0 || stock<units || units<3 || !inReach(level,actor,farm.getID()) || !rackDaylight(level)
++      if(units<3){
++         var free=PickupStock.inspect(colony,level,hall,desk,new ItemStack(Items.WHEAT));
++         if(!free.complete() || free.request() || free.minimum() || free.reserved()!=0 || free.transit()!=0
++             || free.sourceUnits()!=shared || shared>=3 || shared+units<3 || units!=stock || source==desk)
++            throw new IllegalStateException("Split loaf counted unavailable stock");
++         ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} splitLoaf walk={} farm={} hall={}",level.getGameTime(),arriving,units,shared);
++      }
++      if(held!=0 || stock<units || units<1 || units+shared<3 || !inReach(level,actor,farm.getID()) || !rackDaylight(level)
+           || !FoundingFood.freeToReturnFromRack(actor,farm.getID()) || FoundingTimber.carrying(actor)
+           || !PickupStock.current(colony,level,actor) || c.isWorking() || c.isChild() || actor.isUsingItem()
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingTimber.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingTimber.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingTimber.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingTimber.java
+@@ -550,5 +550,16 @@
+                         return relief == null ? "Town Hall needs rack space for founding supplies" : relief;
+                      }
+ 
++                     long start=unit.is(net.minecraft.world.item.Items.WHEAT)?HutRecipeProcurement.loadStart(worker):-1;
++                     int oldBag=start<0?0:HutRecipeProcurement.testGrain(inventory);
++                     int oldDesk=start<0?0:HutRecipeProcurement.testGrain(rack.getInventory());
+                      ItemStack paid = inventory.extractItem(slot, fits, false);
+                      ItemStack excess = ItemHandlerHelper.insertItemStacked(rack.getInventory(), paid, false);
++                     if(start>=0){
++                        int removed=oldBag-HutRecipeProcurement.testGrain(inventory);
++                        int deposited=HutRecipeProcurement.testGrain(rack.getInventory())-oldDesk;
++                        if(removed!=deposited+excess.getCount() || removed!=fits)
++                           throw new IllegalStateException("Unbalanced general Farm return");
++                        ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} generalReceipt started={} removed={} stored={} excess={}",
++                            level.getGameTime(),start,removed,deposited,excess.getCount());
++                     }
+                      if (!excess.isEmpty()) {
+                         Block.popResource(level, storage, excess);

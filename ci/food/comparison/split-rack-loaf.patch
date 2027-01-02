@@ -1,0 +1,25 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+@@ -4524,5 +4524,17 @@
+           units=Math.min(12,stack.getCount());
+       }
+-      if(units<3)return false;
++      if(units<1)return false;
++      // Finish an existing visit when the two racks together cover a
++      // loaf. Only count plain, available grain in the actual Hall rack.
++      // No remote debit or promise. Baking rechecks on physical receipt.
++      if(units<3){
++         if(source.getInventory()==desk.getInventory())return false;
++         var available=PickupStock.inspect(colony,level,hall,desk,new ItemStack(Items.WHEAT));
++         if(available.transit()!=0 || available.spendable(2)<3-units)return false;
++         int free=0;
++         for(int i=0;i<desk.getInventory().getSlots();i++){
++            var s=desk.getInventory().getStackInSlot(i);
++            if(s.is(Items.WHEAT) && SupplyAcquisitions.plain(s)
++                && ItemStack.matches(s,desk.getInventory().extractItem(i,s.getCount(),true)))free+=s.getCount();
++         }
++         if(free<3-units || free!=available.sourceUnits())return false;
++      }
+       var wheat=new ItemStack(Items.WHEAT,units);
+       var view=PickupStock.farmOutput(colony,level,farm,source,actor);

@@ -1,0 +1,78 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java b/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java
+@@ -627,4 +627,42 @@
+    private static long nextPostObservation;
+    private static int postObservations;
++   // Synthetic fixture only. Count successive prerequisites during the
++   // illness, independently of the rare native DiseaseState callback.
++   public static void observeDoseWindow(ICitizenData guard,int[] steps){
++      if(!(guard.getEntity().orElse(null) instanceof EntityCitizen patient)
++          || !(patient.level() instanceof ServerLevel level) || !level.getServer().isSameThread()
++          || !guard.getCitizenDiseaseHandler().isSick() || !(guard.getJob() instanceof AbstractJobGuard)
++          || guard.getWorkBuilding()==null || guard.getColony()==null)return;
++      var c=guard.getColony();
++      var pos=guard.getWorkBuilding().getID();
++      if(!level.isLoaded(pos) || !RemoteDefense.quietPost(c,level,patient))return;
++      steps[0]++;
++      if(!HutRecipeProcurement.inReach(level,patient,pos))return;
++      steps[1]++;
++      if(patient.getCitizenAI().getState() instanceof DiseaseState)steps[2]++;
++      if(patient.getCitizenAI().getState() instanceof com.minecolonies.core.entity.ai.minimal.EntityAIEatTask.EatingState)steps[3]++;
++      if(!level.isDay())return;
++      steps[4]++;
++      for(var r:c.getCitizenManager().getCitizens()){
++         if(!(r.getJob() instanceof JobDeliveryman job) || r.getWorkBuilding()==null || r.isChild()
++             || !(r.getEntity().orElse(null) instanceof EntityCitizen courier) || !PickupStock.current(c,level,courier)
++             || r.getCitizenDiseaseHandler().isSick() || !RecoveryWindow.awake(r,level))continue;
++         steps[5]++;
++         if(r.getSaturation()<6)return;
++         steps[6]++;
++         var source=r.getWorkBuilding();
++         if(!level.isLoaded(source.getID()) || !HutRecipeProcurement.inReach(level,courier,source.getID())
++             || !(level.getBlockEntity(source.getID()) instanceof TileEntityRack rack))return;
++         steps[7]++;
++         var parcel=cargo(r);
++         if(r.isWorking() || !courier.getNavigation().isDone() || !job.getTaskQueue().isEmpty()
++             || parcel==null || !parcel.isEmpty() || FoundingFood.ownsMovement(courier) || FoundingTimber.carrying(courier))return;
++         steps[8]++;
++         var item=new ItemStack(net.minecraft.world.item.Items.CARROT);
++         var v=PickupStock.inspect(c,level,source,rack,item);
++         if(!v.complete() || v.request() || v.minimum() || v.reserved()!=0 || v.transit()!=0)return;
++         steps[9]++;
++         if(rack.getInventory().getSlots()>128)return;
++         for(int i=0;i<rack.getInventory().getSlots();i++){
++            var unit=rack.getInventory().getStackInSlot(i);
++            if(ItemStack.isSameItemSameComponents(unit,item) && unit.getCount()>1){steps[10]++;break;}
++         }
++         return;
++      }
++   }
++
+    private static void observePostRoute(EntityCitizen patient,Context care){
+       if(!(patient.level() instanceof ServerLevel level) || level.getGameTime()<nextPostObservation
+diff --git a/ci/food/SyntheticFoodRecoveryGameTest.java b/ci/food/SyntheticFoodRecoveryGameTest.java
+--- a/ci/food/SyntheticFoodRecoveryGameTest.java
++++ b/ci/food/SyntheticFoodRecoveryGameTest.java
+@@ -283,9 +283,11 @@
+         final int[] doseTouches=new int[5];
++        final int[] courierWindows=new int[11];
+         int illFrames,illSamples;
+         void traceGuardDose(){
+             if(child || medicalSites.size()!=5 || elapsed%100!=0)return;
+             var guard=residents.get(3);
+             var patient=guard.getEntity().orElse(null);
+             if(patient!=null && guard.getCitizenDiseaseHandler().isSick()){
+                 illSamples++;
++                com.backwards.colonyautopilot.EarlyCitizenCare.observeDoseWindow(guard,courierWindows);
+                 int[] carrots=new int[5],potatoes=new int[5];
+@@ -310,4 +312,10 @@
+                         count(rack.getInventory(),Items.CARROT));
+             }
++            if(elapsed%24000==0 && illSamples>0){
++                LogUtils.getLogger().info("FOOD_PLAN t={} medicineWindow samples={} quiet,near,medical,eating,day,courier,fed,source,idle,free,spare={}",
++                    elapsed,illSamples,Arrays.toString(courierWindows));
++                Arrays.fill(courierWindows,0);
++            }
+             if(elapsed%24000==0){Arrays.fill(doseTouches,0);illSamples=0;}
+         }
