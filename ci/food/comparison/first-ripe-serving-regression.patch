@@ -1,0 +1,31 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -640,4 +640,7 @@
+         boolean localHoe=afterHarvest && HutRecipeProcurement.localHoeBlocked(c,level);
+-        boolean ripeServing=afterHarvest && followUp && !localHoe;
++        boolean firstRipe=onSiteFarmer && !afterHarvest && followUp && c.getWorkBuilding() instanceof BuildingFarmer readyFarm
++            && level.getBlockEntity(readyFarm.getID()) instanceof TileEntityRack currentStore
++            && currentStore.getPersistentData().getBoolean("colonyautopilot:paid_field_configured");
++        boolean ripeServing=(afterHarvest || firstRipe) && followUp && !localHoe;
+         if(ripeServing && (!ripeFieldMeal(level,c) || !fieldMeal(colony,level,hall,actor)
+             || !lastCollector(level,hall,actor) || before!=1 || offered(level,hall)
+@@ -695,4 +698,5 @@
+                 ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} ripeServing paid=1 before={} fed={} oldStamp={}",level.getGameTime(),food,c.getSaturation(),oldStamp);
++                if(firstRipe)ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} firstRipe paid=1 food={} fed={}",level.getGameTime(),food,c.getSaturation());
+             }
+             if(localHoe)ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} hoeRation followUp={} paid={} before={} fed={} ready={} requestLive={}",
+diff --git a/ci/food/SyntheticFoodRecoveryGameTest.java b/ci/food/SyntheticFoodRecoveryGameTest.java
+--- a/ci/food/SyntheticFoodRecoveryGameTest.java
++++ b/ci/food/SyntheticFoodRecoveryGameTest.java
+@@ -615,4 +615,13 @@
+                     var job=(com.minecolonies.core.colony.jobs.JobFarmer)fifth.getJob();
++                    if(ripe>=3 && fifth.getSaturation()>2.5 && stand instanceof com.minecolonies.core.entity.citizen.EntityCitizen citizen){
++                        LogUtils.getLogger().info("FOOD_PLAN t={} readyFarmer ai={} worker={} food={} ripe={} active={} done={} fallback={} cargo={}",
++                            elapsed,citizen.getCitizenAI().getState(),job.getWorkerAI()==null?"none":job.getWorkerAI().getState(),
++                            fifth.getSaturation(),ripe,fifth.isWorking(),job.getActionsDone(),
++                            method("FoundingFood","sampledFarmerTrip",com.minecolonies.api.entity.citizen.AbstractEntityCitizen.class)
++                                .invoke(null,stand),count(fifth.getInventory(),Items.WHEAT));
++                    }
+                     LogUtils.getLogger().info("FOOD_PLAN t={} nativeField stage={} worker={} distance={} food={} cells={} tilled={} wheat={} ripe={} fallbackOverlap={} farmSeeds={} farmWheat={} obtained={} crops={}",
+                         elapsed,plot.getFieldStage(),job.getWorkerAI()==null?"none":job.getWorkerAI().getState(),

@@ -89,6 +89,9 @@ on:
       field_bench_step:
         type: boolean
         default: false
+      first_ripe_serving:
+        type: boolean
+        default: false
       population:
         type: string
         required: true
@@ -110,6 +113,7 @@ jobs:
       PAID_KIT_DEPARTURE: ${{ inputs.paid_kit_departure }}
       FARMER_RESIDENCE_CARE: ${{ inputs.farmer_residence_care }}
       RESIDENCE_GATE_OBSERVER: ${{ inputs.residence_gate_observer }}
+      FIRST_RIPE_SERVING: ${{ inputs.first_ripe_serving }}
       FIELD_BENCH_STEP: ${{ inputs.field_bench_step }}
       RECEIPT_BAKING: ${{ inputs.receipt_baking }}
       BUILDER_FIRST_BILL: ${{ inputs.builder_first_bill }}
@@ -199,6 +203,9 @@ jobs:
           fi
           if [ "$RESIDENCE_GATE_OBSERVER" = true ]; then
             test "$FARMER_RESIDENCE_CARE" = true
+          fi
+          if [ "$FIRST_RIPE_SERVING" = true ]; then
+            test "$FIELD_BENCH_STEP" = true
           fi
           if [ "$FIELD_BENCH_STEP" = true ]; then
             test "$RECEIPT_BAKING" = true
@@ -419,6 +426,10 @@ jobs:
                                                                     if [ "$FIELD_BENCH_STEP" = true ]; then
                                                                       git apply --recount ci/food/comparison/field-bench-step.patch
                                                                       git apply --recount ci/food/comparison/field-bench-step-regression.patch
+                                                                      if [ "$FIRST_RIPE_SERVING" = true ]; then
+                                                                        git apply --recount ci/food/comparison/first-ripe-serving.patch
+                                                                        git apply --recount ci/food/comparison/first-ripe-serving-regression.patch
+                                                                      fi
                                                                     fi
                                                                   fi
                                                                 fi

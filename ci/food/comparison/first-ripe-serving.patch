@@ -1,0 +1,15 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -523,7 +523,7 @@
+     private static final String FIELD_MEAL="colonyautopilot:last_first_field_meal";
+ 
+-    // A post-harvest follow-up shares the commissioning cooldown. Require
++    // A ripe-field follow-up shares the commissioning cooldown. Require
+     // a real, loaded, paid wheat field, a usable tool and enough standing
+     // mature wheat for a bread recipe. This does not collect any crops.
+     private static boolean ripeFieldMeal(ServerLevel level,ICitizenData c){
+-        if(!(c.getWorkBuilding() instanceof BuildingFarmer farm) || !FoundingFieldSite.nativeWheatHarvest(farm)
++        if(!(c.getWorkBuilding() instanceof BuildingFarmer farm)
+             || !waitingFarmer(c,true) || !farm.getAllAssignedCitizen().contains(c)
+             || !farm.getOpenRequestsOfType(c.getId(),com.google.common.reflect.TypeToken.of(
