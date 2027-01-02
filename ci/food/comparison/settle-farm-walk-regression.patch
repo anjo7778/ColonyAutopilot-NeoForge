@@ -42,4 +42,4 @@ diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcure
 +      if(arriving)ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} visitSettled paid={} remaining={}",
 +          level.getGameTime(),paid,stock-paid);
        ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} visitDebit before={} paid={} held={} hour={} sat={}",
-           level.getGameTime(),stock,paid,increase,Math.floorMod(level.getDayTime(),24000L));
+           level.getGameTime(),stock,paid,increase,Math.floorMod(level.getDayTime(),24000L),c.getSaturation());
