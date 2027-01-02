@@ -52,6 +52,7 @@ diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.ja
                    if(level.getBlockState(ripe).is(Blocks.WHEAT)){
 @@ -835,4 +879,5 @@
           if (level.getBlockState(best).is(Blocks.FARMLAND)) {
+             if(irrigated(level,best))rack.getPersistentData().remove(REJECTED_BANKS);
 +            bankTills++;
              plots.add(best.asLong());
              rack.getPersistentData().putLongArray("colonyautopilot:founding_wheat_plots", plots.stream().mapToLong(Long::longValue).toArray());
