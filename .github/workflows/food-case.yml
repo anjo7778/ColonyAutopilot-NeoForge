@@ -71,6 +71,9 @@ on:
       field_time_audit:
         type: boolean
         default: false
+      ripe_field_meal:
+        type: boolean
+        default: false
       population:
         type: string
         required: true
@@ -92,6 +95,7 @@ jobs:
       PAID_KIT_DEPARTURE: ${{ inputs.paid_kit_departure }}
       FARMER_RESIDENCE_CARE: ${{ inputs.farmer_residence_care }}
       RESIDENCE_GATE_OBSERVER: ${{ inputs.residence_gate_observer }}
+      RIPE_FIELD_MEAL: ${{ inputs.ripe_field_meal }}
       FIELD_TIME_AUDIT: ${{ inputs.field_time_audit }}
       SPARE_AND_BUILDER: ${{ inputs.spare_and_builder }}
       FIELD_HOE: ${{ inputs.field_hoe }}
@@ -175,6 +179,9 @@ jobs:
           fi
           if [ "$RESIDENCE_GATE_OBSERVER" = true ]; then
             test "$FARMER_RESIDENCE_CARE" = true
+          fi
+          if [ "$RIPE_FIELD_MEAL" = true ]; then
+            test "$FIELD_TIME_AUDIT" = true
           fi
           if [ "$FIELD_TIME_AUDIT" = true ]; then
             test "$SPARE_AND_BUILDER" = true
@@ -358,6 +365,10 @@ jobs:
                                                         if [ "$FIELD_TIME_AUDIT" = true ]; then
                                                           git apply --recount ci/food/comparison/field-time-observer.patch
                                                           git apply --recount ci/food/comparison/care-table-observer.patch
+                                                          if [ "$RIPE_FIELD_MEAL" = true ]; then
+                                                            git apply --recount ci/food/comparison/ripe-field-meal.patch
+                                                            git apply --recount ci/food/comparison/ripe-field-meal-regression.patch
+                                                          fi
                                                         fi
                                                       fi
                                                     fi

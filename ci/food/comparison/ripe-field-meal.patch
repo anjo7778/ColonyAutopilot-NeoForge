@@ -1,0 +1,58 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -499,10 +499,41 @@
+     private static final String FIELD_MEAL="colonyautopilot:last_first_field_meal";
+ 
++    // A post-harvest follow-up shares the commissioning cooldown. Require
++    // a real, loaded, paid wheat field, a usable tool and enough standing
++    // mature wheat for a bread recipe. This does not collect any crops.
++    private static boolean ripeFieldMeal(ServerLevel level,ICitizenData c){
++        if(!(c.getWorkBuilding() instanceof BuildingFarmer farm) || !FoundingFieldSite.nativeWheatHarvest(farm)
++            || !waitingFarmer(c,true) || !farm.getAllAssignedCitizen().contains(c)
++            || !farm.getOpenRequestsOfType(c.getId(),com.google.common.reflect.TypeToken.of(
++                com.minecolonies.api.colony.requestsystem.requestable.Tool.class)).isEmpty())return false;
++        var tool=new com.minecolonies.api.colony.requestsystem.requestable.Tool(
++            com.minecolonies.api.equipment.ModEquipmentTypes.hoe.get(),0,farm.getMaxEquipmentLevel());
++        var bag=c.getInventory();
++        if(bag.getSlots()>128 || IntStream.range(0,bag.getSlots()).mapToObj(bag::getStackInSlot)
++            .noneMatch(s->!s.isEmpty() && tool.matches(s) && ToolProgression.allows(c.getColony(),s)
++                && (!s.isDamageableItem() || s.getMaxDamage()-s.getDamageValue()>=3)))return false;
++        var fields=FoodCommissioning.configuredFields(level,farm);
++        if(fields.size()!=1)return false;
++        var plot=fields.getFirst();
++        int west=plot.getRadius(Direction.WEST),east=plot.getRadius(Direction.EAST);
++        int north=plot.getRadius(Direction.NORTH),south=plot.getRadius(Direction.SOUTH);
++        if(west<0 || east<0 || north<0 || south<0 || west>10 || east>10 || north>10 || south>10
++            || (west+east+1)*(north+south+1)>121)return false;
++        int ripe=0;
++        for(int x=-west;x<=east;x++)for(int z=-north;z<=south;z++){
++            var pos=plot.getPosition().offset(x,0,z);
++            if(!level.isLoaded(pos))return false;
++            var plant=level.getBlockState(pos);
++            if(plant.is(Blocks.WHEAT) && ((net.minecraft.world.level.block.CropBlock)plant.getBlock()).isMaxAge(plant))ripe++;
++        }
++        return ripe>=3;
++    }
++
+     // Before the first field, the only Farmer can bake a fresh loaf
+@@ -507,16 +538,20 @@
+         var c=actor.getCitizenData();
+         if(!(c.getWorkBuilding() instanceof BuildingFarmer farm) || !waitingFarmer(c,true)
+-            || c.getSaturation()>=6 || c.getSaturation()+FoodUtils.getFoodValue(new ItemStack(Items.BREAD),actor)<8
++            || c.getSaturation()>=6
+             || !level.isLoaded(hall.getID()) || !(level.getBlockEntity(hall.getID()) instanceof TileEntityRack rack)
+             || !(level.getBlockEntity(farm.getID()) instanceof TileEntityRack store)
+             || store.getPersistentData().contains("colonyautopilot:field_relocation")
+             || offered(level,hall) || waitForDiner(colony,level,hall,actor))return false;
+         var data=rack.getPersistentData();
+         if(data.contains(FIELD_MEAL) && level.getGameTime()-data.getLong(FIELD_MEAL)<24000L)return false;
++        double fed=c.getSaturation()+FoodUtils.getFoodValue(new ItemStack(Items.BREAD),actor);
++        if(fed<6)return false;
+         if(store.getPersistentData().contains("colonyautopilot:paid_field"))
+             return store.getPersistentData().getBoolean("colonyautopilot:paid_field_configured")
+-                && HutRecipeProcurement.localHoeBlocked(c,level);
++                && (fed>=8 && HutRecipeProcurement.localHoeBlocked(c,level) || ripeFieldMeal(level,c));
++        if(fed<8)return false;
+         var fields=farm.getModule(com.minecolonies.core.colony.buildings.modules.BuildingExtensionsModule.class);
+         if(fields==null || fields.assignManually() || !fields.getOwnedExtensions().isEmpty()

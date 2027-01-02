@@ -1,0 +1,24 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -632,5 +632,11 @@
+         boolean localHoe=afterHarvest && HutRecipeProcurement.localHoeBlocked(c,level);
+-        if(afterHarvest && (!farmerExtra || waitingFarmer(c) || followUp && !localHoe || before>=Math.max(2,colony.getCitizenManager().getCurrentCitizenCount())
++        boolean ripeServing=afterHarvest && followUp && !localHoe;
++        if(ripeServing && (!ripeFieldMeal(level,c) || !fieldMeal(colony,level,hall,actor)
++            || !lastCollector(level,hall,actor) || before!=1 || offered(level,hall)
++            || food>=6 || food+FoodUtils.getFoodValue(new ItemStack(Items.BREAD),actor)<6
++            || waitForDiner(colony,level,hall,actor)))throw new IllegalStateException("Unfunded ripe field meal");
++        if(afterHarvest && (!farmerExtra || waitingFarmer(c) || followUp && !localHoe && !ripeServing || before>=Math.max(2,colony.getCitizenManager().getCurrentCitizenCount())
+             || FoundingFieldSite.foodReady(level,(BuildingFarmer)c.getWorkBuilding())))
+             throw new IllegalStateException("Post-harvest dining competed with a full reserve or opened a new walk");
+@@ -680,5 +686,11 @@
+         if(onSiteFarmer){
++            if(ripeServing && ate){
++                if(after!=0 || c.getSaturation()<6 || fieldMeal(colony,level,hall,actor)
++                    || stamp!=level.getGameTime() || oldStamp!=0 && stamp-oldStamp<24000L)
++                    throw new IllegalStateException("Ripe meal lost debit, threshold or daily limit");
++                ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} ripeServing paid=1 before={} fed={} oldStamp={}",level.getGameTime(),food,c.getSaturation(),oldStamp);
++            }
+             if(localHoe)ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} hoeRation followUp={} paid={} before={} fed={} ready={} requestLive={}",
+                 level.getGameTime(),followUp,before-after,food,c.getSaturation(),c.getSaturation()>=8,
