@@ -1,0 +1,58 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -600,3 +600,35 @@
++    // Hosted observer only. No goal evaluation or movement changes.
++    public static void courierWindow(IColony colony,ServerLevel level,IBuilding hall,ICitizenData c,int[] counts){
++        var e=c.getEntity().orElse(null);
++        if(e==null || queueRole(e)!=1 || e.level()!=level || !e.isAlive()){counts[0]++;return;}
++        if(c.getCitizenDiseaseHandler().isSick() || c.isAsleep() || nativeResting(e)
++            || !RecoveryWindow.awake(c,level)){counts[1]++;return;}
++        long now=level.getGameTime();
++        for(var goal:e.goalSelector.getAvailableGoals()){
++            if(!(goal.getGoal() instanceof ForageTrip t) || t.bush==null || now>t.expires)continue;
++            if(t.mealTrip && t.reserveWork==c.getWorkBuilding() && hall.getID().equals(t.bush)){
++                counts[2]++;return;
++            }
++            if(goal.isRunning()){counts[3]++;return;}
++        }
++        if(offered(level,hall)){counts[4]++;return;}
++        if(!canCollectRation(c)){counts[5]++;return;}
++        if(!reserveDiner(colony,level,hall,e)){counts[6]++;return;}
++        if(lastCollector(level,hall,e)){counts[7]++;return;}
++        String key="colonyautopilot:last_ration_walk";
++        long since=now-e.getPersistentData().getLong(key);
++        boolean cooling=e.getPersistentData().contains(key) && since>=0 && since<2400;
++        if(!StrategicGovernor.foodResponse(colony)){
++            if(!(level.getBlockEntity(hall.getID()) instanceof TileEntityRack rack)
++                || lastHungryWorker(colony,level,hall,rack)!=e){counts[8]++;return;}
++            counts[cooling?9:10]++;return;
++        }
++        counts[!cooling?11:partialMeals.containsKey(e)?12:13]++;
++    }
++
+     // Hosted fixture samples only. Never run a goal or perform a trial withdrawal.
+     // Buckets describe overlapping observations, not authorization to eat.
+     public static void singleLow(IColony colony,ServerLevel level,IBuilding hall,ICitizenData c,int[] buckets){
+diff --git a/ci/food/SyntheticFoodRecoveryGameTest.java b/ci/food/SyntheticFoodRecoveryGameTest.java
+--- a/ci/food/SyntheticFoodRecoveryGameTest.java
++++ b/ci/food/SyntheticFoodRecoveryGameTest.java
+@@ -1112,4 +1112,8 @@
+         final int[] single=new int[10],singleRole=new int[5];
++        final int[] courierBread=new int[14];
+         void shortfall(){
+             traceGuardDose();
+             int loaves=count(rack.getInventory(),Items.BREAD),raw=count(rack.getInventory(),Items.WHEAT);
++            if(loaves>0 && courier.getSaturation()<6)
++                com.backwards.colonyautopilot.FoundingFood.courierWindow(colony,level,hall,courier,courierBread);
+             peakLoaves=Math.max(peakLoaves,loaves);
+@@ -1146,4 +1150,9 @@
+             Arrays.fill(single,0);
+             Arrays.fill(singleRole,0);
++            require(courier==residents.get(0) && Arrays.stream(courierBread).sum()==loafSeen[0],
++                "Courier bread samples inconsistent");
++            LogUtils.getLogger().info("FOOD_PLAN t={} courierBread absent,rest,walking,other,offer,cargo,diner,last,policy,soloCool,solo,review,partial,cooling={}",
++                elapsed,Arrays.toString(courierBread));
++            Arrays.fill(courierBread,0);
+             for(int i=0;i<5;i++)require(low[i]==emptyHall[i]+millable[i]+loafSeen[i] && sickLow[i]<=low[i],
+                 "Hall shortage sampling imbalance");

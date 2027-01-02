@@ -1,0 +1,43 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java b/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java
+@@ -953,4 +953,8 @@
+             if(care==null || care.colony()!=colony || !spareAtDepot(care,depot,source,unit))return;
++            if(care.person()!=g || guard.getPersistentData().contains(SENT) || !RemoteDefense.quietPost(colony,level,guard)
++                || !g.getCitizenDiseaseHandler().isSick() || g.getJob()!=care.job()
++                || !HutRecipeProcurement.inReach(level,guard,post.getID()))
++               throw new IllegalStateException("Unverified post recipient");
+             int stock=new HutRecipeProcurement.Trial(source.getInventory(),null).count(unit);
+             if(!TickBudget.optional() || WorkstationWalk.prepareDry(level,actor,post.getID(),false,false)==null){
+@@ -974,3 +978,5 @@
+             ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} postWalk paid=1 depot={} held=1",now,stock-1);
++            ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} postPhase departure={} medical={}",now,
++                guard.getCitizenAI().getState(),guard.getCitizenAI().getState() instanceof DiseaseState);
+             source.setChanged();
+             if(economy!=null)economy.hutSupplyChanged(colony);
+@@ -1011,3 +1017,10 @@
+          ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} postReceipt deposited=1 held=0 age={}",level.getGameTime(),level.getGameTime()-start);
++         if(!guard.getPersistentData().getBoolean(SENT) || guard.getCitizenData().getWorkBuilding()!=post
++             || !HutRecipeProcurement.inReach(level,guard,post.getID()) || !RemoteDefense.quietPost(care.colony(),level,guard)
++             || guard.getCitizenData().getCitizenDiseaseHandler().getDisease()!=care.disease())
++            throw new IllegalStateException("Changed destination at medical deposit");
++         ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} postPhase arrival={} medical={} food={}",level.getGameTime(),
++             guard.getCitizenAI().getState(),guard.getCitizenAI().getState() instanceof DiseaseState,guard.getCitizenData().getSaturation());
+          target.setChanged();
+          if(economy!=null)economy.hutSupplyChanged(care.colony());
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/mixin/CookEmptyMealHandoffMixin.java b/phase6/src/main/java/com/backwards/colonyautopilot/mixin/CookEmptyMealHandoffMixin.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/mixin/CookEmptyMealHandoffMixin.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/mixin/CookEmptyMealHandoffMixin.java
+@@ -46,7 +46,11 @@
++   @org.spongepowered.asm.mixin.Unique private int colonyautopilot$sentVisits;
+    private void colonyautopilot$traceDose(String step) {
+       var c=this.citizen.getCitizenData();
+       if(c==null || !(c.getJob() instanceof com.minecolonies.core.colony.jobs.AbstractJobGuard)
+           || !(this.citizen.level() instanceof net.minecraft.server.level.ServerLevel level)
+-          || level.getGameTime()>400 || c.getInventory().getSlots()>128)return;
++          || c.getInventory().getSlots()>128)return;
++      if(level.getGameTime()>400 && (!c.getCitizenDiseaseHandler().isSick()
++          || !this.citizen.getPersistentData().getBoolean("colonyautopilot:post_dose")
++          || colonyautopilot$sentVisits++>=16))return;
+       int carrots=0;
+       for(int slot=0;slot<c.getInventory().getSlots();slot++){

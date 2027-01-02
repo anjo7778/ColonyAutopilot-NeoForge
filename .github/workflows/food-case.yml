@@ -92,6 +92,9 @@ on:
       first_ripe_serving:
         type: boolean
         default: false
+      medical_post_window:
+        type: boolean
+        default: false
       refilled_sight:
         type: boolean
         default: false
@@ -245,6 +248,7 @@ jobs:
       PAID_KIT_DEPARTURE: ${{ inputs.paid_kit_departure }}
       FARMER_RESIDENCE_CARE: ${{ inputs.farmer_residence_care }}
       RESIDENCE_GATE_OBSERVER: ${{ inputs.residence_gate_observer }}
+      MEDICAL_POST_WINDOW: ${{ inputs.medical_post_window }}
       REFILLED_SIGHT: ${{ inputs.refilled_sight }}
       FARMER_MEAL_RECEIPT: ${{ inputs.farmer_meal_receipt }}
       REFILL_ROW_EDGE: ${{ inputs.refill_row_edge }}
@@ -379,6 +383,9 @@ jobs:
           fi
           if [ "$RESIDENCE_GATE_OBSERVER" = true ]; then
             test "$FARMER_RESIDENCE_CARE" = true
+          fi
+          if [ "$MEDICAL_POST_WINDOW" = true ]; then
+            test "$REFILLED_SIGHT" = true
           fi
           if [ "$REFILLED_SIGHT" = true ]; then
             test "$FARMER_MEAL_RECEIPT" = true
@@ -904,6 +911,11 @@ jobs:
                                                                                                                                                                 git apply --recount ci/food/comparison/refilled-sight-regression.patch
                                                                                                                                                                 git apply --recount ci/food/comparison/carry-to-vacancy.patch
                                                                                                                                                                 git apply --recount ci/food/comparison/carry-to-vacancy-regression.patch
+                                                                                                                                                                if [ "$MEDICAL_POST_WINDOW" = true ]; then
+                                                                                                                                                                  git apply --recount ci/food/comparison/medical-post-window.patch
+                                                                                                                                                                  git apply --recount ci/food/comparison/medical-post-window-regression.patch
+                                                                                                                                                                  git apply --recount ci/food/comparison/courier-reserve-observer.patch
+                                                                                                                                                                fi
                                                                                                                                                               fi
                                                                                                                                                             fi
                                                                                                                                                           fi

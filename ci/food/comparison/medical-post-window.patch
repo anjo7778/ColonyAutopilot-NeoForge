@@ -1,0 +1,16 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java b/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java
+@@ -809,5 +809,11 @@
+    private static int intakeChecks,intakeWindows;
+    private static Context receivingPost(EntityCitizen guard){
+-      var care=context(guard,false,true,true);
++      // A sick Guard may already be at the post checking for treatment.
++      // Accept inbound stock then too, without waiting for the Guard to
++      // look for a meal. No withdrawal permission or task change here.
++      var state=guard.getCitizenAI()==null?null:guard.getCitizenAI().getState();
++      boolean medical=state==DiseaseState.GO_TO_HUT || state==DiseaseState.CHECK_FOR_CURE
++          || state==DiseaseState.SEARCH_HOSPITAL;
++      var care=context(guard,false,true,!medical);
+       if(care==null && intakeChecks++<4)ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} intakeContext missing=true",guard.level().getGameTime());
+       if(care==null || !care.level().isLoaded(care.hut().getID()) || !(care.job() instanceof AbstractJobGuard) || !care.cargo().isEmpty()
