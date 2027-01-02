@@ -1,0 +1,33 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -121,5 +121,15 @@
+     // a paid Hall loaf for an idle adult already within physical reach.
++    // Disease treatment may collect its ingredients on separate visits.
++    // Leave matching stacks alone until the patient's native illness clears.
++    // The native handler owns the choice of dose and any courier restrictions.
++    private static boolean activeRemedy(ICitizenData person,ItemStack candidate){
++        var handler=person.getCitizenDiseaseHandler();
++        if(!handler.isSick())return false;
++        var disease=handler.getDisease();
++        return disease!=null && disease.cureItems().stream().anyMatch(line->
++            com.minecolonies.core.datalistener.model.Disease.hasCureItem(line).test(candidate));
++    }
++
+     // One native meal per automatic review. Never move stock between citizens.
+     static void carriedMeal(IColony colony, ServerLevel level, java.util.List<ICitizenData> residents) {
+         if (!GovernorSettings.enabled(colony) || GovernorSettings.mode(colony) != GovernorSettings.Mode.AUTO
+@@ -137,6 +147,7 @@
+                 var stack = inventory.getStackInSlot(slot);
+                 if (!stack.isEmpty() && FoodUtils.canEat(stack, citizen.getHomeBuilding(), citizen.getWorkBuilding())) {
++                    if(activeRemedy(citizen,stack))continue;
+                     ItemStackUtils.consumeFood(stack, actor, null);
+                     return;
+                 }
+@@ -730,6 +741,7 @@
+             ItemStack stack = inventory.getStackInSlot(slot);
+             if (!stack.isEmpty() && FoodUtils.canEat(stack, actor.getCitizenData().getHomeBuilding(), actor.getCitizenData().getWorkBuilding())) {
++               if(activeRemedy(actor.getCitizenData(),stack))continue;
+                double before = actor.getCitizenData().getSaturation();
+                ItemStackUtils.consumeFood(stack, actor, null);
+                if (actor.getCitizenData().getSaturation() > before) {

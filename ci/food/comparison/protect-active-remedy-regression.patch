@@ -1,0 +1,82 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -134,5 +134,16 @@
+ 
++    private static int observedDoseSkips;
++    private static void doseSkip(ICitizenData person,ItemStack dose,String origin){
++        if(observedDoseSkips++<32)
++            ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} doseSkip path={} item={} units={} freeAdult={} farmer={}",
++                person.getColony().getWorld().getGameTime(),origin,dose.getItem(),dose.getCount(),
++                person.getJob()==null,person.getWorkBuilding() instanceof BuildingFarmer);
++    }
++
+     // One native meal per automatic review. Never move stock between citizens.
+     static void carriedMeal(IColony colony, ServerLevel level, java.util.List<ICitizenData> residents) {
+         if (!GovernorSettings.enabled(colony) || GovernorSettings.mode(colony) != GovernorSettings.Mode.AUTO
+@@ -151,5 +162,5 @@
+                 if (!stack.isEmpty() && FoodUtils.canEat(stack, citizen.getHomeBuilding(), citizen.getWorkBuilding())) {
+-                    if(activeRemedy(citizen,stack))continue;
++                    if(activeRemedy(citizen,stack)){doseSkip(citizen,stack,"carried");continue;}
+                     ItemStackUtils.consumeFood(stack, actor, null);
+                     return;
+@@ -751,5 +762,5 @@
+             if (!stack.isEmpty() && FoodUtils.canEat(stack, actor.getCitizenData().getHomeBuilding(), actor.getCitizenData().getWorkBuilding())) {
+-               if(activeRemedy(actor.getCitizenData(),stack))continue;
++               if(activeRemedy(actor.getCitizenData(),stack)){doseSkip(actor.getCitizenData(),stack,"review");continue;}
+                double before = actor.getCitizenData().getSaturation();
+                ItemStackUtils.consumeFood(stack, actor, null);
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java b/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java
+@@ -1580,6 +1580,7 @@
+             boolean atHome=context.job() instanceof JobFarmer && context.hut()==context.person().getHomeBuilding();
++            boolean personal=atHome || context.job()==null && context.person().getHomeBuilding()==context.hut();
+             var originalWork=context.person().getWorkBuilding();
+             var medicine=selected.item().copy();
+-            long homeBefore=atHome?exactCount(source,medicine):0L;
+-            long bagBefore=atHome?exactCount(bag,medicine):0L;
++            long homeBefore=personal?exactCount(source,medicine):0L;
++            long bagBefore=personal?exactCount(bag,medicine):0L;
+             if (!before.commit(joined, new HutRecipeProcurement.Step(selected.item(), after))) {
+                return false;
+             }
+-            if(atHome){
++            if(personal){
+                if(context.person().getJob()!=context.job() || context.person().getWorkBuilding()!=originalWork
+                      || context.person().getHomeBuilding()!=context.hut()
+                      || exactCount(source,medicine)!=homeBefore-1 || exactCount(bag,medicine)!=bagBefore+1
+                      || !context.person().getCitizenDiseaseHandler().isSick())
+                   throw new IllegalStateException("Invalid home medicine payment or premature cure");
+-               ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} residentRemedy debit=1 received=1 remaining={} farm=true",
+-                   context.level().getGameTime(),homeBefore-1);
++               ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} residentRemedy debit=1 received=1 remaining={} farm={} item={}",
++                   context.level().getGameTime(),homeBefore-1,atHome,medicine.getItem());
+             }
+ 
+             if (abandoned != null) {
+diff --git a/ci/food/SyntheticFoodRecoveryGameTest.java b/ci/food/SyntheticFoodRecoveryGameTest.java
+--- a/ci/food/SyntheticFoodRecoveryGameTest.java
++++ b/ci/food/SyntheticFoodRecoveryGameTest.java
+@@ -369,5 +369,25 @@
+         void observeRemedies(){
+             for(var resident:residents){
++                if(elapsed==0 || resident.getCitizenDiseaseHandler().isSick() && !previouslySick.contains(resident)){
++                    try{
++                        var filter=method("FoundingFood","activeRemedy",ICitizenData.class,ItemStack.class);
++                        var handler=resident.getCitizenDiseaseHandler();
++                        var bill=handler.isSick()?handler.getDisease():null;
++                        for(var item:countedRemedies){
++                            var probe=new ItemStack(item,2);
++                            boolean expected=handler.isSick() && bill!=null && bill.cureItems().stream()
++                                .anyMatch(line->line.getItemStack().is(item));
++                            require((boolean)filter.invoke(null,resident,probe)==expected && probe.getCount()==2,
++                                "Active native dose misclassified or mutated");
++                        }
++                        require(!(boolean)filter.invoke(null,resident,new ItemStack(Items.BREAD)),
++                            "Ordinary bread held for a non-bread disease");
++                    }catch(Exception e){throw new IllegalStateException("Native remedy selection",e);}
++                }
+                 if(resident.getCitizenDiseaseHandler().isSick()){
+                     if(previouslySick.add(resident))sickStarts++;
+                 }else if(previouslySick.remove(resident))cleared++;

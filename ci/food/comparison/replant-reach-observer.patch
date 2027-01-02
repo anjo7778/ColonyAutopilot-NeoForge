@@ -1,0 +1,44 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -428,7 +428,34 @@
+    private static int swapped;
++   // Single synthetic run only. At most one extra ray per missed cut.
++   // Keep the original distance bound. Only inspect the exposed top face.
++   private static int beyond,screened,visibleTop,farmerNear,freeNear,otherNear;
++   private static void inspectCut(ServerLevel level,AbstractEntityCitizen actor,BlockPos ripe,BlockPos empty){
++      if(empty!=null && HutRecipeProcurement.inReach(level,actor,empty)){
++         var c=actor.getCitizenData();
++         if(c.getJob()==null && c.getWorkBuilding()==null)freeNear++;
++         else if(c.getJob() instanceof com.minecolonies.core.colony.jobs.JobFarmer)farmerNear++;
++         else otherNear++;
++      }
++      var soil=ripe.below();
++      var eye=actor.getEyePosition();
++      var center=Vec3.atCenterOf(soil);
++      if(eye.distanceToSqr(center)>13.0){beyond++;return;}
++      screened++;
++      var surface=center.add(0,0.4374,0);
++      if(eye.distanceToSqr(surface)>13.0)return;
++      var hit=level.clip(new net.minecraft.world.level.ClipContext(eye,surface,
++         net.minecraft.world.level.ClipContext.Block.OUTLINE,net.minecraft.world.level.ClipContext.Fluid.NONE,actor));
++      if(hit.getType()==net.minecraft.world.phys.HitResult.Type.BLOCK && hit.getBlockPos().equals(soil)
++         && hit.getDirection()==Direction.UP && eye.distanceToSqr(hit.getLocation())<=13.0)visibleTop++;
++   }
+    static String replantAudit(){
++      if(beyond+screened!=unreachable || freeNear+farmerNear+otherNear!=otherSoil || visibleTop>screened)
++         throw new IllegalStateException("Unbalanced replant observations");
+       return "cuts="+cuts+" paid="+sown+" nearby="+swapped+" noSeed="+missing+" outOfReach="+unreachable
+           +" refused="+rejected+" walkOrReturn="+held+" changed="+changed
+-          +" alternativeInReach="+otherSoil+" laterPlanted="+refilled;
++          +" alternativeInReach="+otherSoil+" laterPlanted="+refilled
++          +" beyond="+beyond+" screened="+screened+" visibleTop="+visibleTop
++          +" freeNear="+freeNear+" farmerNear="+farmerNear+" otherNear="+otherNear;
+    }
+@@ -635,6 +662,7 @@
+                   else if(!HutRecipeProcurement.inReach(level,actor,ripe.below())){
+                      unreachable++;
++                     inspectCut(level,actor,ripe,empty);
+                      if(empty!=null && HutRecipeProcurement.inReach(level,actor,empty))otherSoil++;
+                   }else if(planting==null)rejected++;
+                   else held++;
