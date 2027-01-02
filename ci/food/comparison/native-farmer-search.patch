@@ -1,0 +1,87 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -221,5 +221,5 @@
+             long since=now-person.getPersistentData().getLong(last);
+             if(person.getPersistentData().contains(last) && since>=0 && since<2400 || !WorkstationWalk.inInteractionRange(person.blockPosition().distSqr(hall.getID()),true)
+-                    || !rationEligible(colony,level,hall,person) || ownsMovement(person)
++                    || !reserveDiner(colony,level,hall,person) || ownsMovement(person)
+                     || hasWoolErrand(person,now) || hasProspectingErrand(person,now) || hasHarvestErrand(person,now)
+                     || hasSupplyErrand(person,now) || hasHerdErrand(person,now)
+@@ -274,5 +274,5 @@
+                 g.getGoal() instanceof ForageTrip trip && trip.reserveWork!=null
+                 && hall.getID().equals(trip.bush) && now<=trip.expires
+-                && trip.canUse() && rationEligible(colony,level,hall,e) && reserveMealDue(colony,level,hall)));
++                && trip.canUse() && reserveDiner(colony,level,hall,e) && reserveMealDue(colony,level,hall)));
+     }
+ 
+@@ -480,5 +480,48 @@
+     private static boolean rationEligible(IColony colony,ServerLevel level,IBuilding hall,AbstractEntityCitizen actor,boolean justReturned){
++        return rationEligible(colony,level,hall,actor,justReturned,false);
++    }
++
++    // Only an existing native search for food, after the first harvest,
++    // may use the shared Hall queue. No new work trip or pickup privilege.
++    private static boolean searchingFarmer(ServerLevel level,IBuilding hall,AbstractEntityCitizen actor){
++        var c=actor.getCitizenData();
++        if(!(c.getWorkBuilding() instanceof BuildingFarmer farm)
++            || !(c.getJob() instanceof com.minecolonies.core.colony.jobs.JobFarmer)
++            || !(actor instanceof com.minecolonies.core.entity.citizen.EntityCitizen farmer)
++            || farmer.getCitizenAI()==null || !lookingForMeal(String.valueOf(farmer.getCitizenAI().getState()))
++            || c.getSaturation()>=6 || c.getInventory().getSlots()>128 || !PickupStock.current(c.getColony(),level,actor)
++            || farm.getBuildingLevel()!=1 || !level.isLoaded(farm.getID()) || !farm.getAllAssignedCitizen().contains(c)
++            || c.getColony().getServerBuildingManager().getBuilding(farm.getID())!=farm
++            || !HutRecipeProcurement.withoutWarehouse(c.getColony()) || !FoundingFieldSite.nativeWheatHarvest(farm)
++            || !AutopilotConfig.live(c.getColony(),AutopilotConfig.FOUNDING_PAID_FIELD)
++            || lastCollector(level,hall,actor) || FoundingTimber.dryCargoReturnPending(actor)
++            || CitizenWoodConversion.carrying(actor) || CarpenterPrerequisite.carrying(actor)
++            || hasSupplyErrand(actor,level.getGameTime()) || !(level.getBlockEntity(farm.getID()) instanceof TileEntityRack rack))return false;
++        var data=rack.getPersistentData();
++        if(!data.getBoolean("colonyautopilot:paid_field_configured") || !data.contains("colonyautopilot:paid_field")
++            || data.contains("colonyautopilot:field_relocation"))return false;
++        var fields=farm.getModule(com.minecolonies.core.colony.buildings.modules.BuildingExtensionsModule.class);
++        var seat=farm.getModule(com.minecolonies.core.colony.buildings.modules.WorkerBuildingModule.class);
++        if(fields==null || fields.assignManually() || fields.getOwnedExtensions().size()!=1 || seat==null
++            || !seat.getAssignedCitizen().contains(c)
++            || seat.getHiringMode()==com.minecolonies.api.colony.buildings.HiringMode.MANUAL
++            || seat.getHiringMode()==com.minecolonies.api.colony.buildings.HiringMode.LOCKED)return false;
++        for(int i=0;i<c.getInventory().getSlots();i++){
++            var s=c.getInventory().getStackInSlot(i);
++            if(!s.isEmpty() && (!(s.is(Items.WHEAT_SEEDS) || s.is(Items.WOODEN_HOE)) || FoodUtils.EDIBLE.test(s)))return false;
++        }
++        return true;
++    }
++
++    private static boolean reserveDiner(IColony colony,ServerLevel level,IBuilding hall,AbstractEntityCitizen actor){
++        return rationEligible(colony,level,hall,actor,false,true);
++    }
++
++    private static boolean rationEligible(IColony colony,ServerLevel level,IBuilding hall,AbstractEntityCitizen actor,boolean justReturned,boolean reserve){
+         var c=actor.getCitizenData();
+         var work=c.getWorkBuilding();
+         return c.getColony()==colony && work!=null && work.getColony()==colony && level.isLoaded(work.getID())
+@@ -497,5 +540,6 @@
+             && !actor.getPersistentData().contains("colonyautopilot:raw_storage_transfer")
+-            && canCollectRation(c,justReturned) && FoodUtils.canEat(new ItemStack(Items.BREAD),c.getHomeBuilding(),work)
++            && (canCollectRation(c,justReturned) || reserve && searchingFarmer(level,hall,actor))
++            && FoodUtils.canEat(new ItemStack(Items.BREAD),c.getHomeBuilding(),work)
+             && ProviderMilitary.changeHold(c,MilitaryApi.CitizenOperation.ECONOMIC_WORK,null,hall.getID())==null
+             && colony.getPermissions().hasPermission(colony.getPermissions().getRankOwner(),Action.OPEN_CONTAINER)
+@@ -506,4 +550,4 @@
+     private static String takeRation(IColony colony,ServerLevel level,IBuilding hall,AbstractEntityCitizen actor){
+-        if(!rationEligible(colony,level,hall,actor))return null;
++        if(!reserveDiner(colony,level,hall,actor))return null;
+         return consumeAtHall(colony,level,hall,actor);
+     }
+@@ -1425,10 +1469,10 @@
+                               if(hall==null || !this.mealTrip || this.reserveWork!=citizen.getWorkBuilding() || !hall.getID().equals(this.bush)
+-                                 || citizen.getSaturation()>=6 || !canCollectRation(citizen)){
++                                 || citizen.getSaturation()>=6 || !canCollectRation(citizen) && !searchingFarmer(level,hall,this.actor)){
+                                   this.bush=null;
+                                   return false;
+                               }
+                               if(level.getGameTime()>=this.nextReserveCheck){
+-                                 if(!reserveMealDue(colony,level,hall) || !rationEligible(colony,level,hall,this.actor)){
++                                 if(!reserveMealDue(colony,level,hall) || !reserveDiner(colony,level,hall,this.actor)){
+                                     this.bush=null;
+                                     return false;

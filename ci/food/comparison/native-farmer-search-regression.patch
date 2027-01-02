@@ -1,0 +1,33 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -260,4 +260,7 @@
+                     trip.reserveWork=person.getCitizenData().getWorkBuilding();
++                    if(searchingFarmer(level,hall,person))
++                        ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} farmSearch offer=true food={} distance={}",now,
++                            person.getCitizenData().getSaturation(),person.blockPosition().distManhattan(hall.getID()));
+                     trip.nextReserveCheck=now+40;
+@@ -550,4 +553,21 @@
+     private static String takeRation(IColony colony,ServerLevel level,IBuilding hall,AbstractEntityCitizen actor){
+         if(!reserveDiner(colony,level,hall,actor))return null;
++        if(searchingFarmer(level,hall,actor)){
++            var c=actor.getCitizenData();
++            var job=c.getJob();
++            var farm=c.getWorkBuilding();
++            var bag=c.getInventory();
++            var saved=IntStream.range(0,bag.getSlots()).mapToObj(i->bag.getStackInSlot(i).copy()).toList();
++            double food=c.getSaturation();
++            if(canCollectRation(c) || lastCollector(level,hall,actor) || !HutRecipeProcurement.inReach(level,actor,hall.getID())
++                || c.isChild() || c.getCitizenDiseaseHandler().isSick() || offered(level,hall) && waitForDiner(colony,level,hall,actor))
++                throw new IllegalStateException("Unexpected native Farmer search permission");
++            int before=EmergencySupplies.count(hall,s->s.is(Items.BREAD));
++            var paid=consumeAtHall(colony,level,hall,actor);
++            int delta=before-EmergencySupplies.count(hall,s->s.is(Items.BREAD));
++            if(delta!=(paid==null?0:1) || (c.getSaturation()>food)!=(delta==1) || job!=c.getJob() || farm!=c.getWorkBuilding()
++                || saved.size()!=bag.getSlots() || IntStream.range(0,bag.getSlots()).anyMatch(i->!ItemStack.matches(saved.get(i),bag.getStackInSlot(i))))
++                throw new IllegalStateException("Native Farmer meal changed job, cargo or bread balance");
++            ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} farmSearch paid={} food={} fed={}",level.getGameTime(),delta,food,c.getSaturation());
++            return paid;
++        }
+         return consumeAtHall(colony,level,hall,actor);
+     }

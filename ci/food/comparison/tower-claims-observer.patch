@@ -1,0 +1,36 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java b/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java
+@@ -505,4 +505,9 @@
+        if(!supported(disease))return "unsupported";
++       var care=new Context(level,colony,c,hut,c.getJob(),disease,List.copyOf(disease.cureItems()),List.of());
++       var active=requests(care);
++       if(active==null)return "request_limit";
++       var source=List.of(rack);
++       var counts=new int[7];
+        var bill=new java.util.ArrayList<String>();
+        for(var line:disease.cureItems()){
+@@ -518,6 +523,26 @@
+            bill.add(line.getAmount()+"/"+held+"/"+stock+"/"+view.request()+"/"+view.reserved()+"/"+view.minimum()+"/"+view.complete());
++           for(var request:active){
++               if(settled(request))continue;
++               boolean here=workStorage(care,request.getRequester().getLocation());
++               if(request.getRequest() instanceof Pickup && here){
++                   counts[0]++;
++                   if(request.hasParent() || request.hasChildren() || !request.getDeliveries().isEmpty())counts[1]++;
++               }
++               if(request.getRequest() instanceof IDeliverable demand && demand.matches(sample))counts[here?2:3]++;
++               if(request.getRequest() instanceof Delivery trip && ItemStack.isSameItemSameComponents(trip.getStack(),sample))counts[4]++;
++               if(request.getDeliveries().stream().anyMatch(s->ItemStack.isSameItemSameComponents(s,sample)))counts[5]++;
++           }
++           if(competing(care,sample,active) || freeStock(care,source,sample,active)<line.getAmount())counts[6]++;
+        }
++       if(hut instanceof com.minecolonies.core.colony.buildings.AbstractBuildingGuards post){
++           var seat=post.getModule(com.minecolonies.core.colony.buildings.modules.GuardBuildingModule.class);
++           ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} towerClaims pickupLines,linked,local,other,delivery,receipt,blocked={} authority={} task={} manualPatrol={} hiring={} spending={} defense={}",
++               level.getGameTime(),Arrays.toString(counts),ProviderMilitary.authoritative(colony),
++               post.getTask(),post.shallPatrolManually(),seat==null?"missing":seat.getHiringMode(),
++               supplyAuthority(colony),GovernorSettings.permits(colony,StrategicPolicy.Category.DEFENSE));
++       }
+        return "state="+actor.getCitizenAI().getState()+" reach="+HutRecipeProcurement.inReach(level,actor,hut.getID())
+            +" defense="+EmergencyDirector.active(colony,EmergencyDirector.Kind.DEFENSE)
