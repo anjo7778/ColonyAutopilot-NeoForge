@@ -1,0 +1,64 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -436,5 +436,52 @@
+    }
+ 
++   // A native cut can make the Farmer eligible for a personal return
++   // after just one wheat. Allow the ongoing action a short opportunity
++   // to finish a batch before initiating a new Autopilot grain trip.
++   private record Cutting(java.lang.ref.WeakReference<Object> job,long start,int initial){}
++   private static final WeakHashMap<AbstractEntityCitizen,Cutting> cutting=new WeakHashMap<>();
++
++   static boolean finishingCuts(IColony colony,ServerLevel level,IBuilding hall,AbstractEntityCitizen actor){
++       var c=actor.getCitizenData();
++       if(!(c.getWorkBuilding() instanceof BuildingFarmer farm)
++           || !(c.getJob() instanceof com.minecolonies.core.colony.jobs.JobFarmer job) || job.getWorkerAI()==null
++           || !"FARMER_HARVEST".equals(String.valueOf(job.getWorkerAI().getState()))
++           || c.getSaturation()<=2.5 || !PickupStock.current(colony,level,actor)
++           || hall==null || !level.isLoaded(hall.getID()) || !level.isLoaded(farm.getID())
++           || !farm.getAllAssignedCitizen().contains(c) || !HutRecipeProcurement.withoutWarehouse(colony)
++           || !FoundingFieldSite.nativeWheatHarvest(farm) || !AutopilotConfig.live(colony,AutopilotConfig.FOUNDING_PAID_FIELD)
++           || DashboardSiteSettings.protectedBuilding(colony,farm.getID()) || !harvestReturnAllowed(colony,level,hall,actor)
++           || actor.getPersistentData().contains(HARVEST) || actor.getPersistentData().contains(GRAIN_ROUTE)
++           || FoundingFood.ownsMovement(actor) || FoundingFood.hasSupplyErrand(actor,level.getGameTime())
++           || HutRecipeProcurement.inReach(level,actor,hall.getID()) || c.getInventory().getSlots()>128)return false;
++       int held=count(actor,Items.WHEAT);
++       if(held==0 || held>=9 || EmergencySupplies.count(hall,s->s.is(Items.BREAD))>0)return false;
++       var now=level.getGameTime();
++       var prior=cutting.get(actor);
++       if(prior!=null && prior.job().get()==job && now>=prior.start() && now-prior.start()<2400L
++           && now-prior.start()>=200L)return false;
++       var seat=farm.getModule(com.minecolonies.core.colony.buildings.modules.WorkerBuildingModule.class);
++       var module=farm.getModule(com.minecolonies.core.colony.buildings.modules.BuildingExtensionsModule.class);
++       if(seat==null || !seat.getAssignedCitizen().contains(c)
++           || seat.getHiringMode()==com.minecolonies.api.colony.buildings.HiringMode.MANUAL
++           || seat.getHiringMode()==com.minecolonies.api.colony.buildings.HiringMode.LOCKED
++           || module==null || module.assignManually() || module.getOwnedExtensions().size()!=1
++           || !(level.getBlockEntity(farm.getID()) instanceof TileEntityRack rack)
++           || !rack.getPersistentData().getBoolean("colonyautopilot:paid_field_configured")
++           || rack.getPersistentData().contains("colonyautopilot:field_relocation"))return false;
++       var fields=FoodCommissioning.configuredFields(level,farm);
++       if(fields.size()!=1 || actor.blockPosition().distSqr(fields.getFirst().getPosition())>100)return false;
++       if(prior==null || prior.job().get()!=job || now<prior.start() || now-prior.start()>=2400L){
++           cutting.put(actor,new Cutting(new java.lang.ref.WeakReference<Object>(job),now,held));
++       }
++       return true;
++   }
++
+    static String work(IColony colony, ServerLevel level, IBuilding hall, AbstractEntityCitizen actor) {
+       if(FoundingFood.paidBillWalk(actor,level.getGameTime()))return null;
++      if(finishingCuts(colony,level,hall,actor))return null;
+       if (level.getBlockEntity(hall.getID()) instanceof TileEntityRack rack) {
+          if (harvest(level, actor) != null && HutRecipeProcurement.inReach(level, actor, hall.getID())) {
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+@@ -4220,5 +4220,6 @@
+    static String recoverFoodGrain(IColony colony, ServerLevel level, IBuilding hall, AbstractEntityCitizen worker) {
+       ICitizenData person = worker.getCitizenData();
+       IBuilding supplier = person.getWorkBuilding();
+       boolean farm = supplier instanceof BuildingFarmer && person.getJob() instanceof JobFarmer;
++      if (farm && FoundingGrain.finishingCuts(colony,level,hall,worker)) return null;
+       if ((farm || !(person.getSaturation() >= 8.0))
+          && !onDelivery(worker)

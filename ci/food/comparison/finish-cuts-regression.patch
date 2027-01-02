@@ -1,0 +1,43 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -489,6 +489,15 @@
+        if(prior==null || prior.job().get()!=job || now<prior.start() || now-prior.start()>=2400L){
+            cutting.put(actor,new Cutting(new java.lang.ref.WeakReference<Object>(job),now,held));
++           ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} cutWindow start={} food={}",now,held,c.getSaturation());
+        }
++       var current=cutting.get(actor);
++       if(now-current.start()<0 || now-current.start()>=200 || current.job().get()!=job || held<1 || held>=9
++           || HutRecipeProcurement.onDelivery(actor) || FoundingTimber.carrying(actor)
++           || c.isChild() || !PickupStock.current(colony,level,actor) || actor.getPersistentData().contains(HARVEST))
++           throw new IllegalStateException("Harvest window disturbed existing cargo or exceeded time limit");
++       if(held>current.initial() && cutEvents++<32)
++           ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} cutWindow initial={} held={} age={}",now,current.initial(),held,now-current.start());
+        return true;
+    }
++   private static int cutEvents;
+ 
+    static String work(IColony colony, ServerLevel level, IBuilding hall, AbstractEntityCitizen actor) {
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -259,4 +259,12 @@
+         for(var person:people.stream().sorted(Comparator.comparingLong(e->e.getPersistentData().getLong(last))).toList()){
+             long since=now-person.getPersistentData().getLong(last);
++            if(person.getCitizenData().getWorkBuilding() instanceof BuildingFarmer farm && FoundingFieldSite.nativeWheatHarvest(farm)
++                && person instanceof com.minecolonies.core.entity.citizen.EntityCitizen e && searchChecks++<64){
++                var c=e.getCitizenData();
++                ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} searchSlot state={} diner={} food={} last={} busy={} travel={} held={}",now,
++                    e.getCitizenAI().getState(),reserveDiner(colony,level,hall,e),c.getSaturation(),lastCollector(level,hall,e),ownsMovement(e),
++                    person.blockPosition().distManhattan(hall.getID()),IntStream.range(0,Math.min(128,c.getInventory().getSlots()))
++                    .filter(i->!c.getInventory().getStackInSlot(i).isEmpty()).count());
++            }
+             if(person.getPersistentData().contains(last) && since>=0 && since<2400 || !WorkstationWalk.inInteractionRange(person.blockPosition().distSqr(hall.getID()),true)
+                     || !reserveDiner(colony,level,hall,person) || ownsMovement(person)
+@@ -580,5 +588,6 @@
+     private static boolean reserveDiner(IColony colony,ServerLevel level,IBuilding hall,AbstractEntityCitizen actor){
+         return rationEligible(colony,level,hall,actor,false,true);
+     }
++    private static int searchChecks;
+ 
+     private static boolean rationEligible(IColony colony,ServerLevel level,IBuilding hall,AbstractEntityCitizen actor,boolean justReturned,boolean reserve){
