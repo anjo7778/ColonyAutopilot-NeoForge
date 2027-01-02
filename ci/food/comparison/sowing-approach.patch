@@ -1,0 +1,95 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -812,4 +812,6 @@
+       goal.grainTrip = false;
+       goal.replantSoil = null;
++      goal.sowingStep = null;
++      goal.stepDeadline = 0L;
+       goal.nextHarvest = 0L;
+       goal.raw = null;
+@@ -855,4 +857,6 @@
+       private boolean grainTrip;
+       private BlockPos replantSoil;
++      private BlockPos sowingStep;
++      private long stepDeadline;
+       private boolean exact;
+       private boolean mealTrip;
+@@ -1179,4 +1183,19 @@
+                                  } else if (this.travelOnly) {
++                                    // Only on a normal inbound grain walk. One adjacent
++                                    // dry step can put both wheat and farmland in reach.
++                                    if(!strict && this.grainTrip && !this.exact && this.replantSoil==null
++                                        && this.hallPos!=null && this.bush!=null && !this.bush.equals(this.hallPos)
++                                        && (this.stepDeadline==0L || this.sowingStep!=null && level.getGameTime()<this.stepDeadline)){
++                                        if(this.stepDeadline==0L)this.stepDeadline=Math.min(this.expires,level.getGameTime()+16);
++                                        this.sowingStep=FoundingGrain.sowingStep(level,this.actor,this.hallPos,this.bush,this.sowingStep);
++                                        if(this.sowingStep!=null && !WorkstationWalk.approach(level,this.actor,this.sowingStep,true))
++                                            return;
++                                    }
+                                     BlockPos reached = this.bush;
+                                     this.bush = null;
+                                     if (this.dryTrip) {
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -1143,4 +1143,61 @@
+         actor.getPersistentData().put(GRAIN_ROUTE,data);
+     }
+ 
++    // This is only a route preference. Harvest, payment, soil reach and
++    // permission are checked again from the actual position in work().
++    static BlockPos sowingStep(ServerLevel level,AbstractEntityCitizen actor,BlockPos expected,BlockPos crop,BlockPos prior){
++        var soil=crop.below();
++        if(!level.getServer().isSameThread() || !WorkstationWalk.entityActive(level,crop)
++            || !WorkstationWalk.entityActive(level,soil) || !level.getBlockState(crop).is(Blocks.WHEAT)
++            || level.getBlockState(crop).getValue(CropBlock.AGE)!=7 || !level.getBlockState(soil).is(Blocks.FARMLAND)
++            || actor.getEyePosition().distanceToSqr(Vec3.atCenterOf(soil))<=13.0
++            || !WorkstationWalk.activeDryFooting(level,actor) || !HutRecipeProcurement.inReach(level,actor,crop))return null;
++        var c=actor.getCitizenData();
++        if(c==null || c.getColony()==null || c.getInventory().getSlots()>128 || c.isWorking()
++            || c.getCitizenDiseaseHandler().isSick() || count(actor,Items.WHEAT_SEEDS)<2 || count(actor,Items.WHEAT)!=0
++            || actor.getPersistentData().contains(HARVEST) || FoundingFood.hasSupplyErrand(actor,level.getGameTime())
++            || CitizenWoodConversion.carrying(actor) || CarpenterPrerequisite.carrying(actor))return null;
++        var colony=c.getColony();
++        if(c.getJob()!=null || c.getWorkBuilding()!=null){
++            if(!(c.getJob() instanceof com.minecolonies.core.colony.jobs.JobBuilder)
++                || !(c.getWorkBuilding() instanceof com.minecolonies.core.colony.buildings.workerbuildings.BuildingBuilder hut)
++                || hut.getManualMode() || hut.hasWorkOrder() || hut.getColony()!=colony
++                || hut.isDeconstructed() || hut.getBuildingLevel()<1 || !level.isLoaded(hut.getID())
++                || colony.getServerBuildingManager().getBuilding(hut.getID())!=hut || !hut.getAllAssignedCitizen().contains(c)
++                || DashboardSiteSettings.protectedBuilding(colony,hut.getID()))return null;
++            var seat=hut.getModule(com.minecolonies.core.colony.buildings.modules.WorkerBuildingModule.class);
++            if(seat==null || seat.getHiringMode()==com.minecolonies.api.colony.buildings.HiringMode.MANUAL
++                || seat.getHiringMode()==com.minecolonies.api.colony.buildings.HiringMode.LOCKED)return null;
++        }
++        var hall=colony.getServerBuildingManager().getTownHall();
++        if(hall==null || !expected.equals(hall.getID()) || !level.isLoaded(expected)
++            || !(level.getBlockEntity(expected) instanceof TileEntityRack rack)
++            || !AutopilotConfig.masterOn() || !AutopilotConfig.productionPlanning(colony)
++            || !HutRecipeProcurement.withoutWarehouse(colony) || !PickupStock.current(colony,level,actor)
++            || !harvestReturnAllowed(colony,level,hall,actor) || dryPlot(actor,hall,soil)
++            || !allowed(colony,level,crop) || !allowed(colony,level,soil)
++            || Arrays.stream(rack.getPersistentData().getLongArray(PLOTS)).limit(512).noneMatch(k->k==soil.asLong())
++            || ProviderMilitary.changeHold(c,MilitaryApi.CitizenOperation.ECONOMIC_WORK,null,crop)!=null)return null;
++        var areas=nativeAreas(colony);
++        if(areas==null || assigned(areas,soil))return null;
++        var feet=WorkstationWalk.standingCell(level,actor);
++        for(var direction:Direction.Plane.HORIZONTAL){
++            var at=feet.relative(direction);
++            if(prior!=null && !prior.equals(at) || !WorkstationWalk.entityActive(level,at)
++                || !WorkstationWalk.entityActive(level,at.above()) || !WorkstationWalk.standable(level,at)
++                || !level.getFluidState(at).isEmpty() || !level.getFluidState(at.above()).isEmpty()
++                || !(level.isEmptyBlock(at) || level.getBlockState(at).is(Blocks.WHEAT))
++                || assigned(areas,at) || !allowed(colony,level,at) || !allowed(colony,level,at.below())
++                || Vec3.atBottomCenterOf(at).add(0,actor.getEyeHeight(),0).distanceToSqr(Vec3.atCenterOf(soil))>12.0
++                || !HutRecipeProcurement.visibleFromStand(level,at,crop)
++                || ProviderMilitary.changeHold(c,MilitaryApi.CitizenOperation.ECONOMIC_WORK,null,at)!=null)continue;
++            return at;
++        }
++        return null;
++    }
++
+     private static boolean dryPlot(AbstractEntityCitizen actor,IBuilding hall,BlockPos soil){
+         var association=actor.getPersistentData().getCompound(GRAIN_ROUTE);
+         return Math.abs(soil.getX()-hall.getID().getX())>32 || Math.abs(soil.getZ()-hall.getID().getZ())>32

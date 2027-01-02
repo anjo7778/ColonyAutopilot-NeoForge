@@ -1,0 +1,45 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -465,4 +465,7 @@
+    private static int freshCuts,faceCalls,faceSeeds;
++   private static int stepEligible,stepStart,stepCut,stepPaid;
++   private record SowVisit(BlockPos crop,long tick){}
++   private static final WeakHashMap<AbstractEntityCitizen,SowVisit> sowVisits=new WeakHashMap<>();
+    // Single synthetic run only. At most one extra ray per missed cut.
+    // Keep the original distance bound. Only inspect the exposed top face.
+@@ -503,4 +506,5 @@
+           +" freshCuts="+freshCuts+" faceCalls="+faceCalls+" faceSeeds="+faceSeeds
++          +" stepEligible="+stepEligible+" stepStart="+stepStart+" stepCut="+stepCut+" stepPaid="+stepPaid
+           +" freeNear="+freeNear+" farmerNear="+farmerNear+" otherNear="+otherNear;
+    }
+@@ -831,5 +835,13 @@
+                   cuts++;
+                   cutRole[cutRole(actor.getCitizenData())]++;
++                  var visit=sowVisits.remove(actor);
++                  if(visit!=null && visit.crop().equals(ripe) && level.getGameTime()-visit.tick()<=16){
++                     stepCut++;
++                     if(level.getBlockState(ripe).is(Blocks.WHEAT)){
++                        if(paidSeed-count(actor,Items.WHEAT_SEEDS)!=1 || level.getBlockState(ripe).getValue(CropBlock.AGE)!=0)
++                           throw new IllegalStateException("Unpaid sow after approach");
++                        stepPaid++;
++                     }
++                  }
+                   if(level.getBlockState(ripe).is(Blocks.WHEAT)){
+@@ -1203,5 +1215,6 @@
+         if(areas==null || assigned(areas,soil))return null;
+         var feet=WorkstationWalk.standingCell(level,actor);
++        if(prior==null){stepEligible++;sowVisits.remove(actor);}
+         for(var direction:Direction.Plane.HORIZONTAL){
+             var at=feet.relative(direction);
+@@ -1213,5 +1226,10 @@
+                 || !HutRecipeProcurement.visibleFromStand(level,at,crop)
+                 || ProviderMilitary.changeHold(c,MilitaryApi.CitizenOperation.ECONOMIC_WORK,null,at)!=null)continue;
++            if(feet.distManhattan(at)!=1 || at.getY()!=feet.getY() || prior!=null && !prior.equals(at)
++                || !level.isLoaded(at) || assigned(areas,at) || !WorkstationWalk.activeDryFooting(level,actor)
++                || cutRole(c)>1 || count(actor,Items.WHEAT)!=0)
++                throw new IllegalStateException("Unexpected sowing step");
++            if(prior==null){stepStart++;sowVisits.put(actor,new SowVisit(crop.immutable(),level.getGameTime()));}
+             return at;
+         }
+         return null;
