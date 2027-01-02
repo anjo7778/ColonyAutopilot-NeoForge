@@ -1,0 +1,23 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -917,5 +917,20 @@
+                         refillAt=empty;
++                     int loadBefore=count(actor,Items.WHEAT);
++                     var dutiesBefore=actor.getCitizenData().getJob();
+                      planting=sowCarried(colony,level,hall,rack,actor,refillAt,seed,priorSeed);
++                     if(!refillAt.equals(ripe.below())){
++                        int used=paidSeed-count(actor,Items.WHEAT_SEEDS);
++                        if(priorSeed!=paidSeed || paidSeed<=8 || cutRole(actor.getCitizenData())!=1
++                            || !refillAt.equals(empty) || eye.distanceToSqr(seedFace(eye,ripe.below()))<=13.0
++                            || actor.getCitizenData().getJob()!=dutiesBefore || loadBefore!=count(actor,Items.WHEAT)
++                            || !level.isEmptyBlock(ripe) || used!=(planting==null?0:1)
++                            || used==1 && (!level.getBlockState(empty.above()).is(Blocks.WHEAT)
++                                || level.getBlockState(empty.above()).getValue(CropBlock.AGE)!=0))
++                           throw new IllegalStateException("Alternate seed changed task, receipt or grain");
++                        ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} carryGap used={} held={} empty={} load={}",
++                            level.getGameTime(),used,paidSeed,vacant,loadBefore);
++                     }
+                   }
+                   if(planting==null && paidSeed>priorSeed && paidSeed>=2 && !HutRecipeProcurement.inReach(level,actor,ripe.below())){
+                      int carried=count(actor,Items.WHEAT);

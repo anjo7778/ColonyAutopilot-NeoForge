@@ -1,0 +1,31 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -1159,4 +1159,20 @@
+     private static final int[] edgeStop=new int[11];
++    // A paid planting puts the crop directly in the previous soil ray.
++    // This confirms the completed action only. The adjacent till and
++    // subsequent planting each still require a fresh exposed soil hit.
++    private static boolean visibleRefill(ServerLevel level,AbstractEntityCitizen actor,BlockPos first){
++        var eyes=actor.getEyePosition();
++        var end=Vec3.atCenterOf(first);
++        if(eyes.distanceToSqr(end)>13.0 || !level.isLoaded(first.above()))return false;
++        var wheat=level.getBlockState(first.above());
++        if(!wheat.is(Blocks.WHEAT) || wheat.getValue(CropBlock.AGE)!=0)return false;
++        var hit=level.clip(new net.minecraft.world.level.ClipContext(eyes,end,
++            net.minecraft.world.level.ClipContext.Block.OUTLINE,net.minecraft.world.level.ClipContext.Fluid.NONE,actor));
++        return hit.getType()==net.minecraft.world.phys.HitResult.Type.BLOCK
++            && (hit.getBlockPos().equals(first) || hit.getBlockPos().equals(first.above()))
++            && eyes.distanceToSqr(hit.getLocation())<=13.0;
++    }
++
+     // A successful refill may already put the worker beside a legal
+     // new bank. Reuse only the proof of return from the current stand.
+     // Never replace a chosen walk, an adjacent refill or a harvest.
+@@ -1174,5 +1190,5 @@
+             !TickBudget.optional()?3:!activeReturnReady(colony,level,hall,actor,stand)?4:
+             !plots.contains(first.asLong()) || !level.getBlockState(first).is(Blocks.FARMLAND)?5:
+-            !HutRecipeProcurement.inReach(level,actor,first)?6:!bag.getStackInSlot(hoe).is(Items.WOODEN_HOE)
++            !visibleRefill(level,actor,first)?6:!bag.getStackInSlot(hoe).is(Items.WOODEN_HOE)
+             || !ItemStack.isSameItemSameComponents(bag.getStackInSlot(seed),new ItemStack(Items.WHEAT_SEEDS))?7:
+             !colony.getPermissions().hasPermission(owner,Action.BREAK_BLOCKS)

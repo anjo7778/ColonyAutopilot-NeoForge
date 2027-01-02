@@ -92,6 +92,9 @@ on:
       first_ripe_serving:
         type: boolean
         default: false
+      refilled_sight:
+        type: boolean
+        default: false
       farmer_meal_receipt:
         type: boolean
         default: false
@@ -242,6 +245,7 @@ jobs:
       PAID_KIT_DEPARTURE: ${{ inputs.paid_kit_departure }}
       FARMER_RESIDENCE_CARE: ${{ inputs.farmer_residence_care }}
       RESIDENCE_GATE_OBSERVER: ${{ inputs.residence_gate_observer }}
+      REFILLED_SIGHT: ${{ inputs.refilled_sight }}
       FARMER_MEAL_RECEIPT: ${{ inputs.farmer_meal_receipt }}
       REFILL_ROW_EDGE: ${{ inputs.refill_row_edge }}
       EMPTY_FARM_QUEUE: ${{ inputs.empty_farm_queue }}
@@ -375,6 +379,9 @@ jobs:
           fi
           if [ "$RESIDENCE_GATE_OBSERVER" = true ]; then
             test "$FARMER_RESIDENCE_CARE" = true
+          fi
+          if [ "$REFILLED_SIGHT" = true ]; then
+            test "$FARMER_MEAL_RECEIPT" = true
           fi
           if [ "$FARMER_MEAL_RECEIPT" = true ]; then
             test "$REFILL_ROW_EDGE" = true
@@ -892,6 +899,12 @@ jobs:
                                                                                                                                                               git apply --recount ci/food/comparison/farmer-meal-receipt.patch
                                                                                                                                                               git apply --recount ci/food/comparison/farmer-meal-receipt-regression.patch
                                                                                                                                                               git apply --recount ci/food/comparison/refill-row-blockers.patch
+                                                                                                                                                              if [ "$REFILLED_SIGHT" = true ]; then
+                                                                                                                                                                git apply --recount ci/food/comparison/refilled-sight.patch
+                                                                                                                                                                git apply --recount ci/food/comparison/refilled-sight-regression.patch
+                                                                                                                                                                git apply --recount ci/food/comparison/carry-to-vacancy.patch
+                                                                                                                                                                git apply --recount ci/food/comparison/carry-to-vacancy-regression.patch
+                                                                                                                                                              fi
                                                                                                                                                             fi
                                                                                                                                                           fi
                                                                                                                                                         fi

@@ -1,0 +1,21 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -1171,5 +1171,8 @@
+         var hit=level.clip(new net.minecraft.world.level.ClipContext(eyes,end,
+             net.minecraft.world.level.ClipContext.Block.OUTLINE,net.minecraft.world.level.ClipContext.Fluid.NONE,actor));
++        if(hit.getType()==net.minecraft.world.phys.HitResult.Type.BLOCK && hit.getBlockPos().equals(first.above())
++            && eyes.distanceToSqr(hit.getLocation())<=13.0)
++            ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} refillSight age=0 role={}",level.getGameTime(),cutRole(actor.getCitizenData()));
+         return hit.getType()==net.minecraft.world.phys.HitResult.Type.BLOCK
+             && (hit.getBlockPos().equals(first) || hit.getBlockPos().equals(first.above()))
+             && eyes.distanceToSqr(hit.getLocation())<=13.0;
+@@ -1213,5 +1216,9 @@
+             if(held<=8 || cutRole(c)>1 || c.isChild() || c.isWorking() || tag.contains(BANK_HINT)
++                || !HutRecipeProcurement.inReach(level,actor,at) || !hit.getBlockPos().equals(at)
++                || hit.getDirection()!=Direction.UP || actor.getEyePosition().distanceToSqr(hit.getLocation())>13.0
++                || actor.getEyePosition().distanceToSqr(Vec3.atCenterOf(first))>13.0
++                || level.getBlockState(first.above()).getValue(CropBlock.AGE)!=0
+                 || at.distSqr(first)!=1 || !level.getBlockState(first.above()).is(Blocks.WHEAT)
+                 || !irrigated(level,at) || !activeReturnReady(colony,level,hall,actor,stand)
+                 || assigned(areas,at) || plots.contains(at.asLong()) || recorded>=plotLimit(colony,level,hall)

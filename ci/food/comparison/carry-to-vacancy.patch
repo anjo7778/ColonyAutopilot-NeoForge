@@ -1,0 +1,30 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -903,5 +903,17 @@
+                   if(planting==null && paidSeed==priorSeed && paidSeed>8 && seed>=0
+-                      && level.isEmptyBlock(ripe) && !HutRecipeProcurement.inReach(level,actor,ripe.below()))
+-                     planting=sowCarried(colony,level,hall,rack,actor,ripe.below(),seed,priorSeed);
++                      && level.isEmptyBlock(ripe) && !HutRecipeProcurement.inReach(level,actor,ripe.below())){
++                     // No seed dropped and even the closest top face is beyond reach.
++                     // Substitute the existing vacancy for this single carried-seed
++                     // attempt. Do not retry a cancelled interaction or spend twice.
++                     var refillAt=ripe.below();
++                     var eye=actor.getEyePosition();
++                     if(empty!=null && plots.size()<=96 && vacant>=Math.max(4,Math.ceilDiv(plots.size(),8))
++                         && actor.getCitizenData().getJob() instanceof com.minecolonies.core.colony.jobs.JobBuilder
++                         && eye.distanceToSqr(seedFace(eye,refillAt))>13.0 && eye.distanceToSqr(seedFace(eye,empty))<=13.0
++                         && level.isLoaded(empty) && plots.contains(empty.asLong()) && empty.getY()==refillAt.getY()
++                         && RecoveryWindow.awake(actor.getCitizenData(),level) && !actor.isUsingItem())
++                        refillAt=empty;
++                     planting=sowCarried(colony,level,hall,rack,actor,refillAt,seed,priorSeed);
++                  }
+                   if(planting==null && paidSeed>priorSeed && paidSeed>=2 && !HutRecipeProcurement.inReach(level,actor,ripe.below())){
+                      int carried=count(actor,Items.WHEAT);
+@@ -1780,4 +1792,4 @@
+     // When the cut returned no new seeds, a plain carried surplus can
+-    // still pay for this exact cell. No travelling, borrowing or repeat use.
++    // still pay for one registered cell. No travelling, borrowing or repeat use.
+     private static String sowCarried(IColony colony,ServerLevel level,IBuilding hall,TileEntityRack rack,
+                                      AbstractEntityCitizen actor,BlockPos soil,int slot,int before){
+         var c=actor.getCitizenData();
