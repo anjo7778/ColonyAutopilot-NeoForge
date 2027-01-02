@@ -1,0 +1,102 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFarmField.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFarmField.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFarmField.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFarmField.java
+@@ -166,6 +166,9 @@
+                     && seat.getHiringMode()!=com.minecolonies.api.colony.buildings.HiringMode.MANUAL
+                     && seat.getHiringMode()!=com.minecolonies.api.colony.buildings.HiringMode.LOCKED){
++                    HutRecipeProcurement.firstFieldHoe(colony,level,hall,rack,worker,farm,()->
++                        hasKit(worker) && firstField(colony,level,hall,worker,farm) && !FoundingFood.ownsMovement(worker)
++                        && seat.getAssignedCitizen().contains(worker.getCitizenData())
++                        && seat.getHiringMode()!=com.minecolonies.api.colony.buildings.HiringMode.MANUAL
++                        && seat.getHiringMode()!=com.minecolonies.api.colony.buildings.HiringMode.LOCKED);
+                     var site=GrowthDirector.foundingFieldSite(level,farm,null);
+                     if(site!=null && permittedSite(colony,level,farm,site,null)
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+@@ -6129,4 +6129,95 @@
+ 
++    // One opportunity on the actual paid kit receipt. Never delay or divert
++    // the field trip, repair an existing tool, or draw from a co-worker.
++    static String firstFieldHoe(IColony colony,ServerLevel level,IBuilding hall,TileEntityRack rack,
++                                AbstractEntityCitizen worker,BuildingFarmer farm,java.util.function.BooleanSupplier eligible){
++        var c=worker.getCitizenData();
++        var bag=c.getInventory();
++        var inv=rack.getInventory();
++        var hoe=new ItemStack(Items.WOODEN_HOE);
++        if(!eligible.getAsBoolean() || bag.getSlots()>128 || inv.getSlots()>128
++            || !ToolProgression.allows(colony,hoe) || !inReach(level,worker,hall.getID())
++            || !farm.getOpenRequestsOfType(c.getId(),TypeToken.of(Tool.class)).isEmpty())return "ineligible";
++        int uses=0;
++        for(int i=0;i<bag.getSlots();i++){
++            var tool=bag.getStackInSlot(i);
++            if(!tool.is(ItemTags.HOES))continue;
++            if(!tool.isDamageableItem() || !tool.is(Items.WOODEN_HOE))return "other_tool";
++            uses+=tool.getMaxDamage()-tool.getDamageValue();
++        }
++        // One small field pass. Do not buy a speculative first tool.
++        if(uses<=0 || uses>=32)return "life";
++        if(!ItemHandlerHelper.insertItemStacked(bag,hoe.copy(),true).isEmpty())return "full";
++        if(EmergencySupplies.count(farm,s->s.is(ItemTags.HOES))!=0
++            || EmergencySupplies.count(hall,s->s.is(ItemTags.HOES))!=0)return "stock";
++        var view=PickupStock.inspect(colony,level,hall,rack,hoe);
++        if(!view.complete() || view.minimum() || view.request() || view.reserved()!=0 || view.transit()!=0
++            || view.hall()!=0 || view.warehouse()!=0)return "claim";
++        var bench=station(colony,level,hall,rack,null,ProtectedZones.footprintsFor(colony));
++        if(bench==null || !inReach(level,worker,bench.table()) || !validStation(colony,level,bench,null)
++            || !level.mayInteract(HutPlacement.owner(colony,level),bench.table())
++            || ProviderMilitary.changeHold(c,MilitaryApi.CitizenOperation.ECONOMIC_WORK,null,bench.table())!=null)return "table";
++        // Bound the search to plain, extractable, uncommitted inputs for a
++        // wooden hoe. The ordinary recipe engine verifies every table result.
++        Map<ItemStorage,Integer> available=new LinkedHashMap<>();
++        for(int i=0;i<inv.getSlots();i++){
++            var part=inv.getStackInSlot(i);
++            if(!SupplyAcquisitions.plain(part) || !(part.is(ItemTags.LOGS) || part.is(ItemTags.PLANKS)
++                || part.is(Items.STICK)))continue;
++            if(!ItemStack.matches(part,inv.extractItem(i,part.getCount(),true)))return "locked";
++            available.merge(key(part),part.getCount(),Integer::sum);
++            if(available.size()>6)return "budget";
++        }
++        available.replaceAll((key,count)->Math.min(4,count));
++        available.entrySet().removeIf(e->!PickupStock.authorize(colony,level,hall,rack,worker,
++            e.getKey().getItemStack().copyWithCount(e.getValue()),4,-1));
++        if(available.isEmpty())return "materials";
++        var before=new Trial(inv,available);
++        var plan=new Search(level).ensure(before,hoe,new HashSet<>(),0);
++        if(plan==null || plan.steps.isEmpty() || plan.steps.size()>3 || plan.count(hoe)!=1
++            || !ItemStack.matches(plan.steps.getLast().result(),hoe))return "recipe";
++        for(var step:plan.steps){
++            var output=step.result();
++            if(step.bill()==null || !SupplyAcquisitions.plain(output)
++                || !(output.is(ItemTags.PLANKS) || output.is(Items.STICK) || output.is(Items.WOODEN_HOE))
++                || step.bill().inputs().stream().noneMatch(s->!s.isEmpty()))return "bill";
++        }
++        // Each Step.after is cumulative. Commit only the verified final
++        // snapshot, leaving all intermediate change in the Hall.
++        for(var e:available.entrySet())if(!PickupStock.authorize(colony,level,hall,rack,worker,
++            e.getKey().getItemStack().copyWithCount(e.getValue()),4,-1))return "changed";
++        if(!eligible.getAsBoolean() || !validStation(colony,level,bench,null)
++            || !inReach(level,worker,bench.table()) || rack.getInventory()!=inv
++            || !before.commit(inv,plan.steps.getLast()))return "stale";
++        recordFoundingTool(rack,hoe);
++        worker.swing(InteractionHand.MAIN_HAND);
++        rack.setChanged();
++        stockChanged(colony);
++        for(int i=0;i<inv.getSlots();i++){
++            if(!ItemStack.matches(hoe,inv.getStackInSlot(i)))continue;
++            var move=PickupTransaction.quote(inv,i,bag,hoe,level.getGameTime());
++            if(move==null)return "stored";
++            var outcome=move.commit(level.getGameTime(),()->eligible.getAsBoolean()
++                && c.getInventory()==bag && rack.getInventory()==inv && ToolProgression.allows(colony,hoe)
++                && farm.getOpenRequestsOfType(c.getId(),TypeToken.of(Tool.class)).isEmpty()
++                && PickupStock.authorize(colony,level,hall,rack,worker,hoe,1,-1),
++                loose->Block.popResource(level,hall.getID(),loose));
++            rack.setChanged();
++            stockChanged(colony);
++            return outcome==PickupTransaction.Result.MOVED?"carried":"stored_"+outcome;
++        }
++        return "stored";
++    }
++
+     static boolean localHoeBlocked(ICitizenData c,ServerLevel level){
+         if(!(c.getWorkBuilding() instanceof BuildingFarmer farm) || !(c.getJob() instanceof JobFarmer)

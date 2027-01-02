@@ -1,0 +1,53 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFarmField.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFarmField.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFarmField.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFarmField.java
+@@ -166,10 +166,29 @@
+                     && seat.getHiringMode()!=com.minecolonies.api.colony.buildings.HiringMode.LOCKED){
+-                    HutRecipeProcurement.firstFieldHoe(colony,level,hall,rack,worker,farm,()->
++                    java.util.function.ToIntFunction<net.minecraft.world.item.Item> total=item->
++                        java.util.stream.Stream.of((net.neoforged.neoforge.items.IItemHandler)bag,source)
++                        .mapToInt(h->java.util.stream.IntStream.range(0,h.getSlots()).map(j->{
++                            var s=h.getStackInSlot(j);
++                            return s.is(item)?s.getCount():0;
++                        }).sum()).sum();
++                    var toolItem=net.minecraft.world.item.Items.WOODEN_HOE;
++                    var seedItem=net.minecraft.world.item.Items.WHEAT_SEEDS;
++                    int tools=total.applyAsInt(toolItem),seeds=total.applyAsInt(seedItem);
++                    var previous=worker.getCitizenData().getJob();
++                    var resultHoe=HutRecipeProcurement.firstFieldHoe(colony,level,hall,rack,worker,farm,()->
+                         hasKit(worker) && firstField(colony,level,hall,worker,farm) && !FoundingFood.ownsMovement(worker)
+                         && seat.getAssignedCitizen().contains(worker.getCitizenData())
+                         && seat.getHiringMode()!=com.minecolonies.api.colony.buildings.HiringMode.MANUAL
+                         && seat.getHiringMode()!=com.minecolonies.api.colony.buildings.HiringMode.LOCKED);
++                    int delta=total.applyAsInt(toolItem)-tools;
++                    if(delta!=(resultHoe.equals("carried") || resultHoe.startsWith("stored")?1:0)
++                        || resultHoe.equals("carried") && java.util.stream.IntStream.range(0,bag.getSlots())
++                            .noneMatch(j->ItemStack.matches(bag.getStackInSlot(j),new ItemStack(toolItem)))
++                        || !hasKit(worker) || move.released()!=1 || seeds!=total.applyAsInt(seedItem)
++                        || worker.getCitizenData().getJob()!=previous || worker.getCitizenData().getWorkBuilding()!=farm)
++                        throw new IllegalStateException("Unbalanced first field hoe or changed assignment");
++                    ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} kitHoe result={} delta={} seeds={} kit=1",level.getGameTime(),resultHoe,delta,seeds);
+                     var site=GrowthDirector.foundingFieldSite(level,farm,null);
+                     if(site!=null && permittedSite(colony,level,farm,site,null)
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+@@ -6200,4 +6200,16 @@
+             || !before.commit(inv,plan.steps.getLast()))return "stale";
++        Map<Item,Integer> expected=new HashMap<>(),actual=new HashMap<>();
++        for(var step:plan.steps){
++            for(var input:step.bill().inputs())if(!input.isEmpty())expected.merge(input.getItem(),-input.getCount(),Integer::sum);
++            expected.merge(step.result().getItem(),step.result().getCount(),Integer::sum);
++        }
++        for(int i=0;i<inv.getSlots();i++){
++            var old=before.slots[i];
++            var fresh=inv.getStackInSlot(i);
++            if(!old.isEmpty())actual.merge(old.getItem(),-old.getCount(),Integer::sum);
++            if(!fresh.isEmpty())actual.merge(fresh.getItem(),fresh.getCount(),Integer::sum);
++        }
++        expected.values().removeIf(v->v==0);
++        actual.values().removeIf(v->v==0);
++        if(!expected.equals(actual) || actual.values().stream().noneMatch(v->v<0))throw new IllegalStateException("Field hoe debit differs from native bills");
++        ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} hoeBill uses={} steps={} balanced=true",level.getGameTime(),uses,plan.steps.size());
+         recordFoundingTool(rack,hoe);
+         worker.swing(InteractionHand.MAIN_HAND);

@@ -62,6 +62,9 @@ on:
       blocking_hoe_ration:
         type: boolean
         default: false
+      field_hoe:
+        type: boolean
+        default: false
       population:
         type: string
         required: true
@@ -83,6 +86,7 @@ jobs:
       PAID_KIT_DEPARTURE: ${{ inputs.paid_kit_departure }}
       FARMER_RESIDENCE_CARE: ${{ inputs.farmer_residence_care }}
       RESIDENCE_GATE_OBSERVER: ${{ inputs.residence_gate_observer }}
+      FIELD_HOE: ${{ inputs.field_hoe }}
       BLOCKING_HOE_RATION: ${{ inputs.blocking_hoe_ration }}
       SINGLE_WHEAT_OWNER: ${{ inputs.single_wheat_owner }}
       FARM_RACK_RETURN: ${{ inputs.farm_rack_return }}
@@ -163,6 +167,9 @@ jobs:
           fi
           if [ "$RESIDENCE_GATE_OBSERVER" = true ]; then
             test "$FARMER_RESIDENCE_CARE" = true
+          fi
+          if [ "$FIELD_HOE" = true ]; then
+            test "$BLOCKING_HOE_RATION" = true
           fi
           if [ "$BLOCKING_HOE_RATION" = true ]; then
             test "$SINGLE_WHEAT_OWNER" = true
@@ -327,6 +334,10 @@ jobs:
                                                   if [ "$BLOCKING_HOE_RATION" = true ]; then
                                                     git apply --recount ci/food/comparison/blocking-hoe-ration.patch
                                                     git apply --recount ci/food/comparison/blocking-hoe-ration-regression.patch
+                                                    if [ "$FIELD_HOE" = true ]; then
+                                                      git apply --recount ci/food/comparison/field-hoe.patch
+                                                      git apply --recount ci/food/comparison/field-hoe-regression.patch
+                                                    fi
                                                   fi
                                                 fi
                                               fi
