@@ -1,0 +1,49 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -493,3 +493,4 @@
+           +" rowGate[hint,worker,other,seed,wear,return,footing,rest]="+Arrays.toString(rowGate)
++          +" passGap[reviews,ripe,near,legal,attempts,paid]="+Arrays.toString(passGap)
+           +" rowEnd[feet,expiredBefore,expiredWalking,expiredAfter,invalidBefore,invalidWalking,invalidAfter]="+Arrays.toString(rowEnd)
+@@ -2168,3 +2169,5 @@
+    // five nearby blocks, one ray and one actual use. No new route proofs.
++   private static final int[] passGap=new int[6];
+    static boolean passingGap(ServerLevel level,AbstractEntityCitizen worker,BlockPos expected,BlockPos crop){
++      passGap[0]++;
+       var c=worker.getCitizenData();
+@@ -2178,3 +2181,4 @@
+           || !WorkstationWalk.activeDryFooting(level,worker) || HutRecipeProcurement.inReach(level,worker,crop))return false;
++      passGap[1]++;
+       var feet=WorkstationWalk.standingCell(level,worker);
+@@ -2188,3 +2192,4 @@
+       if(soil==null || !TickBudget.optional())return false;
++      passGap[2]++;
+       var colony=c.getColony();
+@@ -2208,4 +2213,5 @@
+           || !paidWorkReady(level,worker,soil,false))return false;
++      passGap[3]++;
+       var eyes=worker.getEyePosition();
+       var top=seedFace(eyes,soil);
+@@ -2219,4 +2225,23 @@
+           || count(worker,Items.WHEAT_SEEDS)<=8 || count(worker,Items.WHEAT)!=0)return false;
++      var oldJob=c.getJob();
++      var jobSite=c.getWorkBuilding();
++      int initial=count(worker,Items.WHEAT_SEEDS);
++      var boundaries=nativeAreas(colony);
++      if(cutRole(c)>1 || !level.isEmptyBlock(soil.above()) || !level.getBlockState(soil).is(Blocks.FARMLAND)
++          || boundaries==null || assigned(boundaries,soil) || dryPlot(worker,hall,soil)
++          || !rowDuty(colony,level,hall,worker) || worker.getPersistentData().contains(HARVEST)
++          || !hit.getBlockPos().equals(soil) || eyes.distanceToSqr(hit.getLocation())>13 || hit.getDirection()!=Direction.UP
++          || !level.getBlockState(crop).is(Blocks.WHEAT) || level.getBlockState(crop).getValue(CropBlock.AGE)!=7)
++          throw new IllegalStateException("Unauthorized refill during harvest walk");
++      passGap[4]++;
+       interactPlot(level,worker,HutPlacement.owner(colony,level),hit,slot,"seeded a gap on the harvest walk");
++      var after=level.getBlockState(soil.above());
++      int debit=initial-count(worker,Items.WHEAT_SEEDS);
++      if(debit!=(after.is(Blocks.WHEAT)?1:0) || debit==1 && after.getValue(CropBlock.AGE)!=0
++          || c.getJob()!=oldJob || c.getWorkBuilding()!=jobSite || count(worker,Items.WHEAT)!=0
++          || !feet.equals(WorkstationWalk.standingCell(level,worker)) || !level.getBlockState(crop).is(Blocks.WHEAT))
++          throw new IllegalStateException("Passing refill changed work, wheat, stand or payment");
++      passGap[5]+=debit;
+       return true;
+    }

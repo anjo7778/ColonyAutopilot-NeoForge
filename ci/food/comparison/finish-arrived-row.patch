@@ -1,0 +1,67 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -1840,5 +1840,5 @@
+                                              BlockPos original = this.replantSoil;
+                                              this.replantSoil = null;
+-                                             String result = original == null ? FoundingGrain.work(colony, level, hall, this.actor)
++                                             String result = original == null ? FoundingGrain.work(colony, level, hall, this.actor,bankArrival?reached:null)
+                                                 : level.getBlockEntity(hall.getID()) instanceof TileEntityRack rack
+                                                    ? FoundingGrain.replantIdle(colony,level,hall,rack,this.actor,original,bankArrival) : null;
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -620,3 +620,7 @@
+    static String work(IColony colony, ServerLevel level, IBuilding hall, AbstractEntityCitizen actor) {
++      return work(colony,level,hall,actor,null);
++   }
++
++   static String work(IColony colony, ServerLevel level, IBuilding hall, AbstractEntityCitizen actor,BlockPos arrivedBank) {
+       if(FoundingFood.paidBillWalk(actor,level.getGameTime()))return null;
+@@ -714,3 +718,4 @@
+             BlockPos empty = null;
+             int vacant=0;
++            boolean reachableOnArrival=false;
+             boolean reachableCut=false;
+@@ -735,3 +740,8 @@
+                   BlockState plant = level.getBlockState(soil.above());
++                  if(arrivedBank!=null && !reachableOnArrival && grain==0 && seed>=0 && hoe>=0 && plots.size()<=96){
++                     if(plant.isAir())reachableOnArrival=HutRecipeProcurement.inReach(level,actor,soil);
++                     else if(plant.is(Blocks.WHEAT) && plant.getValue(CropBlock.AGE)==7)
++                        reachableOnArrival=HutRecipeProcurement.inReach(level,actor,soil.above());
++                  }
+                   if(plant.isAir())vacant++;
+                   else if(checkCuts && !reachableCut && plant.is(Blocks.WHEAT)
+@@ -854,5 +864,35 @@
+             }
+ 
++            // Arrival is the last point where the chosen edge can be
++            // worked without another trip. Preserve the ordinary priority
++            // for a payable return, a local refill and a cut within reach.
++            if(arrivedBank!=null && !reachableOnArrival && grain==0 && seed>=0 && hoe>=0 && plots.size()<=96
++                && (ripe==null || !HutRecipeProcurement.inReach(level,actor,ripe))
++                && (empty==null || !HutRecipeProcurement.inReach(level,actor,empty))
++                && bag.getStackInSlot(hoe).is(Items.WOODEN_HOE) && plots.size()<plotLimit(colony,level,hall)){
++               var ticket=rowWalks.get(actor);
++               var note=actor.getPersistentData().getCompound(BANK_HINT);
++               var worker=actor.getCitizenData();
++               var soil=arrivedBank.below();
++               if(ticket!=null && ticket.hint()==note && ticket.hall().get()==hall && note.contains("edgeStart")
++                   && note.contains("edgeDeparted") && note.getLong("edgeDeparted")==ticket.started()
++                   && ticket.started()<=level.getGameTime() && level.getGameTime()-ticket.started()<=600
++                   && ticket.employed()==(worker.getJob()!=null) && ticket.job().get()==worker.getJob()
++                   && ticket.work().get()==worker.getWorkBuilding() && note.getLong("soil")==soil.asLong()
++                   && WorkstationWalk.standingCell(level,actor).equals(arrivedBank)
++                   && actor.position().distanceToSqr(Vec3.atBottomCenterOf(arrivedBank))<0.4
++                   && !actor.isUsingItem() && RecoveryWindow.awake(worker,level)
++                   && HutRecipeProcurement.inReach(level,actor,soil) && activeReturnReady(colony,level,hall,actor,arrivedBank)
++                   && rowTime(level,hall,actor,note) && edgeReady(colony,level,hall,rack,actor)){
++                  var live=bank(colony,level,hall,rack,actor,plots,allowed);
++                  if(live!=null && !live.searched() && live.soil().equals(soil)){
++                     return workBank(colony,level,hall,rack,actor,owner,plots,live,hoe,false);
++                  }
++               }
++            }
++
+             if (ripe != null) {
+                int priorSeed=count(actor,Items.WHEAT_SEEDS);

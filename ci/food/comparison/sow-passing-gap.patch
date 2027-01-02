@@ -1,0 +1,85 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -1330,3 +1330,4 @@
+       goal.replantSoil = null;
++      goal.passedGap = false;
+       goal.sowingStep = null;
+       goal.stepDeadline = 0L;
+@@ -1410,3 +1411,4 @@
+       private BlockPos replantSoil;
++      private boolean passedGap;
+       private BlockPos sowingStep;
+       private long stepDeadline;
+@@ -1711,3 +1713,13 @@
+                   if (!this.grainTrip && !this.mealTrip && !this.herdTrip || level.getGameTime() >= this.nextHarvest) {
++                     // Only along an ongoing outward harvest route. Never
++                     // turn, wait for a seed, change the goal or walk back.
++                     if(this.grainTrip && this.travelOnly && !this.passedGap && !this.rackPickup
++                         && this.replantSoil==null && this.hallPos!=null && this.bush!=null
++                         && !this.hallPos.equals(this.bush) && this.sowingStep==null && this.stepDeadline==0L
++                         && (this.grainJourney==null || this.grainJourney.task()==FoundingGrain.GrainTask.PLOT)
++                         && this.actor.tickCount%8==0 && TickBudget.optional() && this.canUse()){
++                        this.passedGap=FoundingGrain.passingGap(level,this.actor,this.hallPos,
++                            this.grainJourney==null?this.bush:this.grainJourney.soil().above());
++                     }
+                      if (!this.rackPickup || this.bush == null) {
+                         boolean strict = this.grainJourney != null || this.dryTrip || FoundingTimber.dryGathering(this.raw);
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -2165,3 +2165,66 @@
+    }
+ 
++   // Walking over the fallback plots on the way to a ripe crop is an
++   // opportunity to refill one gap without starting another walk. At most
++   // five nearby blocks, one ray and one actual use. No new route proofs.
++   static boolean passingGap(ServerLevel level,AbstractEntityCitizen worker,BlockPos expected,BlockPos crop){
++      var c=worker.getCitizenData();
++      if(!level.getServer().isSameThread() || c==null || c.getColony()==null || c.isWorking() || c.isChild()
++          || c.isPaused() || c.isAsleep() || worker.isUsingItem() || !level.isDay()
++          || c.getJob()!=null && !(c.getJob() instanceof com.minecolonies.core.colony.jobs.JobBuilder)
++          || c.getInventory().getSlots()>128 || !level.isLoaded(crop) || !level.isLoaded(expected)
++          || !level.getBlockState(crop).is(Blocks.WHEAT) || level.getBlockState(crop).getValue(CropBlock.AGE)!=7
++          || !WorkstationWalk.activeDryFooting(level,worker) || HutRecipeProcurement.inReach(level,worker,crop))return false;
++      var feet=WorkstationWalk.standingCell(level,worker);
++      BlockPos soil=null;
++      for(var side:List.of(Direction.DOWN,Direction.NORTH,Direction.SOUTH,Direction.EAST,Direction.WEST)){
++         var at=side==Direction.DOWN?feet.below():feet.below().relative(side);
++         if(level.isLoaded(at) && level.isLoaded(at.above()) && level.getBlockState(at).is(Blocks.FARMLAND)
++             && level.isEmptyBlock(at.above())){soil=at;break;}
++      }
++      if(soil==null || !TickBudget.optional())return false;
++      var colony=c.getColony();
++      var hall=colony.getServerBuildingManager().getTownHall();
++      if(hall==null || !hall.getID().equals(expected) || !(level.getBlockEntity(expected) instanceof TileEntityRack rack)
++          || dryPlot(worker,hall,soil) || !rowDuty(colony,level,hall,worker)
++          || worker.getPersistentData().contains(HARVEST) || FoundingTimber.carrying(worker)
++          || HutRecipeProcurement.onDelivery(worker) || FoundingFood.nativeResting(worker)
++          || !AutopilotConfig.hutProcurement(colony) || !GovernorSettings.enabled(colony)
++          || !GovernorSettings.permits(colony,StrategicPolicy.Category.SPENDING))return false;
++      var saved=rack.getPersistentData().getLongArray(PLOTS);
++      if(saved.length>96 || Arrays.stream(saved).noneMatch(k->k==crop.below().asLong()))return false;
++      var bag=c.getInventory();
++      var unit=new ItemStack(Items.WHEAT_SEEDS);
++      int slot=0;
++      while(slot<bag.getSlots() && !ItemStack.isSameItemSameComponents(bag.getStackInSlot(slot),unit))slot++;
++      if(slot>=bag.getSlots() || !verifiedVacancy(colony,level,hall,rack,worker,soil,slot)
++          || !paidWorkReady(level,worker,soil,false))return false;
++      var eyes=worker.getEyePosition();
++      var top=seedFace(eyes,soil);
++      if(eyes.distanceToSqr(top)>13.0)return false;
++      var hit=level.clip(new net.minecraft.world.level.ClipContext(eyes,top,
++          net.minecraft.world.level.ClipContext.Block.OUTLINE,net.minecraft.world.level.ClipContext.Fluid.NONE,worker));
++      if(hit.getType()!=net.minecraft.world.phys.HitResult.Type.BLOCK || !hit.getBlockPos().equals(soil)
++          || hit.getDirection()!=Direction.UP || eyes.distanceToSqr(hit.getLocation())>13.0)return false;
++      var view=PickupStock.inspect(colony,level,hall,rack,unit);
++      if(!view.complete() || view.request() || view.minimum() || view.reserved()!=0 || view.transit()!=0
++          || !ItemStack.isSameItemSameComponents(bag.getStackInSlot(slot),unit)
++          || count(worker,Items.WHEAT_SEEDS)<=8 || count(worker,Items.WHEAT)!=0)return false;
++      interactPlot(level,worker,HutPlacement.owner(colony,level),hit,slot,"seeded a gap on the harvest walk");
++      return true;
++   }
++
+    private static void revisitRow(IColony colony,ServerLevel level,IBuilding hall,AbstractEntityCitizen worker,BlockPos soil){
+       long now=level.getGameTime();

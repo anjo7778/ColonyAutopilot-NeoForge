@@ -1,0 +1,29 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -875,6 +875,27 @@
+                   var live=bank(colony,level,hall,rack,actor,plots,allowed);
+                   if(live!=null && !live.searched() && live.soil().equals(soil)){
+-                     return workBank(colony,level,hall,rack,actor,owner,plots,live,hoe,false);
++                     if(reachableOnArrival || reachedRow.get(actor)!=note || plots.contains(soil.asLong()) || count(actor,Items.WHEAT)!=0
++                         || actor.getPersistentData().contains(HARVEST) || !rowWorker(actor,colony,level)
++                         || ripe!=null && HutRecipeProcurement.inReach(level,actor,ripe)
++                         || empty!=null && HutRecipeProcurement.inReach(level,actor,empty))
++                        throw new IllegalStateException("Row handoff displaced an immediate task");
++                     int beforeTill=rowTill,oldWear=bag.getStackInSlot(hoe).getDamageValue();
++                     int seedTotal=count(actor,Items.WHEAT_SEEDS);
++                     var jobAtArrival=worker.getJob();
++                     var outcome=workBank(colony,level,hall,rack,actor,owner,plots,live,hoe,false);
++                     if(rowTill>beforeTill){
++                        int used=seedTotal-count(actor,Items.WHEAT_SEEDS);
++                        if(rowTill!=beforeTill+1 || bag.getStackInSlot(hoe).getDamageValue()!=oldWear+1
++                            || used!=(level.getBlockState(arrivedBank).is(Blocks.WHEAT)?1:0) || count(actor,Items.WHEAT)!=0
++                            || worker.getJob()!=jobAtArrival || !plots.contains(soil.asLong()) || rowWalks.containsKey(actor)
++                            || !WorkstationWalk.standingCell(level,actor).equals(arrivedBank))
++                           throw new IllegalStateException("Unbalanced arrival till");
++                        ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} rowFinish age={} role={} hoe=1 seed={} ripe={} vacant={}",
++                            level.getGameTime(),level.getGameTime()-ticket.started(),cutRole(worker),used,ripe!=null,vacant);
++                     }
++                     return outcome;
+                   }
+                }
