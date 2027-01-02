@@ -1,0 +1,23 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -220,4 +220,20 @@
+                     person.blockPosition().distManhattan(hall.getID()),IntStream.range(0,Math.min(128,c.getInventory().getSlots()))
+                     .filter(i->!c.getInventory().getStackInSlot(i).isEmpty()).count());
++                if(c.getSaturation()<6 && level.isLoaded(farm.getID()) && level.getBlockEntity(farm.getID()) instanceof TileEntityRack hut){
++                    var types=new int[6];
++                    var bag=c.getInventory();
++                    for(int i=0;i<Math.min(128,bag.getSlots());i++){
++                        var s=bag.getStackInSlot(i);
++                        if(!s.isEmpty())types[s.is(Items.WHEAT_SEEDS)?0:s.is(Items.WOODEN_HOE)?1:
++                            s.is(Items.WHEAT)?2:FoodUtils.EDIBLE.test(s)?3:s.is(net.minecraft.tags.ItemTags.HOES)?4:5]+=s.getCount();
++                    }
++                    var n=hut.getPersistentData();
++                    ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} farmerQueue state={} search={} eligible={} current={} last={} assigned={} configured={} relocating={} supply={} dry={} seeds,hoe,grain,food,tool,other={} ordinary={}",
++                        now,e.getCitizenAI().getState(),lookingForMeal(String.valueOf(e.getCitizenAI().getState())),searchingFarmer(level,hall,e),
++                        PickupStock.current(colony,level,e),lastCollector(level,hall,e),n.contains("colonyautopilot:paid_field"),
++                        n.getBoolean("colonyautopilot:paid_field_configured"),n.contains("colonyautopilot:field_relocation"),
++                        hasSupplyErrand(e,now),FoundingTimber.dryCargoReturnPending(e),java.util.Arrays.toString(types),mealAudit(colony,level,hall,c));
++                }
+             }
+             boolean cooling=person.getPersistentData().contains(last) && since>=0 && since<2400;

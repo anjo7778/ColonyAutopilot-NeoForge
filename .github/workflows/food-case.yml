@@ -92,6 +92,9 @@ on:
       first_ripe_serving:
         type: boolean
         default: false
+      last_hungry_worker:
+        type: boolean
+        default: false
       nearby_drop:
         type: boolean
         default: false
@@ -164,6 +167,7 @@ jobs:
       PAID_KIT_DEPARTURE: ${{ inputs.paid_kit_departure }}
       FARMER_RESIDENCE_CARE: ${{ inputs.farmer_residence_care }}
       RESIDENCE_GATE_OBSERVER: ${{ inputs.residence_gate_observer }}
+      LAST_HUNGRY_WORKER: ${{ inputs.last_hungry_worker }}
       NEARBY_DROP: ${{ inputs.nearby_drop }}
       SOW_NEW_BANK: ${{ inputs.sow_new_bank }}
       RECEIPT_RESERVE: ${{ inputs.receipt_reserve }}
@@ -271,6 +275,9 @@ jobs:
           fi
           if [ "$RESIDENCE_GATE_OBSERVER" = true ]; then
             test "$FARMER_RESIDENCE_CARE" = true
+          fi
+          if [ "$LAST_HUNGRY_WORKER" = true ]; then
+            test "$NEARBY_DROP" = true
           fi
           if [ "$NEARBY_DROP" = true ]; then
             test "$SOW_NEW_BANK" = true
@@ -610,6 +617,12 @@ jobs:
                                                                                                           git apply --recount ci/food/comparison/finish-grower-batch-regression.patch
                                                                                                           git apply --recount ci/food/comparison/nearby-drop.patch
                                                                                                           git apply --recount ci/food/comparison/nearby-drop-regression.patch
+                                                                                                          if [ "$LAST_HUNGRY_WORKER" = true ]; then
+                                                                                                            git apply --recount ci/food/comparison/last-hungry-worker.patch
+                                                                                                            git apply --recount ci/food/comparison/last-hungry-worker-regression.patch
+                                                                                                            git apply --recount ci/food/comparison/farmer-queue-observer.patch
+                                                                                                            git apply --recount ci/food/comparison/guard-dose-map.patch
+                                                                                                          fi
                                                                                                         fi
                                                                                                       fi
                                                                                                     fi

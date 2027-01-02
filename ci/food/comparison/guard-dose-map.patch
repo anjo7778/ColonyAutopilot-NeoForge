@@ -1,0 +1,42 @@
+diff --git a/ci/food/SyntheticFoodRecoveryGameTest.java b/ci/food/SyntheticFoodRecoveryGameTest.java
+--- a/ci/food/SyntheticFoodRecoveryGameTest.java
++++ b/ci/food/SyntheticFoodRecoveryGameTest.java
+@@ -283,5 +283,35 @@
+         List<IBuilding> medicalSites=List.of();
++        final int[] doseTouches=new int[5];
++        int illFrames,illSamples;
++        void traceGuardDose(){
++            if(child || medicalSites.size()!=5 || elapsed%100!=0)return;
++            var guard=residents.get(3);
++            var patient=guard.getEntity().orElse(null);
++            if(patient!=null && guard.getCitizenDiseaseHandler().isSick()){
++                illSamples++;
++                int[] carrots=new int[5],potatoes=new int[5];
++                for(int i=0;i<5;i++){
++                    var pos=medicalSites.get(i).getID();
++                    if(!level.isLoaded(pos) || !(level.getBlockEntity(pos) instanceof TileEntityRack inv)){
++                        carrots[i]=potatoes[i]=-1;
++                        continue;
++                    }
++                    carrots[i]=count(inv.getInventory(),Items.CARROT);
++                    potatoes[i]=count(inv.getInventory(),Items.POTATO);
++                    // Proximity only. No line of sight, permission, stock
++                    // release, request or route is inferred by this count.
++                    if(carrots[i]>0 && patient.blockPosition().distSqr(pos)<=16.0)doseTouches[i]++;
++                }
++                if((illSamples==1 || elapsed%24000==0) && illFrames++<32)
++                    LogUtils.getLogger().info("FOOD_PLAN t={} postDose samples={} nearby={} carrots={} potatoes={} bags={} reserve={} hall={}",
++                        elapsed,illSamples,Arrays.toString(doseTouches),Arrays.toString(carrots),Arrays.toString(potatoes),
++                        residents.stream().map(c->count(c.getInventory(),Items.CARROT)).toList(),
++                        com.backwards.colonyautopilot.EarlyCitizenCare.nativeRemedyReserve(colony,new ItemStack(Items.CARROT)),
++                        count(rack.getInventory(),Items.CARROT));
++            }
++            if(elapsed%24000==0){Arrays.fill(doseTouches,0);illSamples=0;}
++        }
+         String previousCarrots="";
+         int earlyChanges;
+@@ -1123,4 +1153,5 @@
+         void shortfall(){
++            traceGuardDose();
+             int loaves=count(rack.getInventory(),Items.BREAD),raw=count(rack.getInventory(),Items.WHEAT);
+             peakLoaves=Math.max(peakLoaves,loaves);

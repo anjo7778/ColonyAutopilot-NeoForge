@@ -1,0 +1,35 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -292,4 +292,11 @@
+             partialMeals.remove(person);
++            if(!StrategicGovernor.foodResponse(colony)){
++                if(!(level.getBlockEntity(hall.getID()) instanceof TileEntityRack check)
++                    || lastHungryWorker(colony,level,hall,check)!=person || offered(level,hall) || cooling
++                    || queueRole(person)==0 || person.getCitizenData().isChild() || reserveContext(colony,level,hall))
++                    throw new IllegalStateException("Solo collection widened food policy");
++                ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} soloStart role={} priorAge={} beside={}",
++                    now,queueRole(person),now-rounds.get(check).paid(),beside);
++            }
+             if(cooling)quickVisits.put(person,now);
+             person.getPersistentData().putLong(last,now);
+@@ -900,5 +907,20 @@
+             boolean physical=HutRecipeProcurement.inReach(level,actor,hall.getID());
++            boolean solo=!StrategicGovernor.foodResponse(colony);
++            var table=(TileEntityRack)level.getBlockEntity(hall.getID());
++            var priorRound=rounds.get(table);
+             var action=consumeAtHall(colony,level,hall,actor);
+             int debit=stock-EmergencySupplies.count(hall,s->s.is(Items.BREAD));
++            if(solo && debit==1){
++                if(priorRound==null || priorRound.home().get()!=hall || now-priorRound.paid()<0
++                    || now-priorRound.paid()>=2400 || rounds.containsKey(table)
++                    || !StrategicGovernor.normalMealReview(colony) || reserveContext(colony,level,hall)
++                    || !physical || diner.isChild() || start>=6 || !lastCollector(level,hall,actor)
++                    || HutRecipeProcurement.onDelivery(actor) || !colony.getWorkManager().getWorkOrders().isEmpty()
++                    || colony.getCitizenManager().getCitizens().stream().anyMatch(other->other!=diner && other.getSaturation()<6))
++                    throw new IllegalStateException("Solo payment lost its prior receipt or authority");
++                ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} soloPaid role={} spent={} from={} fed={} priorAge={}",
++                    now,role,debit,start,diner.getSaturation(),now-priorRound.paid());
++            }
+             if(debit!=(action==null?0:1) || (debit==1)!=(diner.getSaturation()>start)
+                 || debit>0 && !physical || diner.getJob()!=prior || diner.getWorkBuilding()!=seat)

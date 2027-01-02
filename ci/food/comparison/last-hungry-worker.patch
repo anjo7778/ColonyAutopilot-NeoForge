@@ -1,0 +1,98 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/StrategicGovernor.java b/phase6/src/main/java/com/backwards/colonyautopilot/StrategicGovernor.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/StrategicGovernor.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/StrategicGovernor.java
+@@ -620,6 +620,12 @@
+         return review != null && review.response().need() == SettlementResponse.Need.FOOD;
+     }
+ 
++    static boolean normalMealReview(final IColony colony)
++    {
++        final var review = current(colony);
++        return review != null && review.response().need() == SettlementResponse.Need.NORMAL;
++    }
++
+     static List<String> status(final IColony colony)
+     {
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -145,5 +145,9 @@
+     static boolean reserveContext(IColony colony, ServerLevel level, IBuilding hall) {
+-        if (hall == null || !StrategicGovernor.foodResponse(colony) || !level.isLoaded(hall.getID())
++        return hall!=null && StrategicGovernor.foodResponse(colony) && mealAuthority(colony,level,hall);
++    }
++
++    private static boolean mealAuthority(IColony colony, ServerLevel level, IBuilding hall) {
++        if (hall == null || !level.isLoaded(hall.getID())
+               || !AdaptiveDevelopment.enabled(colony) || !AutopilotConfig.realisticProgression(colony)
+               || !AutopilotConfig.productionPlanning(colony) || !AutopilotConfig.hutProcurement(colony)
+@@ -181,5 +185,49 @@
+     }
+ 
++    // A paid response can fall below the planner's two-person threshold
++    // while one worker is still hungry. Keep the normal review in force.
++    // The receipt allows only an existing local ration, never a new bake,
++    // alternate pickup, work assignment or reservation outside that queue.
++    private record MealRound(java.lang.ref.WeakReference<IBuilding> home,long paid){}
++    private static final java.util.Map<TileEntityRack,MealRound> rounds=new java.util.WeakHashMap<>();
++
++    private static AbstractEntityCitizen lastHungryWorker(IColony colony,ServerLevel level,IBuilding hall,TileEntityRack rack){
++        var round=rounds.get(rack);
++        if(round==null || round.home().get()!=hall || level.getGameTime()<round.paid()
++            || level.getGameTime()-round.paid()>=2400 || !level.getServer().isSameThread()
++            || !StrategicGovernor.normalMealReview(colony) || !mealAuthority(colony,level,hall)
++            || !AutopilotConfig.masterOn() || !AutopilotConfig.live(colony,AutopilotConfig.FOUNDING_PAID_FIELD)
++            || hall.getColony()!=colony || colony.getServerBuildingManager().getTownHall()!=hall
++            || !colony.getWorkManager().getWorkOrders().isEmpty() || !HutRecipeProcurement.withoutWarehouse(colony)
++            || !PickupStock.accessible(colony,level,hall,hall.getID()))return null;
++        var people=colony.getCitizenManager().getCitizens();
++        if(people.size()>32)return null;
++        boolean harvested=false;
++        AbstractEntityCitizen candidate=null;
++        for(var c:people){
++            var worker=c.getEntity().orElse(null);
++            if(worker==null || !worker.isAlive() || worker.level()!=level || !level.isLoaded(worker.blockPosition())
++                || c.isChild() || c.isPaused() || c.getCitizenDiseaseHandler().isSick()
++                || c.getJob()==null || c.getWorkBuilding()==null)return null;
++            if(c.getWorkBuilding() instanceof BuildingFarmer farm && farm.getBuildingLevel()>0
++                && level.isLoaded(farm.getID()) && !farm.isDeconstructed() && farm.getAllAssignedCitizen().contains(c)
++                && FoundingFieldSite.nativeWheatHarvest(farm))harvested=true;
++            if(c.getSaturation()>=6)continue;
++            if(candidate!=null || !(c.getJob() instanceof com.minecolonies.core.colony.jobs.JobDeliveryman
++                || c.getJob() instanceof com.minecolonies.core.colony.jobs.JobResearch)
++                || lastCollector(level,hall,worker) || !RecoveryWindow.awake(c,level)
++                || !PickupStock.current(colony,level,worker) || !rationEligible(colony,level,hall,worker))return null;
++            var work=c.getWorkBuilding();
++            if(colony.getServerBuildingManager().getBuilding(work.getID())!=work
++                || !work.getAllAssignedCitizen().contains(c) || work.getBuildingLevel()<1
++                || ProviderMilitary.changeHold(c,MilitaryApi.CitizenOperation.ECONOMIC_WORK,null,work.getID())!=null)return null;
++            candidate=worker;
++        }
++        return harvested?candidate:null;
++    }
++
+     static boolean reserveMealDue(IColony colony, ServerLevel level, IBuilding hall) {
+-        if(!reserveContext(colony,level,hall) || !(level.getBlockEntity(hall.getID()) instanceof TileEntityRack rack))return false;
++        if(hall==null || !level.isLoaded(hall.getID()) || !(level.getBlockEntity(hall.getID()) instanceof TileEntityRack rack)
++            || !reserveContext(colony,level,hall) && lastHungryWorker(colony,level,hall,rack)==null)return false;
+         var stock = rack.getInventory();
+         if (stock.getSlots() > 128) { return false; }
+@@ -229,4 +277,7 @@
+         if(!reserveMealDue(colony,level,hall))return null;
++        if(!StrategicGovernor.foodResponse(colony) && offered(level,hall))return null;
+         long now = level.getGameTime();
+         if(hall.getBuildingLevel()>0 && !offered(level,hall) && HutRecipeProcurement.withoutWarehouse(colony)){
+@@ -1103,4 +1154,6 @@
+     private static String consumeAtHall(IColony colony,ServerLevel level,IBuilding hall,AbstractEntityCitizen actor,boolean patient){
+         if(!reserveMealDue(colony,level,hall)
++            || !StrategicGovernor.foodResponse(colony) && (patient || !(level.getBlockEntity(hall.getID()) instanceof TileEntityRack desk)
++                || lastHungryWorker(colony,level,hall,desk)!=actor)
+             || !HutRecipeProcurement.inReach(level,actor,hall.getID())
+             || !(level.getBlockEntity(hall.getID()) instanceof TileEntityRack rack))return null;
+@@ -1141,4 +1194,7 @@
+             if(ate){
++                if(StrategicGovernor.foodResponse(colony))
++                    rounds.put(rack,new MealRound(new java.lang.ref.WeakReference<>(hall),level.getGameTime()));
++                else rounds.remove(rack);
+                 receivedLoaf(rack,actor);
+                 if(!patient)FoundingGrain.noteBuilderMeal(level,actor);
