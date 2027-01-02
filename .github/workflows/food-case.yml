@@ -50,6 +50,9 @@ on:
       residence_pickup_scope:
         type: boolean
         default: false
+      harvest_reserve_meal:
+        type: boolean
+        default: false
       population:
         type: string
         required: true
@@ -71,6 +74,7 @@ jobs:
       PAID_KIT_DEPARTURE: ${{ inputs.paid_kit_departure }}
       FARMER_RESIDENCE_CARE: ${{ inputs.farmer_residence_care }}
       RESIDENCE_GATE_OBSERVER: ${{ inputs.residence_gate_observer }}
+      HARVEST_RESERVE_MEAL: ${{ inputs.harvest_reserve_meal }}
       RESIDENCE_PICKUP_SCOPE: ${{ inputs.residence_pickup_scope }}
       FARM_WHEAT_ARRIVAL: ${{ inputs.farm_wheat_arrival }}
       FIRST_FIELD_RATION: ${{ inputs.first_field_ration }}
@@ -147,6 +151,9 @@ jobs:
           fi
           if [ "$RESIDENCE_GATE_OBSERVER" = true ]; then
             test "$FARMER_RESIDENCE_CARE" = true
+          fi
+          if [ "$HARVEST_RESERVE_MEAL" = true ]; then
+            test "$RESIDENCE_PICKUP_SCOPE" = true
           fi
           if [ "$RESIDENCE_PICKUP_SCOPE" = true ]; then
             test "$FARM_WHEAT_ARRIVAL" = true
@@ -287,6 +294,10 @@ jobs:
                                           if [ "$RESIDENCE_PICKUP_SCOPE" = true ]; then
                                             git apply --recount ci/food/comparison/residence-pickup-scope.patch
                                             git apply --recount ci/food/comparison/residence-pickup-scope-regression.patch
+                                            if [ "$HARVEST_RESERVE_MEAL" = true ]; then
+                                              git apply --recount ci/food/comparison/harvest-reserve-meal.patch
+                                              git apply --recount ci/food/comparison/harvest-reserve-meal-regression.patch
+                                            fi
                                           fi
                                         fi
                                       fi

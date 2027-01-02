@@ -1,0 +1,50 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -362,4 +362,8 @@
+     private static boolean waitingFarmer(ICitizenData c){
++        return waitingFarmer(c,false);
++    }
++
++    private static boolean waitingFarmer(ICitizenData c,boolean onReturn){
+         if(!(c.getJob() instanceof com.minecolonies.core.colony.jobs.JobFarmer)
+             || !(c.getWorkBuilding() instanceof BuildingFarmer farm) || farm.getBuildingLevel()!=1
+             || farm.getColony()!=c.getColony() || farm.isDeconstructed()
+@@ -376,14 +380,14 @@
+             && fields!=null && !fields.assignManually() && (fields.getOwnedExtensions().isEmpty()
+-                || fields.getOwnedExtensions().size()==1 && presentBeforeHarvest(level,c,farm));
++                || fields.getOwnedExtensions().size()==1 && presentAtHall(level,c,farm,onReturn));
+     }
+ 
+-    // After the first native assignment the Farmer may still be baking
+-    // founding wheat. Only dine at the Hall already in reach. No new trip.
+-    private static boolean presentBeforeHarvest(ServerLevel level,ICitizenData c,BuildingFarmer farm){
++    // First harvest does not guarantee food service. Only a completed
++    // deposit or bake can qualify after harvest, until the reserve is ready.
++    private static boolean presentAtHall(ServerLevel level,ICitizenData c,BuildingFarmer farm,boolean onReturn){
+         var hall=c.getColony().getServerBuildingManager().getTownHall();
+         var e=c.getEntity().orElse(null);
+         if(hall==null || e==null || e.level()!=level || !level.isLoaded(hall.getID())
+             || !HutRecipeProcurement.inReach(level,e,hall.getID()) || fieldWalk(e,level.getGameTime())
+-            || FoundingFieldSite.nativeWheatHarvest(farm)
++            || (onReturn ? FoundingFieldSite.foodReady(level,farm) : FoundingFieldSite.nativeWheatHarvest(farm))
+             || !(level.getBlockEntity(farm.getID()) instanceof TileEntityRack rack))return false;
+         var n=rack.getPersistentData();
+@@ -406,5 +410,5 @@
+         boolean builder=waitingFarmBuilder(c);
+-        boolean farmer=waitingFarmer(c);
++        boolean farmer=waitingFarmer(c,justReturned);
+         boolean seeking=farmBuilder(c,true,justReturned);
+         for(int i=0;i<c.getInventory().getSlots();i++){
+@@ -541,8 +545,8 @@
+         boolean onSiteFarmer=c.getWorkBuilding() instanceof BuildingFarmer && c.getEntity().orElse(null)==actor
+-            && waitingFarmer(c) && RecoveryWindow.awake(c,level) && !fieldWalk(actor,level.getGameTime())
++            && waitingFarmer(c,true) && RecoveryWindow.awake(c,level) && !fieldWalk(actor,level.getGameTime())
+             && !FoundingTimber.carrying(actor) && !CitizenWoodConversion.carrying(actor)
+             && !CarpenterPrerequisite.carrying(actor) && !hasWoolErrand(actor,level.getGameTime())
+             && !hasProspectingErrand(actor,level.getGameTime()) && !hasHerdErrand(actor,level.getGameTime());
+         if((c.getJob()!=null || c.getWorkBuilding()!=null)
+-                && ((!returned && !waitingFarmer(c) && !(waitingFarmBuilder(c) && HutRecipeProcurement.withoutWarehouse(colony)))
++                && ((!returned && !onSiteFarmer && !waitingFarmer(c) && !(waitingFarmBuilder(c) && HutRecipeProcurement.withoutWarehouse(colony)))
+                     || !rationEligible(colony,level,hall,actor,returned || onSiteFarmer))
+             || hall.getBuildingLevel()<1 || !PickupStock.current(colony,level,actor)

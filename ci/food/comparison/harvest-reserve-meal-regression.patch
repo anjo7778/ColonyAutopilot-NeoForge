@@ -1,0 +1,20 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -565,5 +565,11 @@
+         boolean farmerExtra=onSiteFarmer && !canCollectRation(c);
+-        if(farmerExtra && (food>=6 || !waitingFarmer(c) || !rationEligible(colony,level,hall,actor,true)
++        boolean afterHarvest=onSiteFarmer && c.getWorkBuilding() instanceof BuildingFarmer site
++            && FoundingFieldSite.nativeWheatHarvest(site);
++        if(afterHarvest && (!farmerExtra || waitingFarmer(c) || followUp || before>=Math.max(2,colony.getCitizenManager().getCurrentCitizenCount())
++            || FoundingFieldSite.foodReady(level,(BuildingFarmer)c.getWorkBuilding())))
++            throw new IllegalStateException("Post-harvest dining competed with a full reserve or opened a new walk");
++        if(farmerExtra && (food>=6 || !waitingFarmer(c,true) || !rationEligible(colony,level,hall,actor,true)
+             || rationEligible(colony,level,hall,actor) || c.getCitizenDiseaseHandler().isSick()
+             || HutRecipeProcurement.onDelivery(actor) || !HutRecipeProcurement.inReach(level,actor,hall.getID())
+@@ -600,4 +606,7 @@
+         if(onSiteFarmer){
++            if(afterHarvest)ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} afterHarvestMeal paid={} before={} after={} food={} fed={} preservedJob={}",
++                level.getGameTime(),before-after,before,after,food,c.getSaturation(),priorJob==c.getJob());
+             if(priorJob!=c.getJob() || work!=c.getWorkBuilding() || bag.getSlots()!=saved.size()
+                 || IntStream.range(0,bag.getSlots()).anyMatch(i->!ItemStack.matches(saved.get(i),bag.getStackInSlot(i))))
