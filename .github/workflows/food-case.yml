@@ -92,6 +92,9 @@ on:
       first_ripe_serving:
         type: boolean
         default: false
+      dry_sowing_stand:
+        type: boolean
+        default: false
       keep_ration_walk:
         type: boolean
         default: false
@@ -152,6 +155,7 @@ jobs:
       PAID_KIT_DEPARTURE: ${{ inputs.paid_kit_departure }}
       FARMER_RESIDENCE_CARE: ${{ inputs.farmer_residence_care }}
       RESIDENCE_GATE_OBSERVER: ${{ inputs.residence_gate_observer }}
+      DRY_SOWING_STAND: ${{ inputs.dry_sowing_stand }}
       KEEP_RATION_WALK: ${{ inputs.keep_ration_walk }}
       PAIRED_SOW: ${{ inputs.paired_sow }}
       MEAL_SHORTFALL: ${{ inputs.meal_shortfall }}
@@ -255,6 +259,9 @@ jobs:
           fi
           if [ "$RESIDENCE_GATE_OBSERVER" = true ]; then
             test "$FARMER_RESIDENCE_CARE" = true
+          fi
+          if [ "$DRY_SOWING_STAND" = true ]; then
+            test "$KEEP_RATION_WALK" = true
           fi
           if [ "$KEEP_RATION_WALK" = true ]; then
             test "$PAIRED_SOW" = true
@@ -564,6 +571,12 @@ jobs:
                                                                                                 if [ "$KEEP_RATION_WALK" = true ]; then
                                                                                                   git apply --recount ci/food/comparison/keep-ration-walk.patch
                                                                                                   git apply --recount ci/food/comparison/keep-ration-walk-regression.patch
+                                                                                                  if [ "$DRY_SOWING_STAND" = true ]; then
+                                                                                                    git apply --recount ci/food/comparison/unfinished-ration.patch
+                                                                                                    git apply --recount ci/food/comparison/unfinished-ration-regression.patch
+                                                                                                    git apply --recount ci/food/comparison/dry-sowing-stand.patch
+                                                                                                    git apply --recount ci/food/comparison/dry-sowing-stand-regression.patch
+                                                                                                  fi
                                                                                                 fi
                                                                                               fi
                                                                                             fi

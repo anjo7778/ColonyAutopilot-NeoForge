@@ -1,0 +1,50 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -1438,4 +1438,42 @@
+             || association.contains("soil") && association.getLong("hall")==hall.getID().asLong() && association.getLong("soil")==soil.asLong();
+     }
+ 
++    // A long-distance plot uses a proved, exact stand, so it can never
++    // take the short inbound sowing step. Prefer the adjacent level stand
++    // before proving the return and requesting the final outbound route.
++    private static BlockPos closerDryStand(IColony colony,ServerLevel level,IBuilding hall,AbstractEntityCitizen actor,
++                                           BlockPos soil,BlockPos crop,BlockPos stand){
++        if(!crop.equals(soil.above()) || !level.getBlockState(crop).is(Blocks.WHEAT)
++            || level.getBlockState(crop).getValue(CropBlock.AGE)!=7 || !level.getBlockState(soil).is(Blocks.FARMLAND)
++            || !PickupStock.current(colony,level,actor) || !rowWorker(actor,colony,level)
++            || !harvestReturnAllowed(colony,level,hall,actor) || !AutopilotConfig.masterOn()
++            || !AutopilotConfig.productionPlanning(colony) || !HutRecipeProcurement.withoutWarehouse(colony)
++            || count(actor,Items.WHEAT)!=0 || count(actor,Items.WHEAT_SEEDS)<2
++            || !WorkstationWalk.entityActive(level,stand) || !WorkstationWalk.standable(level,stand)
++            || ProviderMilitary.changeHold(actor.getCitizenData(),MilitaryApi.CitizenOperation.ECONOMIC_WORK,null,crop)!=null)return stand;
++        var centre=Vec3.atCenterOf(soil);
++        double bestDistance=Vec3.atBottomCenterOf(stand).add(0,actor.getEyeHeight(),0).distanceToSqr(centre);
++        if(bestDistance<=11.0)return stand;
++        var areas=nativeAreas(colony);
++        if(areas==null || assigned(areas,soil))return stand;
++        var best=stand;
++        for(var dir:Direction.Plane.HORIZONTAL){
++            var at=stand.relative(dir);
++            double next=Vec3.atBottomCenterOf(at).add(0,actor.getEyeHeight(),0).distanceToSqr(centre);
++            if(next>=bestDistance || next>11.0 || assigned(areas,at)
++                || !WorkstationWalk.entityActive(level,at) || !WorkstationWalk.entityActive(level,at.above())
++                || !WorkstationWalk.standable(level,at) || !level.getFluidState(at).isEmpty() || !level.getFluidState(at.above()).isEmpty()
++                || !allowed(colony,level,at) || !allowed(colony,level,at.below())
++                || !(level.isEmptyBlock(at) || level.getBlockState(at).is(Blocks.WHEAT))
++                || !HutRecipeProcurement.visibleFromStand(level,at,crop)
++                || ProviderMilitary.changeHold(actor.getCitizenData(),MilitaryApi.CitizenOperation.ECONOMIC_WORK,null,at)!=null)continue;
++            best=at;bestDistance=next;
++        }
++        return best;
++    }
++
+    static Boolean approachDryGrain(ServerLevel level, AbstractEntityCitizen actor, BlockPos target) {
+       IColony colony = actor.getCitizenData().getColony();
+       ITownHall hall = (ITownHall)colony.getServerBuildingManager().getTownHall();
+@@ -1541,5 +1579,6 @@
+                         } else {
++                           stand=closerDryStand(colony,level,hall,actor,soil,target,stand);
+                            plotApproaches.put(actor, new FoundingGrain.PlotApproach(hall.getID(), soil, target, stand));
+                            WorkstationWalk.forgetDry(actor);
+                            return false;

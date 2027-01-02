@@ -1,0 +1,44 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -483,4 +483,8 @@
+    private static int stepEligible,stepStart,stepCut,stepPaid;
++   private static int dryProposed,dryMoved,dryCut,dryPaid;
++   private record TrialStand(BlockPos crop,BlockPos feet,long tick){}
++   private static final WeakHashMap<AbstractEntityCitizen,TrialStand> trialStands=new WeakHashMap<>();
+    private record SowVisit(BlockPos crop,long tick){}
+    private static final WeakHashMap<AbstractEntityCitizen,SowVisit> sowVisits=new WeakHashMap<>();
+@@ -519,4 +523,5 @@
+           +" stepEligible="+stepEligible+" stepStart="+stepStart+" stepCut="+stepCut+" stepPaid="+stepPaid
++          +" dryProposed="+dryProposed+" dryMoved="+dryMoved+" dryCut="+dryCut+" dryPaid="+dryPaid
+           +" freeNear="+freeNear+" farmerNear="+farmerNear+" otherNear="+otherNear;
+    }
+@@ -860,4 +865,16 @@
+                   cutRole[cutRole(actor.getCitizenData())]++;
++                  var dryVisit=trialStands.remove(actor);
++                  if(dryVisit!=null && dryVisit.crop().equals(ripe) && level.getGameTime()-dryVisit.tick()<=1200
++                      && dryVisit.feet().equals(WorkstationWalk.standingCell(level,actor))){
++                     dryCut++;
++                     if(level.getBlockState(ripe).is(Blocks.WHEAT)){
++                        if(paidSeed-count(actor,Items.WHEAT_SEEDS)!=1 || level.getBlockState(ripe).getValue(CropBlock.AGE)!=0)
++                           throw new IllegalStateException("Dry approach seed payment");
++                        dryPaid++;
++                     }
++                  }
+                   var visit=sowVisits.remove(actor);
+                   if(visit!=null && visit.crop().equals(ripe) && level.getGameTime()-visit.tick()<=16){
+@@ -1484,4 +1501,14 @@
+             best=at;bestDistance=next;
+         }
++        dryProposed++;
++        trialStands.remove(actor);
++        if(!best.equals(stand)){
++            if(best.distManhattan(stand)!=1 || best.getY()!=stand.getY() || bestDistance>11
++                || !WorkstationWalk.standable(level,best) || assigned(areas,best) || cutRole(actor.getCitizenData())>1
++                || !HutRecipeProcurement.visibleFromStand(level,best,crop) || count(actor,Items.WHEAT)>0)
++                throw new IllegalStateException("Invalid dry sowing preference");
++            dryMoved++;
++            trialStands.put(actor,new TrialStand(crop.immutable(),best.immutable(),level.getGameTime()));
++        }
+         return best;
+     }

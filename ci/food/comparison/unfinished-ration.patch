@@ -1,0 +1,78 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -207,5 +207,7 @@
+             long since=now-person.getPersistentData().getLong(last);
+-            if(person.getPersistentData().contains(last) && since>=0 && since<2400 || !WorkstationWalk.inInteractionRange(person.blockPosition().distSqr(hall.getID()),true)
++            boolean cooling=person.getPersistentData().contains(last) && since>=0 && since<2400;
++            if(cooling && !mayRequeue(colony,level,hall,person,now)
++                    || !WorkstationWalk.inInteractionRange(person.blockPosition().distSqr(hall.getID()),true)
+                     || !reserveDiner(colony,level,hall,person) || ownsMovement(person)
+                     || hasWoolErrand(person,now) || hasProspectingErrand(person,now) || hasHarvestErrand(person,now)
+@@ -221,4 +223,6 @@
+             boolean beside=HutRecipeProcurement.inReach(level,person,hall.getID());
+             if (!beside && level.getGameRules().getBoolean(net.minecraft.world.level.GameRules.RULE_DAYLIGHT)
+                     && !MealFinish.fitsDay(level.getDayTime(),person.blockPosition().distManhattan(hall.getID()))) {
+                 continue;
+             }
++            partialMeals.remove(person);
++            if(cooling)quickVisits.put(person,now);
+             person.getPersistentData().putLong(last,now);
+             if(beside)return takeRation(colony,level,hall,person);
+             walkForMeal(level,person,hall.getID(),hall.getID(),false,false);
+@@ -607,5 +611,56 @@
+             && NativeFarmerDump.allowed(colony,level,actor.blockPosition());
+     }
+ 
++    // Starting from zero, a real loaf can still leave the diner hungry.
++    // Keep oldest-first order and the single live claim. After another
++    // citizen eats, allow one earlier review of a successful partial meal.
++    // Reload drops this opportunity and keeps the normal persisted delay.
++    private record PartialMeal(java.lang.ref.WeakReference<Object> job,java.lang.ref.WeakReference<IBuilding> work,
++                               java.lang.ref.WeakReference<IBuilding> hall,long start,long paid,double fed){}
++    private static final java.util.Map<AbstractEntityCitizen,PartialMeal> partialMeals=new java.util.WeakHashMap<>();
++    private static final java.util.Map<AbstractEntityCitizen,Long> quickVisits=new java.util.WeakHashMap<>();
++
++    private static boolean mayRequeue(IColony colony,ServerLevel level,IBuilding hall,AbstractEntityCitizen actor,long now){
++        var ticket=partialMeals.get(actor);
++        if(ticket==null || ticket.hall().get()!=hall || now-ticket.paid()<400 || now-ticket.start()>=2400
++            || now<ticket.start() || actor.getPersistentData().getLong("colonyautopilot:last_ration_walk")!=ticket.start()
++            || !(level.getBlockEntity(hall.getID()) instanceof TileEntityRack rack)
++            || !rack.getPersistentData().contains(LAST_DINER) || lastCollector(level,hall,actor) || offered(level,hall)
++            || !PickupStock.current(colony,level,actor) || !reserveContext(colony,level,hall)
++            || !HutRecipeProcurement.withoutWarehouse(colony) || !RecoveryWindow.awake(actor.getCitizenData(),level))return false;
++        var c=actor.getCitizenData();
++        if(c.getJob()==null || c.getJob()!=ticket.job().get() || c.getWorkBuilding()==null || c.getWorkBuilding()!=ticket.work().get()
++            || c.getSaturation()>ticket.fed() || c.getSaturation()>=6
++            || c.getSaturation()+FoodUtils.getFoodValue(new ItemStack(Items.BREAD),actor)<6)return false;
++        var sites=colony.getServerBuildingManager().getBuildings().values();
++        return sites.size()<=128 && sites.stream().anyMatch(site->site instanceof BuildingFarmer farm
++            && level.isLoaded(farm.getID()) && !farm.isDeconstructed() && farm.getBuildingLevel()>0
++            && FoundingFieldSite.nativeWheatHarvest(farm) && !farm.getAllAssignedCitizen().isEmpty());
++    }
++
+     private static String takeRation(IColony colony,ServerLevel level,IBuilding hall,AbstractEntityCitizen actor){
++        var c=actor.getCitizenData();
++        long now=level.getGameTime(),start=actor.getPersistentData().getLong("colonyautopilot:last_ration_walk");
++        if(!(c.getJob() instanceof com.minecolonies.core.colony.jobs.JobDeliveryman
++                || c.getJob() instanceof com.minecolonies.core.colony.jobs.JobResearch)
++            || !actor.getPersistentData().contains("colonyautopilot:last_ration_walk") || now<start || now-start>1520
++            || !HutRecipeProcurement.inReach(level,actor,hall.getID()))return collectRation(colony,level,hall,actor);
++        var job=c.getJob();
++        var work=c.getWorkBuilding();
++        double initial=c.getSaturation();
++        int bread=EmergencySupplies.count(hall,s->s.is(Items.BREAD));
++        var action=collectRation(colony,level,hall,actor);
++        partialMeals.remove(actor);
++        if(action!=null && c.getJob()==job && c.getWorkBuilding()==work && c.getSaturation()>initial && c.getSaturation()<6
++            && start!=quickVisits.getOrDefault(actor,Long.MIN_VALUE) && lastCollector(level,hall,actor)
++            && bread-EmergencySupplies.count(hall,s->s.is(Items.BREAD))==1)
++            partialMeals.put(actor,new PartialMeal(new java.lang.ref.WeakReference<Object>(job),new java.lang.ref.WeakReference<IBuilding>(work),
++                new java.lang.ref.WeakReference<IBuilding>(hall),start,now,c.getSaturation()));
++        return action;
++    }
++
++    private static String collectRation(IColony colony,ServerLevel level,IBuilding hall,AbstractEntityCitizen actor){
+         if(!reserveDiner(colony,level,hall,actor))return null;
+         int role=queueRole(actor);
+         if(role!=0){

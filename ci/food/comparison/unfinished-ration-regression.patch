@@ -1,0 +1,37 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -238,4 +238,16 @@
+             boolean beside=HutRecipeProcurement.inReach(level,person,hall.getID());
+             if (!beside && level.getGameRules().getBoolean(net.minecraft.world.level.GameRules.RULE_DAYLIGHT)
+                     && !MealFinish.fitsDay(level.getDayTime(),person.blockPosition().distManhattan(hall.getID()))) {
+                 continue;
+             }
++            if(cooling){
++                var ticket=partialMeals.get(person);
++                if(ticket==null || since>=2400 || now-ticket.paid()<400 || queueRole(person)==0
++                    || ticket.start()!=person.getPersistentData().getLong(last) || ticket.job().get()!=person.getCitizenData().getJob()
++                    || lastCollector(level,hall,person) || offered(level,hall) || !reserveDiner(colony,level,hall,person)
++                    || HutRecipeProcurement.onDelivery(person) || person.getCitizenData().isChild()
++                    || !reserveMealDue(colony,level,hall) || person.getCitizenData().getSaturation()>=6)
++                    throw new IllegalStateException("Unexpected early dining eligibility");
++                ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} rationAgain role={} since={} age={} firstFed={} nowFood={} bread={}",
++                    now,queueRole(person),since,now-ticket.paid(),ticket.fed(),person.getCitizenData().getSaturation(),
++                    EmergencySupplies.count(hall,s->s.is(Items.BREAD)));
++            }
+             partialMeals.remove(person);
+             if(cooling)quickVisits.put(person,now);
+@@ -670,4 +682,12 @@
+                 new java.lang.ref.WeakReference<IBuilding>(hall),start,now,c.getSaturation()));
++        if(start==quickVisits.getOrDefault(actor,Long.MIN_VALUE)){
++            int debit=bread-EmergencySupplies.count(hall,s->s.is(Items.BREAD));
++            if(partialMeals.containsKey(actor) || debit!=(action==null?0:1) || (debit==1)!=(c.getSaturation()>initial)
++                || job!=c.getJob() || work!=c.getWorkBuilding())
++                throw new IllegalStateException("Unbalanced early dining receipt");
++            ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} rationAgainPaid role={} spent={} food={} fed={} enough={}",now,
++                queueRole(actor),debit,initial,c.getSaturation(),c.getSaturation()>=6);
++        }
+         return action;
+     }
+ 
+     private static String collectRation(IColony colony,ServerLevel level,IBuilding hall,AbstractEntityCitizen actor){
