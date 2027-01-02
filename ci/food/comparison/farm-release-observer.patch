@@ -1,0 +1,51 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -1550,5 +1550,45 @@
+     // Synthetic observer only. Do not call canUse(), tick goals, or
+     // refresh a trip just to find out what owned the Farmer's time.
++    private static final int[] releaseWindow=new int[10];
++    private static int releaseFrames;
++    private static void sampleRelease(AbstractEntityCitizen worker){
++        var c=worker.getCitizenData();
++        if(!(worker.level() instanceof ServerLevel level) || !(c.getWorkBuilding() instanceof BuildingFarmer farm)
++            || !(c.getJob() instanceof com.minecolonies.core.colony.jobs.JobFarmer job)
++            || !level.isLoaded(farm.getID()) || !(level.getBlockEntity(farm.getID()) instanceof TileEntityRack depot)
++            || job.getWorkerAI()==null || depot.getInventory().getSlots()>128)return;
++        var hall=c.getColony().getServerBuildingManager().getTownHall();
++        if(hall==null || !level.isLoaded(hall.getID()) || !(level.getBlockEntity(hall.getID()) instanceof TileEntityRack desk)
++            || desk.getInventory().getSlots()>128)return;
++        int stored=0,grain=0;
++        for(int i=0;i<depot.getInventory().getSlots();i++){
++            var stack=depot.getInventory().getStackInSlot(i);
++            if(stack.is(Items.WHEAT))stored+=stack.getCount();
++        }
++        if(stored<3)return;
++        for(int i=0;i<desk.getInventory().getSlots();i++){
++            var stack=desk.getInventory().getStackInSlot(i);
++            if(stack.is(Items.BREAD))return;
++            if(stack.is(Items.WHEAT))grain+=stack.getCount();
++        }
++        if(grain>=3)return;
++        var ai=worker instanceof com.minecolonies.core.entity.citizen.EntityCitizen real && real.getCitizenAI()!=null
++            ?String.valueOf(real.getCitizenAI().getState()):"unknown";
++        boolean idle="IDLE".equals(String.valueOf(job.getWorkerAI().getState()));
++        boolean near=HutRecipeProcurement.inReach(level,worker,farm.getID());
++        int gate=Math.floorMod(level.getDayTime(),24000L)>=11000L ? 0 :
++            c.isAsleep() || nativeResting(worker) || c.getCitizenDiseaseHandler().isSick() ? 1 :
++            FoundingTimber.carrying(worker) || HutRecipeProcurement.onDelivery(worker) ? 2 :
++            worker.goalSelector.getAvailableGoals().stream().anyMatch(g->g.isRunning() && g.getGoal() instanceof ForageTrip) ? 3 :
++            !idle ? 4 : c.isWorking() || !job.canAIBeInterrupted() ? 5 :
++            !PickupStock.current(c.getColony(),level,worker) || !reserveContext(c.getColony(),level,hall) ? 6 :
++            c.getSaturation()<6 ? 7 : near ? 8 : 9;
++        int ordinal=++releaseWindow[gate];
++        if((ordinal==1 || gate>=5 && (ordinal<=4 || ordinal%80==0)) && releaseFrames++<64)
++            ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} releaseWindow gate={} ai={} idle={} near={} working={} interrupt={} still={} food={} stored={} hall={} frames={}",
++                level.getGameTime(),gate,ai,idle,near,c.isWorking(),job.canAIBeInterrupted(),worker.getNavigation().isDone(),
++                c.getSaturation(),stored,grain,java.util.Arrays.toString(releaseWindow));
++    }
++
+     private static int sampledFarmerTrip(AbstractEntityCitizen worker){
++        sampleRelease(worker);
+         if(worker.getCitizenData().getCitizenDiseaseHandler().isSick())return 0;
+         if(worker.getCitizenData().isAsleep() || nativeResting(worker))return 1;

@@ -1,0 +1,45 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java b/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java
+@@ -625,5 +625,37 @@
+       return true;
+    }
+ 
++   // Synthetic case only. Inspect the actual native care callback and
++   // the staffed depot. No request creation, task selection or navigation.
++   private static long nextPostObservation;
++   private static int postObservations;
++   private static void observePostRoute(EntityCitizen patient,Context care){
++      if(!(patient.level() instanceof ServerLevel level) || level.getGameTime()<nextPostObservation
++          || postObservations>=48)return;
++      var person=patient.getCitizenData();
++      var colony=person.getColony();
++      var post=person.getWorkBuilding();
++      if(colony==null || post==null || !level.isLoaded(post.getID()))return;
++      nextPostObservation=level.getGameTime()+4800L;
++      postObservations++;
++      for(var resident:colony.getCitizenManager().getCitizens()){
++         if(!(resident.getJob() instanceof JobDeliveryman job) || resident.getWorkBuilding()==null
++             || !(resident.getEntity().orElse(null) instanceof EntityCitizen runner))continue;
++         var source=resident.getWorkBuilding();
++         if(!level.isLoaded(source.getID()) || !(level.getBlockEntity(source.getID()) instanceof TileEntityRack rack))continue;
++         var sample=new ItemStack(net.minecraft.world.item.Items.CARROT);
++         var view=PickupStock.inspect(colony,level,source,rack,sample);
++         var parcels=cargo(resident);
++         ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} postRoute receivable={} quiet={} reach={} runnerCurrent={} runnerIdle={} queue={} parcels={} food={} atSource={} atPost={} sourceAccess={} destinationAccess={} known={} commitments={}",
++             level.getGameTime(),care!=null,RemoteDefense.quietPost(colony,level,patient),
++             HutRecipeProcurement.inReach(level,patient,post.getID()),PickupStock.current(colony,level,runner),
++             !resident.isWorking() && runner.getNavigation().isDone(),job.getTaskQueue().size(),parcels==null?-1:parcels.size(),
++             resident.getSaturation(),HutRecipeProcurement.inReach(level,runner,source.getID()),
++             HutRecipeProcurement.inReach(level,runner,post.getID()),PickupStock.accessible(colony,level,source,source.getID()),
++             PickupStock.accessible(colony,level,post,post.getID()),view.complete(),
++             view.request() || view.minimum() || view.reserved()!=0 || view.transit()!=0);
++         return;
++      }
++   }
++
+    private static boolean takeAtPost(EntityCitizen patient){
+       var care=stationaryCare(patient);
++      observePostRoute(patient,care);
+       if(care==null || !(care.level().getBlockEntity(care.hut().getID()) instanceof TileEntityRack rack))return false;
+       var source=rack.getInventory();
