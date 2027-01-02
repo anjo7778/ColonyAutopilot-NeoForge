@@ -86,6 +86,9 @@ on:
       receipt_baking:
         type: boolean
         default: false
+      field_bench_step:
+        type: boolean
+        default: false
       population:
         type: string
         required: true
@@ -107,6 +110,7 @@ jobs:
       PAID_KIT_DEPARTURE: ${{ inputs.paid_kit_departure }}
       FARMER_RESIDENCE_CARE: ${{ inputs.farmer_residence_care }}
       RESIDENCE_GATE_OBSERVER: ${{ inputs.residence_gate_observer }}
+      FIELD_BENCH_STEP: ${{ inputs.field_bench_step }}
       RECEIPT_BAKING: ${{ inputs.receipt_baking }}
       BUILDER_FIRST_BILL: ${{ inputs.builder_first_bill }}
       FINISH_CUTS: ${{ inputs.finish_cuts }}
@@ -195,6 +199,9 @@ jobs:
           fi
           if [ "$RESIDENCE_GATE_OBSERVER" = true ]; then
             test "$FARMER_RESIDENCE_CARE" = true
+          fi
+          if [ "$FIELD_BENCH_STEP" = true ]; then
+            test "$RECEIPT_BAKING" = true
           fi
           if [ "$RECEIPT_BAKING" = true ]; then
             test "$BUILDER_FIRST_BILL" = true
@@ -409,6 +416,10 @@ jobs:
                                                                   if [ "$RECEIPT_BAKING" = true ]; then
                                                                     git apply --recount ci/food/comparison/receipt-baking.patch
                                                                     git apply --recount ci/food/comparison/receipt-baking-regression.patch
+                                                                    if [ "$FIELD_BENCH_STEP" = true ]; then
+                                                                      git apply --recount ci/food/comparison/field-bench-step.patch
+                                                                      git apply --recount ci/food/comparison/field-bench-step-regression.patch
+                                                                    fi
                                                                   fi
                                                                 fi
                                                               fi

@@ -1,0 +1,25 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFarmField.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFarmField.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFarmField.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFarmField.java
+@@ -123,5 +123,21 @@
+         if(!eligible.getAsBoolean())return;
++        var bag=c.getInventory();
++        java.util.function.ToIntFunction<net.minecraft.world.item.Item> counted=item->
++            java.util.stream.Stream.of((net.neoforged.neoforge.items.IItemHandler)bag,rack.getInventory())
++            .mapToInt(h->java.util.stream.IntStream.range(0,h.getSlots()).map(i->{
++                var s=h.getStackInSlot(i);
++                return s.is(item)?s.getCount():0;
++            }).sum()).sum();
++        var toolItem=net.minecraft.world.item.Items.WOODEN_HOE;
++        var seedItem=net.minecraft.world.item.Items.WHEAT_SEEDS;
++        int old=counted.applyAsInt(toolItem),seeds=counted.applyAsInt(seedItem),kits=counted.applyAsInt(ModBlocks.blockScarecrow.asItem());
++        var job=c.getJob();
+         var purchase=HutRecipeProcurement.firstFieldHoe(colony,level,hall,rack,worker,farm,eligible);
++        int delta=counted.applyAsInt(toolItem)-old;
++        if(delta!=(purchase.equals("carried") || purchase.startsWith("stored")?1:0)
++            || purchase.equals("carried") && java.util.stream.IntStream.range(0,bag.getSlots()).noneMatch(i->ItemStack.matches(new ItemStack(toolItem),bag.getStackInSlot(i)))
++            || seeds!=counted.applyAsInt(seedItem) || kits!=counted.applyAsInt(ModBlocks.blockScarecrow.asItem())
++            || !hasKit(worker) || c.getJob()!=job || c.getWorkBuilding()!=farm)throw new IllegalStateException("Unbalanced bench visit");
++        ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} kitBench result={} delta={} food={} preserved=true",level.getGameTime(),purchase,delta,c.getSaturation());
+         if(!eligible.getAsBoolean())return;
+         var site=GrowthDirector.foundingFieldSite(level,farm,null);

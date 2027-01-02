@@ -1,0 +1,109 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+@@ -6280,5 +6280,18 @@
+         return "stored";
+     }
+ 
++    static BlockPos nearbyBenchStand(IColony colony,ServerLevel level,IBuilding hall,TileEntityRack rack,AbstractEntityCitizen actor){
++        var bench=station(colony,level,hall,rack,null,ProtectedZones.footprintsFor(colony));
++        if(bench==null || !validStation(colony,level,bench,null) || !inReach(level,actor,hall.getID())
++            || !level.mayInteract(HutPlacement.owner(colony,level),bench.table())
++            || ProviderMilitary.changeHold(actor.getCitizenData(),MilitaryApi.CitizenOperation.ECONOMIC_WORK,null,bench.table())!=null)return null;
++        var stand=workingStand(level,actor,bench);
++        if(stand==null || actor.blockPosition().distSqr(stand)>36 || !WorkstationWalk.entityActive(level,stand)
++            || !WorkstationWalk.standable(level,stand) || !level.getFluidState(stand).isEmpty()
++            || !NativeFarmerDump.allowed(colony,level,stand)
++            || ProviderMilitary.changeHold(actor.getCitizenData(),MilitaryApi.CitizenOperation.ECONOMIC_WORK,null,stand)!=null)return null;
++        return stand.immutable();
++    }
++
+     static boolean localHoeBlocked(ICitizenData c,ServerLevel level){
+         if(!(c.getWorkBuilding() instanceof BuildingFarmer farm) || !(c.getJob() instanceof JobFarmer)
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -1032,5 +1032,15 @@
+     }
+ 
++    static boolean walkToKitBench(ServerLevel level,AbstractEntityCitizen actor,BlockPos stand,IBuilding farm,IBuilding hall){
++        if(!FoundingFarmField.mayContinueTask(level,actor,farm) || ownsMovement(actor))return false;
++        var trip=taskGoal(level,actor,stand);
++        trip.fieldWorkplace=farm;
++        trip.benchHall=hall;
++        trip.exact=true;
++        trip.expires=Math.min(trip.expires,level.getGameTime()+100L);
++        return true;
++    }
++
+     static boolean approachFieldTask(ServerLevel level,AbstractEntityCitizen actor,BlockPos target,IBuilding farm){
+         if(!FoundingFarmField.mayContinueTask(level,actor,farm)){return false;}
+         if(FoundingTimber.approach(level,actor,target)){return true;}
+@@ -1291,4 +1301,5 @@
+       goal.ownGuardTool = null;
+       goal.fieldWorkplace = null;
++      goal.benchHall = null;
+       goal.herdTrip = false;
+@@ -1394,4 +1405,5 @@
+       private IBuilding toolWorkplace;
+       private IBuilding fieldWorkplace;
++      private IBuilding benchHall;
+       private FoundingTimber.Raw raw;
+@@ -1423,4 +1435,5 @@
+          this.ownGuardTool = null;
+          this.fieldWorkplace = null;
++         this.benchHall = null;
+          this.herdTrip = false;
+@@ -1774,6 +1787,9 @@
+                                        } else if (this.fieldWorkplace != null) {
+                                           var original = this.fieldWorkplace;
++                                          var bench = this.benchHall;
++                                          this.benchHall = null;
+                                           this.fieldWorkplace = null;
+-                                          FoundingFarmField.arrived(level,this.actor,original,reached);
++                                          if(bench!=null)FoundingFarmField.atKitBench(level,this.actor,original,bench,reached);
++                                          else FoundingFarmField.arrived(level,this.actor,original,reached);
+                                        } else {
+                                           HutRecipeProcurement.finishParcelArrival(level, this.actor, reached);
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFarmField.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFarmField.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFarmField.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFarmField.java
+@@ -105,4 +105,32 @@
+     }
+ 
++    // One arrival only. No stored authority, reroute or second kit debit.
++    static void atKitBench(ServerLevel level,AbstractEntityCitizen worker,IBuilding original,IBuilding hall,BlockPos reached){
++        if(!level.getServer().isSameThread() || !(original instanceof BuildingFarmer farm)
++            || !mayContinueTask(level,worker,farm) || !hasKit(worker)
++            || worker.position().distanceToSqr(net.minecraft.world.phys.Vec3.atBottomCenterOf(reached))>2.25)return;
++        var colony=farm.getColony();
++        var c=worker.getCitizenData();
++        if(!firstField(colony,level,hall,worker,farm) || !HutRecipeProcurement.inReach(level,worker,hall.getID())
++            || !(level.getBlockEntity(hall.getID()) instanceof TileEntityRack rack)
++            || !NativeFarmerDump.allowed(colony,level,worker.blockPosition())
++            || ProviderMilitary.changeHold(c,com.backwards.colonyautopilot.api.MilitaryApi.CitizenOperation.ECONOMIC_WORK,null,reached)!=null)return;
++        var seat=farm.getModule(com.minecolonies.core.colony.buildings.modules.WorkerBuildingModule.class);
++        java.util.function.BooleanSupplier eligible=()->seat!=null && seat.getAssignedCitizen().contains(c)
++            && seat.getHiringMode()!=com.minecolonies.api.colony.buildings.HiringMode.MANUAL
++            && seat.getHiringMode()!=com.minecolonies.api.colony.buildings.HiringMode.LOCKED
++            && firstField(colony,level,hall,worker,farm) && hasKit(worker) && !FoundingFood.ownsMovement(worker);
++        if(!eligible.getAsBoolean())return;
++        var purchase=HutRecipeProcurement.firstFieldHoe(colony,level,hall,rack,worker,farm,eligible);
++        if(!eligible.getAsBoolean())return;
++        var site=GrowthDirector.foundingFieldSite(level,farm,null);
++        if(site!=null && permittedSite(colony,level,farm,site,null)
++            && ProviderMilitary.changeHold(c,com.backwards.colonyautopilot.api.MilitaryApi.CitizenOperation.ECONOMIC_WORK,null,site.soil().above())==null)
++            FoundingFood.approachFieldTask(level,worker,site.soil().above(),farm);
++    }
++
+     // Travel grants no authority. At arrival re-read the live workplace,
+     // extension state and stock. Never resume an unrelated craft or relocation.
+@@ -194,4 +222,9 @@
+                     ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} kitHoe result={} delta={} seeds={} kit=1",level.getGameTime(),resultHoe,delta,seeds);
++                    if(resultHoe.equals("table_reach")){
++                        var stand=HutRecipeProcurement.nearbyBenchStand(colony,level,hall,rack,worker);
++                        if(stand!=null && FoundingFood.walkToKitBench(level,worker,stand,farm,hall))
++                            return "Farmer carrying the paid kit to the adjacent Hall worktable";
++                    }
+                     var site=GrowthDirector.foundingFieldSite(level,farm,null);
+                     if(site!=null && permittedSite(colony,level,farm,site,null)
