@@ -1,0 +1,108 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -675,5 +675,8 @@
+         if(ate!=(c.getSaturation()>food) || before-after!=(ate?1:0))
+             throw new IllegalStateException("Unbalanced paid grower meal");
++        if(ate && onSiteFarmer && before-after==1 && food<6 && c.getSaturation()>=8)
++            rememberPaidSearch(level,actor,hall);
+         if(idleDiner){
+             if(work!=c.getWorkBuilding() || priorJob!=c.getJob() || ((BuildingBuilder)work).hasWorkOrder()
+@@ -782,4 +785,65 @@
+     private static final int[] probes=new int[4];
+ 
++    // A paid loaf outside EntityAIEatTask is invisible to its empty-hut
++    // search. Only a simultaneous Farmer food search may use this evidence.
++    // Never simulate a meal, clear a target, cancel a request or assign work.
++    private record PaidSearch(java.lang.ref.WeakReference<Object> job,java.lang.ref.WeakReference<IBuilding> farm,
++                              java.lang.ref.WeakReference<IBuilding> hall,long tick,double fed){}
++    private static final java.util.Map<AbstractEntityCitizen,PaidSearch> paidSearches=new java.util.WeakHashMap<>();
++
++    private static void rememberPaidSearch(ServerLevel level,AbstractEntityCitizen actor,IBuilding hall){
++        var c=actor.getCitizenData();
++        paidSearches.remove(actor);
++        if(!(actor instanceof com.minecolonies.core.entity.citizen.EntityCitizen e)
++            || !(c.getWorkBuilding() instanceof BuildingFarmer farm) || !waitingFarmer(c,true)
++            || !PickupStock.current(c.getColony(),level,actor) || !HutRecipeProcurement.inReach(level,actor,hall.getID())
++            || e.getCitizenAI()==null || !(e.getCitizenAI().getState() instanceof com.minecolonies.core.entity.ai.minimal.EntityAIEatTask.EatingState state)
++            || !java.util.Set.of("GO_TO_HUT","CHECK_FOR_FOOD","SEARCH_RESTAURANT").contains(String.valueOf(state)))return;
++        paidSearches.put(actor,new PaidSearch(new java.lang.ref.WeakReference<Object>(c.getJob()),
++            new java.lang.ref.WeakReference<IBuilding>(farm),new java.lang.ref.WeakReference<>(hall),level.getGameTime(),c.getSaturation()));
++    }
++
++    public static boolean settledFarmerSearch(com.minecolonies.core.entity.citizen.EntityCitizen actor,
++                                              BlockPos restaurant,Object next){
++        if(!(actor.level() instanceof ServerLevel level) || !level.getServer().isSameThread())return false;
++        var paid=paidSearches.get(actor);
++        if(paid==null)return false;
++        long age=level.getGameTime()-paid.tick();
++        if(age<0 || age>300){paidSearches.remove(actor);return false;}
++        if(!"SEARCH_RESTAURANT".equals(String.valueOf(next)))return false;
++        paidSearches.remove(actor);
++        var c=actor.getCitizenData();
++        var hall=paid.hall().get();
++        if(restaurant!=null || c==null || hall==null || c.getSaturation()<8 || c.getSaturation()>paid.fed()
++            || c.getJob()!=paid.job().get() || !(c.getJob() instanceof com.minecolonies.core.colony.jobs.JobFarmer)
++            || !(c.getWorkBuilding() instanceof BuildingFarmer farm) || paid.farm().get()!=farm
++            || actor.getCitizenAI()==null || actor.getCitizenAI().getState()!=com.minecolonies.core.entity.ai.minimal.EntityAIEatTask.EatingState.GO_TO_HUT
++            || actor.isUsingItem() || c.getInventory().getSlots()>128 || !RecoveryWindow.awake(c,level)
++            || !PickupStock.current(hall.getColony(),level,actor) || FoundingTimber.dryCargoReturnPending(actor)
++            || hasHarvestErrand(actor,level.getGameTime()) || hasSupplyErrand(actor,level.getGameTime())
++            || fieldWalk(actor,level.getGameTime()) || actor.getPersistentData().contains("colonyautopilot:founding_harvested_grain")
++            || IntStream.range(0,c.getInventory().getSlots()).anyMatch(i->{
++                var s=c.getInventory().getStackInSlot(i);
++                return s.is(Items.WHEAT) || FoodUtils.EDIBLE.test(s);
++            }))return false;
++        var colony=c.getColony();
++        var buildings=colony.getServerBuildingManager();
++        var seat=farm.getModule(com.minecolonies.core.colony.buildings.modules.WorkerBuildingModule.class);
++        var fields=farm.getModule(com.minecolonies.core.colony.buildings.modules.BuildingExtensionsModule.class);
++        return GovernorSettings.enabled(colony) && reserveContext(colony,level,hall)
++            && AutopilotConfig.masterOn() && AutopilotConfig.live(colony,AutopilotConfig.FOUNDING_PAID_FIELD)
++            && HutRecipeProcurement.withoutWarehouse(colony) && buildings.getTownHall()==hall
++            && buildings.getBuildings().size()<=128 && buildings.getBuilding(farm.getID())==farm
++            && buildings.getBuildings().values().stream().noneMatch(b->b instanceof com.minecolonies.core.colony.buildings.workerbuildings.BuildingCook)
++            && farm.getColony()==colony && farm.getBuildingLevel()==1 && level.isLoaded(farm.getID())
++            && !DashboardSiteSettings.protectedBuilding(colony,farm.getID()) && !UpgradeDirector.tornDown(farm)
++            && seat!=null && seat.getAssignedCitizen().contains(c)
++            && seat.getHiringMode()!=com.minecolonies.api.colony.buildings.HiringMode.MANUAL
++            && seat.getHiringMode()!=com.minecolonies.api.colony.buildings.HiringMode.LOCKED
++            && fields!=null && !fields.assignManually() && fields.getOwnedExtensions().size()==1
++            && ProviderMilitary.changeHold(c,MilitaryApi.CitizenOperation.ECONOMIC_WORK,null,farm.getID())==null
++            && ProviderMilitary.changeHold(c,MilitaryApi.CitizenOperation.ECONOMIC_WORK,null,hall.getID())==null
++            && ripeFieldMealAtFarm(level,c,farm);
++    }
++
+     private static String consumeAtHall(IColony colony,ServerLevel level,IBuilding hall,AbstractEntityCitizen actor){
+         return consumeAtHall(colony,level,hall,actor,false);
+     }
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -542,5 +542,10 @@
+     private static boolean ripeFieldMeal(ServerLevel level,ICitizenData c){
+         if(!(c.getWorkBuilding() instanceof BuildingFarmer farm)
+-            || !waitingFarmer(c,true) || !farm.getAllAssignedCitizen().contains(c)
++            || !waitingFarmer(c,true))return false;
++        return ripeFieldMealAtFarm(level,c,farm);
++    }
++
++    private static boolean ripeFieldMealAtFarm(ServerLevel level,ICitizenData c,BuildingFarmer farm){
++        if(!farm.getAllAssignedCitizen().contains(c)
+             || !farm.getOpenRequestsOfType(c.getId(),com.google.common.reflect.TypeToken.of(
+                 com.minecolonies.api.colony.requestsystem.requestable.Tool.class)).isEmpty())return false;
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/mixin/CookEmptyMealHandoffMixin.java b/phase6/src/main/java/com/backwards/colonyautopilot/mixin/CookEmptyMealHandoffMixin.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/mixin/CookEmptyMealHandoffMixin.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/mixin/CookEmptyMealHandoffMixin.java
+@@ -40,5 +40,9 @@
+    }
+ 
+-   @Inject(method = "goToHut", at = @At("RETURN"), require = 1)
++   @Inject(method = "goToHut", at = @At("RETURN"), cancellable = true, require = 1)
+    private void colonyautopilot$observeEmptyCookMeal(CallbackInfoReturnable<EatingState> callback) {
++      if(com.backwards.colonyautopilot.FoundingFood.settledFarmerSearch(this.citizen,restaurantPos,callback.getReturnValue())){
++         callback.setReturnValue(EatingState.DONE);
++         return;
++      }
+       if (callback.getReturnValue() == EatingState.DONE) {
+          NativeCookMealHandoff.observedEmptyMeal(this.citizen);

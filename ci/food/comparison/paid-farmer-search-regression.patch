@@ -1,0 +1,38 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -677,5 +677,8 @@
+             throw new IllegalStateException("Unbalanced paid grower meal");
+-        if(ate && onSiteFarmer && before-after==1 && food<6 && c.getSaturation()>=8)
++        if(ate && onSiteFarmer && before-after==1 && food<6 && c.getSaturation()>=8){
+             rememberPaidSearch(level,actor,hall);
++            ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} paidSeek held={} gain={} fed={}",level.getGameTime(),
++                paidSearches.containsKey(actor),c.getSaturation()-food,c.getSaturation());
++        }
+         if(idleDiner){
+             if(work!=c.getWorkBuilding() || priorJob!=c.getJob() || ((BuildingBuilder)work).hasWorkOrder()
+@@ -820,5 +823,8 @@
+         long age=level.getGameTime()-paid.tick();
+         if(age<0 || age>300){paidSearches.remove(actor);return false;}
++        if(seekProbes++<48)ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} paidVisit age={} next={} restaurant={} fed={}",
++            level.getGameTime(),age,next,restaurant!=null,actor.getCitizenData()==null?-1:actor.getCitizenData().getSaturation());
+         if(!"SEARCH_RESTAURANT".equals(String.valueOf(next)))return false;
+         paidSearches.remove(actor);
+@@ -842,4 +848,4 @@
+         var fields=farm.getModule(com.minecolonies.core.colony.buildings.modules.BuildingExtensionsModule.class);
+-        return GovernorSettings.enabled(colony) && reserveContext(colony,level,hall)
++        boolean finish=GovernorSettings.enabled(colony) && reserveContext(colony,level,hall)
+             && AutopilotConfig.masterOn() && AutopilotConfig.live(colony,AutopilotConfig.FOUNDING_PAID_FIELD)
+             && HutRecipeProcurement.withoutWarehouse(colony) && buildings.getTownHall()==hall
+@@ -859,5 +865,13 @@
+             && ripeFieldMealAtFarm(level,c,farm);
++        if(finish && (age<0 || age>300 || c.getSaturation()<8 || paidSearches.containsKey(actor)
++            || c.getJob()!=paid.job().get() || c.getWorkBuilding()!=farm || restaurant!=null
++            || !PickupStock.current(colony,level,actor) || !ripeFieldMealAtFarm(level,c,farm)))
++            throw new IllegalStateException("Unpaid or stale Farmer search completion");
++        if(finish)ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} paidDone age={} fed={}",level.getGameTime(),age,c.getSaturation());
++        return finish;
+     }
++    private static int seekProbes;
+ 
+     private static String consumeAtHall(IColony colony,ServerLevel level,IBuilding hall,AbstractEntityCitizen actor){
