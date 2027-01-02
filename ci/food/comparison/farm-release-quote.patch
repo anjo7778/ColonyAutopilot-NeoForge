@@ -1,0 +1,45 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+@@ -4526,6 +4526,12 @@
+           if(!stack.is(Items.WHEAT))continue;
+           if(units!=0 || !SupplyAcquisitions.plain(stack))return false;
+-          units=Math.min(12,stack.getCount());
++          // Physical wheat includes the Farm's own retained supply.
++          // Quote the only wheat stack against an empty retention ledger.
++          // The regular collector repeats the native check in rack order.
++          int released=EntityAIWorkDeliveryman.workerRequiresItem(farm,stack.copy(),new ArrayList<>());
++          units=Math.min(12,Math.min(released,stack.getCount()));
++          if(units<1 || !ItemStack.matches(stack.copyWithCount(units),
++              source.getInventory().extractItem(i,units,true)))return false;
+       }
+       if(units<1)return false;
+@@ -4593,4 +4593,4 @@
+          throw new IllegalStateException("Wheat earmarked for another request");
+-      var result=collectFromRack(colony,level,actor,List.of(wheat),Set.of(),false,false,false,farm,source,new ArrayList<>(),null);
++      // The collector takes a total target and subtracts current Hall
++      // stock. Never subtract it from the intended transfer a second time.
++      int already=EmergencySupplies.count(hall,s->ItemStack.isSameItemSameComponents(s,wheat));
++      if(already<0 || already>=3)return false;
++      var target=wheat.copyWithCount(units+already);
++      var result=collectFromRack(colony,level,actor,List.of(target),Set.of(),false,false,false,farm,source,new ArrayList<>(),null,units);
+       int paid=stock-testGrain(source.getInventory()),increase=testGrain(c.getInventory())-held;
+       for(int i=0;i<prior.size();i++){
+@@ -4900,6 +4900,12 @@
+       List<ItemStorage> retained,
+       IBuilding requestingBuilder
+    ) {
++      return collectFromRack(colony,level,helper,needs,boards,cobble,coal,diorite,supplier,rack,retained,requestingBuilder,0);
++   }
++
++   private static String collectFromRack(IColony colony,ServerLevel level,AbstractEntityCitizen helper,List<ItemStack> needs,
++         Set<Item> boards,boolean cobble,boolean coal,boolean diorite,IBuilding supplier,TileEntityRack rack,
++         List<ItemStorage> retained,IBuilding requestingBuilder,int quotedWheat) {
+       IItemHandlerModifiable inv = rack.getInventory();
+       InventoryCitizen bag = helper.getCitizenData().getInventory();
+@@ -5000,4 +5000,6 @@
+                         if (ItemHandlerHelper.insertItemStacked(bag, stack, true).isEmpty()) {
+                            boolean farmGrain=grain && supplier instanceof BuildingFarmer && helper.getCitizenData().getJob() instanceof JobFarmer;
++                           if(quotedWheat>0 && (!farmGrain || stack.getCount()!=quotedWheat
++                               || !ItemStack.matches(stack,new ItemStack(Items.WHEAT,quotedWheat))))return null;
+                            if(farmGrain && !rackDaylight(level) && (hall==null || !inReach(level,helper,hall.getID()))){

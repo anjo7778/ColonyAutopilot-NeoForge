@@ -1,0 +1,70 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -475,5 +475,7 @@
+           +" pairTry="+Arrays.toString(pairTry)+" pairEligible="+pairEligible+" pairUse="+pairUse+" pairPaid="+pairPaid
++          +" rowPath[late,rejected,unsafe,busy,cached,new,walkMiss,walk,arrive,lost,clear]="+Arrays.toString(rowPath)
++          +" rowGate[hint,worker,other,seed,wear,return,footing,rest]="+Arrays.toString(rowGate)
+           +" bankCalls="+bankCalls+" tills="+bankTills+" cutByRole="+Arrays.toString(cutRole);
+    }
++   private static final int[] rowPath=new int[11];
++   private static final int[] rowGate=new int[8];
+    private static final int[] pairTry=new int[5];
+@@ -957,4 +957,5 @@
+       BlockPos stand = best.above();
+       if (WorkstationWalk.activeDryFooting(level, actor) && !(actor.position().distanceToSqr(Vec3.atBottomCenterOf(stand)) >= 0.4)) {
++         if(actor.getPersistentData().getCompound(BANK_HINT).contains("edgeStart"))rowPath[8]++;
+          rememberRoute(actor, hall, best);
+          var initialSoil=level.getBlockState(best);
+@@ -991,8 +991,10 @@
+       } else if (WorkstationWalk.prepareDry(level, actor, stand, true, false) == null) {
++         if(actor.getPersistentData().getCompound(BANK_HINT).contains("edgeStart"))rowPath[6]++;
+          defer(level, actor, best);
+          clearHint(actor);
+          return null;
+       } else {
++         if(actor.getPersistentData().getCompound(BANK_HINT).contains("edgeStart"))rowPath[7]++;
+          rememberRoute(actor, hall, best);
+          FoundingFood.walkForGrain(level, actor, new FoundingGrain.Journey(hall.getID(), best, stand, true, FoundingGrain.GrainTask.BANK));
+@@ -1115,5 +1115,14 @@
+             BlockPos empty,int seed,int hoe){
+         var saved=actor.getPersistentData();
++        var tool=actor.getCitizenData().getInventory().getStackInSlot(hoe);
++        int gate=saved.contains(BANK_HINT)?0:!rowWorker(actor,colony,level)?1:
++            actor.getCitizenData().getJob()!=null && colony.getCitizenManager().getCitizens().stream()
++                .anyMatch(c->!c.isChild() && (c.getJob()==null || c.getWorkBuilding()==null))?2:
++            count(actor,Items.WHEAT_SEEDS)<8?3:
++            !tool.is(Items.WOODEN_HOE) || tool.getMaxDamage()-tool.getDamageValue()<=8?4:
++            !harvestReturnAllowed(colony,level,hall,actor)?5:!WorkstationWalk.activeDryFooting(level,actor)?6:7;
++        rowGate[gate]++;
+         if(!saved.contains(BANK_HINT)){
+             long now=level.getGameTime(),since=now-saved.getLong(ROW_TIME);
+@@ -1161,5 +1161,6 @@
+                     || !level.isEmptyBlock(soil.above()) || deferred(level,actor,soil)
+                     || ProviderMilitary.changeHold(actor.getCitizenData(),MilitaryApi.CitizenOperation.ECONOMIC_WORK,null,soil)!=null){
++                    rowPath[since<0 || since>600?0:1]++;
+                     clearHint(actor);return null;
+                 }
+             }
+@@ -1200,4 +1200,5 @@
+         int ready=activeReturn(colony,level,hall,actor,soil,soil.above());
++        if(hint.contains("edgeStart"))rowPath[ready+3]++;
+         if(ready<0){
+             if(!hint.getBoolean("local")){
+                 var site=rack.getPersistentData();
+@@ -1240,4 +1240,7 @@
+ 
+-    private static void clearHint(AbstractEntityCitizen actor){actor.getPersistentData().remove(BANK_HINT);bankReturns.remove(actor);}
++    private static void clearHint(AbstractEntityCitizen actor){
++        if(actor.getPersistentData().getCompound(BANK_HINT).contains("edgeStart"))rowPath[10]++;
++        actor.getPersistentData().remove(BANK_HINT);bankReturns.remove(actor);
++    }
+ 
+     private static boolean deferred(ServerLevel level,AbstractEntityCitizen actor,BlockPos soil){
+         var data=actor.getPersistentData().getCompound(BANK_DEFERRED);long now=level.getGameTime();
+@@ -2115,4 +2115,5 @@
+     static void unavailable(ServerLevel level,AbstractEntityCitizen actor,Journey journey){
+         defer(level,actor,journey.returning()?journey.target():journey.soil());
++        if(journey.bank() && actor.getPersistentData().getCompound(BANK_HINT).contains("edgeStart"))rowPath[9]++;
+         if(journey.bank()){clearHint(actor);}
+         plotApproaches.remove(actor);

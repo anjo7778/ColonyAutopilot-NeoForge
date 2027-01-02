@@ -1,0 +1,28 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+@@ -4530,4 +4530,7 @@
+           int released=EntityAIWorkDeliveryman.workerRequiresItem(farm,stack.copy(),new ArrayList<>());
+           units=Math.min(12,Math.min(released,stack.getCount()));
++          if(stack.getCount()<=3)ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} rackQuote stored={} released={} atHall={} walk={}",
++              level.getGameTime(),stack.getCount(),released,testGrain(desk.getInventory()),arriving);
+           if(units<1 || !ItemStack.matches(stack.copyWithCount(units),
+               source.getInventory().extractItem(i,units,true)))return false;
+@@ -4560,5 +4560,5 @@
+          if(!free.complete() || free.request() || free.minimum() || free.reserved()!=0 || free.transit()!=0
+-             || free.sourceUnits()!=shared || shared>=3 || shared+units<3 || units!=stock || source==desk)
++             || free.sourceUnits()!=shared || shared>=3 || shared+units<3 || units>stock || source==desk)
+             throw new IllegalStateException("Split loaf counted unavailable stock");
+-         ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} splitLoaf walk={} farm={} hall={}",level.getGameTime(),arriving,units,shared);
++         ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} splitLoaf walk={} farm={} hall={} retained={}",level.getGameTime(),arriving,units,shared,stock-units);
+       }
+@@ -4600,4 +4600,6 @@
+       var target=wheat.copyWithCount(units+already);
++      if(target.getCount()-already!=units || target.getCount()<3 || units<3 && already!=shared)
++         throw new IllegalStateException("Hall wheat counted twice in pickup target");
+       var result=collectFromRack(colony,level,actor,List.of(target),Set.of(),false,false,false,farm,source,new ArrayList<>(),null,units);
+       int paid=stock-testGrain(source.getInventory()),increase=testGrain(c.getInventory())-held;
++      if(paid>0 && (paid!=units || paid+shared<3 || testGrain(source.getInventory())!=stock-units))
++         throw new IllegalStateException("Released wheat does not cover quoted loaf");
+       for(int i=0;i<prior.size();i++){
+          var now=bag.getStackInSlot(i);
