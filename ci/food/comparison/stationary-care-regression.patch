@@ -1,0 +1,67 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java b/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java
+@@ -628,5 +628,22 @@
+          || !before.commit(joined,new HutRecipeProcurement.Step(lines.getFirst().getItemStack().copyWithCount(1),after)))return false;
++      for(int slot=0;slot<after.length;slot++)
++         if(!ItemStack.matches(after[slot],joined.getStackInSlot(slot)))throw new IllegalStateException("Tower handoff changed inventory");
++      for(var line:lines){
++         var unit=line.getItemStack();
++         int paid=0,held=0;
++         for(int i=0;i<after.length;i++){
++            int delta=(ItemStack.isSameItemSameComponents(after[i],unit)?after[i].getCount():0)
++                 -(ItemStack.isSameItemSameComponents(before.slots[i],unit)?before.slots[i].getCount():0);
++            if(i<source.getSlots())paid-=delta;else held+=delta;
++         }
++         if(paid!=1 || held!=1 || !has(live,line))throw new IllegalStateException("Tower remedy imbalance");
++      }
++      if(!same(live,stationaryCare(patient)) || !care.person().getCitizenDiseaseHandler().isSick())
++         throw new IllegalStateException("Tower handoff changed duties or illness");
++      ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} towerDose paid={} held={} nativeCheck=true",care.level().getGameTime(),lines.size(),lines.size());
+       rack.setChanged();
+       if(economy!=null)economy.hutSupplyChanged(care.colony());
+       return true;
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -522,9 +522,15 @@
+    private static int billHolds;
++   private static int careHolds;
+    static String work(IColony colony, ServerLevel level, IBuilding hall, AbstractEntityCitizen actor) {
+       if(FoundingFood.paidBillWalk(actor,level.getGameTime()))return null;
+       // No new trips for patients. Return routes and physical deposits remain intact.
+       if(actor.getCitizenData().getCitizenDiseaseHandler().isSick()
+-          && !actor.getPersistentData().contains(HARVEST) && count(actor,Items.WHEAT)==0)return null;
++          && !actor.getPersistentData().contains(HARVEST) && count(actor,Items.WHEAT)==0){
++          if(careHolds++<24)ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} sickYield guard={} builder={}",level.getGameTime(),
++              actor.getCitizenData().getJob() instanceof com.minecolonies.core.colony.jobs.AbstractJobGuard,
++              actor.getCitizenData().getJob() instanceof com.minecolonies.core.colony.jobs.JobBuilder);
++          return null;
++      }
+       if(openingBill(colony,level,actor)){
+           var c=actor.getCitizenData();
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java b/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java
+@@ -484,5 +484,5 @@
+    private static String sampledGuardCare(ICitizenData c){
+        var hut=c.getWorkBuilding();
+-       if(!(c.getJob() instanceof AbstractJobGuard) || hut==null || !c.getCitizenDiseaseHandler().isSick()
++       if(hut==null || !c.getCitizenDiseaseHandler().isSick()
+            || !(c.getEntity().orElse(null) instanceof EntityCitizen actor)
+            || !(actor.level() instanceof ServerLevel level) || !level.isLoaded(hut.getID())
+diff --git a/ci/food/SyntheticFoodRecoveryGameTest.java b/ci/food/SyntheticFoodRecoveryGameTest.java
+--- a/ci/food/SyntheticFoodRecoveryGameTest.java
++++ b/ci/food/SyntheticFoodRecoveryGameTest.java
+@@ -985,5 +985,13 @@
+                 observeRemedies();
++                if(elapsed%6000==0 && residents.get(1).getCitizenDiseaseHandler().isSick()){
++                    try{
++                        var report=method("EarlyCitizenCare","sampledGuardCare",ICitizenData.class).invoke(null,residents.get(1));
++                        LogUtils.getLogger().info("FOOD_PLAN t={} builderCare {}",elapsed,report);
++                    }catch(Exception e){
++                        throw new IllegalStateException("Builder status unavailable",e);
++                    }
++                }
+                 var soldier=residents.get(3);
+                 if(elapsed%6000==0 && soldier.getCitizenDiseaseHandler().isSick()){

@@ -1,0 +1,123 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/RemoteDefense.java b/phase6/src/main/java/com/backwards/colonyautopilot/RemoteDefense.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/RemoteDefense.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/RemoteDefense.java
+@@ -145,4 +145,20 @@
+             && actor.level()==level && actor.isAlive() && EmergencyDefense.local(c,level,actor.blockPosition());
+     }
++    // Read-only eligibility for medicine at an occupied post. No patrol,
++    // change of orders, election of a responder or change to hiring mode.
++    static boolean quietPost(IColony c,ServerLevel level,AbstractEntityCitizen actor){
++        var g=actor.getCitizenData();
++        if(!(g.getWorkBuilding() instanceof AbstractBuildingGuards post) || !EmergencyDefense.nativeFighter(g)
++            || g.getJob() instanceof JobCavalry || !(g.getJob().getWorkModule() instanceof GuardBuildingModule seat)
++            || seat.getBuilding()!=post || !seat.hasAssignedCitizen(g) || seat.getHiringMode()==HiringMode.MANUAL
++            || post.isDeconstructed() || actor.getLastHurtByMob()!=null || EmergencyDefense.activeRaid(c)
++            || ProviderMilitary.authoritative(c) || !GovernorSettings.permits(c,StrategicPolicy.Category.DEFENSE))return false;
++        var saved=WorkforceAssignments.observed(level);
++        var table=signal(actor);
++        return java.util.Objects.equals(post.getTask(),GuardTaskSetting.PATROL) && !post.shallPatrolManually()
++            && (saved==null || !saved.assignment(c.getID(),g.getUUID()).protectedJob())
++            && actor.getTarget()==null && table!=null && table.colonyautopilot$quiet();
++    }
++
+     private static PatrolSignal signal(AbstractEntityCitizen actor){
+         if(!(actor instanceof IThreatTableEntity fighter))return null;
+         Object table=fighter.getThreatTable();
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java b/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java
+@@ -159,4 +159,7 @@
+ 
+    public static IState goToWorkHut(EntityCitizen patient) {
++      if(patient.getCitizenData()!=null && patient.getCitizenData().getJob() instanceof AbstractJobGuard
++            && takeAtPost(patient))return DiseaseState.CHECK_FOR_CURE;
+       EarlyCitizenCare.Context context = context(patient);
+       if(patient.getCitizenData()!=null && patient.getCitizenData().getJob() instanceof JobFarmer
+@@ -558,4 +560,73 @@
+    private static EarlyCitizenCare.Context context(EntityCitizen patient, boolean mutation) {
++      return context(patient,mutation,false);
++   }
++
++   // Only inside native GO_TO_HUT. Guards never become ordinary supply
++   // workers and this path never walks them or creates a medical request.
++   private static Context stationaryCare(EntityCitizen patient){
++      var person=patient.getCitizenData();
++      if(person==null || !(person.getJob() instanceof AbstractJobGuard)
++          || !(patient.level() instanceof ServerLevel level) || !level.getServer().isSameThread()
++          || person.getWorkBuilding()==null || VISITS.containsKey(patient)
++          || !level.isLoaded(person.getWorkBuilding().getID())
++          || !HutRecipeProcurement.inReach(level,patient,person.getWorkBuilding().getID()))return null;
++      var care=context(patient,true,true);
++      if(care==null || !care.cargo().isEmpty() || !AutopilotConfig.masterOn()
++          || !AutopilotConfig.hutProcurement(care.colony()) || !GovernorSettings.enabled(care.colony())
++          || !HutRecipeProcurement.withoutWarehouse(care.colony()) || FoundingFood.ownsMovement(patient)
++          || FoundingTimber.dryCargoReturnPending(patient) || !care.hut().getAllAssignedCitizen().contains(person)
++          || !RemoteDefense.quietPost(care.colony(),level,patient))return null;
++      return care;
++   }
++
++   private static boolean postBill(Context care,TileEntityRack rack,List<ItemStorage> lines){
++      if(!storage(care,rack) || !rack.getBlockPos().equals(care.hut().getID()))return false;
++      var active=requests(care);
++      if(active==null)return false;
++      for(var line:lines){
++         var item=line.getItemStack().copyWithCount(1);
++         var view=PickupStock.inspect(care.colony(),care.level(),care.hut(),rack,item);
++         // Tower units are outside the shared depot totals. Require exact
++         // physical free units here as well as the colony commitment veto.
++         if(!view.complete() || view.request() || view.minimum() || view.reserved()!=0 || view.transit()!=0
++             || competing(care,item,active) || freeStock(care,List.of(rack),item,active)<1)return false;
++      }
++      return true;
++   }
++
++   private static boolean takeAtPost(EntityCitizen patient){
++      var care=stationaryCare(patient);
++      if(care==null || !(care.level().getBlockEntity(care.hut().getID()) instanceof TileEntityRack rack))return false;
++      var source=rack.getInventory();
++      var bag=care.person().getInventory();
++      if(source.getSlots()>128 || bag.getSlots()>128)return false;
++      var lines=care.cures().stream().filter(line->!has(care,line)).toList();
++      if(lines.isEmpty() || !postBill(care,rack,lines))return false;
++      var joined=new CombinedInvWrapper(new IItemHandlerModifiable[]{source,bag});
++      var before=new HutRecipeProcurement.Trial(joined,null);
++      var inserted=new HutRecipeProcurement.Trial(bag,null);
++      var after=Arrays.stream(before.slots).map(ItemStack::copy).toArray(ItemStack[]::new);
++      for(var line:lines){
++         var unit=line.getItemStack().copyWithCount(1);
++         int slot=0;
++         while(slot<source.getSlots() && !ItemStack.isSameItemSameComponents(after[slot],unit))slot++;
++         if(slot==source.getSlots() || !ItemStack.matches(source.extractItem(slot,1,true),unit)
++             || !inserted.insert(unit))return false;
++         after[slot].shrink(1);
++      }
++      for(int i=0;i<bag.getSlots();i++)after[source.getSlots()+i]=inserted.slots[i].copy();
++      var live=stationaryCare(patient);
++      if(!same(care,live) || !postBill(live,rack,lines)
++         || !before.commit(joined,new HutRecipeProcurement.Step(lines.getFirst().getItemStack().copyWithCount(1),after)))return false;
++      rack.setChanged();
++      if(economy!=null)economy.hutSupplyChanged(care.colony());
++      return true;
++   }
++
++   private static Context context(EntityCitizen patient,boolean mutation,boolean stationary){
+       if (patient.level() instanceof ServerLevel level
+          && level.getServer().isSameThread()
+@@ -578,4 +650,4 @@
+          IColony colony = person == null ? null : person.getColony();
+-         IBuilding hut = person == null ? null : destination(person);
++         IBuilding hut = person == null ? null : stationary ? person.getWorkBuilding() : destination(person);
+          IJob<?> job = person == null ? null : person.getJob();
+          if (colony != null
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -554,4 +554,7 @@
+    private static int billHolds;
+    static String work(IColony colony, ServerLevel level, IBuilding hall, AbstractEntityCitizen actor) {
+       if(FoundingFood.paidBillWalk(actor,level.getGameTime()))return null;
++      // No new trips for patients. Return routes and physical deposits remain intact.
++      if(actor.getCitizenData().getCitizenDiseaseHandler().isSick()
++          && !actor.getPersistentData().contains(HARVEST) && count(actor,Items.WHEAT)==0)return null;
+       if(openingBill(colony,level,actor)){
+           var c=actor.getCitizenData();
