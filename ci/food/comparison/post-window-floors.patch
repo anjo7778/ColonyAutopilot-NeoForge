@@ -1,0 +1,21 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java b/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/EarlyCitizenCare.java
+@@ -629,3 +629,4 @@
+    private static int doseFrames,doseReviews;
++   private static int floorFrames;
+    // Synthetic fixture only. Count successive prerequisites during the
+@@ -658,3 +659,15 @@
+          steps[9]++;
+          if(rack.getInventory().getSlots()>128)return;
++         // Count a few quiet opportunities even when the local dose
++         // must stay put. No route proof, pickup or new authority here.
++         if(floorFrames<8 && new HutRecipeProcurement.Trial(rack.getInventory(),null).count(item)<=1){
++            floorFrames++;
++            var care=receivingPost(patient);
++            ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} doseFloor reviews={} carrier={} empty={} interrupt={} covered={} patient={} local={} floor={}",
++                level.getGameTime(),doseReviews,quietCarrier(c,level,courier,source,guard.getWorkBuilding()),
++                snapshot(r.getInventory()).isEmpty(),job.canAIBeInterrupted(),coveredResident(c,level,r),
++                care!=null,new HutRecipeProcurement.Trial(rack.getInventory(),null).count(item),nativeRemedyReserve(c,item));
++         }
+          for(int i=0;i<rack.getInventory().getSlots();i++){

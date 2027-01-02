@@ -92,6 +92,9 @@ on:
       first_ripe_serving:
         type: boolean
         default: false
+      passing_gap_reasons:
+        type: boolean
+        default: false
       sow_passing_gap:
         type: boolean
         default: false
@@ -221,6 +224,7 @@ jobs:
       PAID_KIT_DEPARTURE: ${{ inputs.paid_kit_departure }}
       FARMER_RESIDENCE_CARE: ${{ inputs.farmer_residence_care }}
       RESIDENCE_GATE_OBSERVER: ${{ inputs.residence_gate_observer }}
+      PASSING_GAP_REASONS: ${{ inputs.passing_gap_reasons }}
       SOW_PASSING_GAP: ${{ inputs.sow_passing_gap }}
       FIELD_LIVE_SEED_COST: ${{ inputs.field_live_seed_cost }}
       QUIET_POST_COURIER: ${{ inputs.quiet_post_courier }}
@@ -347,6 +351,9 @@ jobs:
           fi
           if [ "$RESIDENCE_GATE_OBSERVER" = true ]; then
             test "$FARMER_RESIDENCE_CARE" = true
+          fi
+          if [ "$PASSING_GAP_REASONS" = true ]; then
+            test "$SOW_PASSING_GAP" = true
           fi
           if [ "$SOW_PASSING_GAP" = true ]; then
             test "$FIELD_LIVE_SEED_COST" = true
@@ -819,6 +826,10 @@ jobs:
                                                                                                                                                 git apply --recount ci/food/comparison/finish-arrived-row-regression.patch
                                                                                                                                                 git apply --recount ci/food/comparison/sow-passing-gap.patch
                                                                                                                                                 git apply --recount ci/food/comparison/sow-passing-gap-regression.patch
+                                                                                                                                                if [ "$PASSING_GAP_REASONS" = true ]; then
+                                                                                                                                                  git apply --recount ci/food/comparison/passing-gap-reasons.patch
+                                                                                                                                                  git apply --recount ci/food/comparison/post-window-floors.patch
+                                                                                                                                                fi
                                                                                                                                               fi
                                                                                                                                             fi
                                                                                                                                           fi

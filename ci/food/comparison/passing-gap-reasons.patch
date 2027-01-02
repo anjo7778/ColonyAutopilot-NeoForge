@@ -1,0 +1,64 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -495,3 +495,5 @@
+           +" passGap[reviews,ripe,near,legal,attempts,paid]="+Arrays.toString(passGap)
++          +" gapStop[hall,dry,low,full,load,seeds,bank,duty,busy,record,slot,vacancy,proof]="+Arrays.toString(gapStop)
++          +" rowAt[work,harvest,refill,free,carrying,tool,plots]="+Arrays.toString(rowAt)
+           +" rowEnd[feet,expiredBefore,expiredWalking,expiredAfter,invalidBefore,invalidWalking,invalidAfter]="+Arrays.toString(rowEnd)
+@@ -754,5 +756,12 @@
+                   if(arrivedBank!=null && !reachableOnArrival && grain==0 && seed>=0 && hoe>=0 && plots.size()<=96){
+-                     if(plant.isAir())reachableOnArrival=HutRecipeProcurement.inReach(level,actor,soil);
+-                     else if(plant.is(Blocks.WHEAT) && plant.getValue(CropBlock.AGE)==7)
++                     if(plant.isAir()){
++                        reachableOnArrival=HutRecipeProcurement.inReach(level,actor,soil);
++                        if(reachableOnArrival)rowAt[2]++;
++                     }else if(plant.is(Blocks.WHEAT) && plant.getValue(CropBlock.AGE)==7){
+                         reachableOnArrival=HutRecipeProcurement.inReach(level,actor,soil.above());
++                        if(reachableOnArrival)rowAt[1]++;
++                     }
+                   }
+@@ -865,4 +874,11 @@
+             // Arrival is the last point where the chosen edge can be
++            if(arrivedBank!=null){
++               rowAt[0]++;
++               if(grain!=0)rowAt[4]++;
++               else if(seed<0 || hoe<0 || !bag.getStackInSlot(hoe).is(Items.WOODEN_HOE))rowAt[5]++;
++               else if(plots.size()>96)rowAt[6]++;
++               else if(!reachableOnArrival)rowAt[3]++;
++            }
+             // worked without another trip. Preserve the ordinary priority
+@@ -2171,3 +2187,5 @@
+    private static final int[] passGap=new int[6];
++   private static final int[] gapStop=new int[13],rowAt=new int[7];
++   private static boolean missedGap(int reason){gapStop[reason]++;return false;}
+    static boolean passingGap(ServerLevel level,AbstractEntityCitizen worker,BlockPos expected,BlockPos crop){
+@@ -2199,11 +2217,16 @@
+       var hall=colony.getServerBuildingManager().getTownHall();
+-      if(hall==null || !hall.getID().equals(expected) || !(level.getBlockEntity(expected) instanceof TileEntityRack rack)
+-          || dryPlot(worker,hall,soil) || !rowDuty(colony,level,hall,worker)
+-          || worker.getPersistentData().contains(HARVEST) || FoundingTimber.carrying(worker)
++      if(hall==null || !hall.getID().equals(expected) || !(level.getBlockEntity(expected) instanceof TileEntityRack rack))return missedGap(0);
++      if(dryPlot(worker,hall,soil))return missedGap(1);
++      if(!rowDuty(colony,level,hall,worker)){
++         return missedGap(c.getSaturation()<=2.5?2:c.getSaturation()>=10?3:
++            count(worker,Items.WHEAT)!=0 || worker.getPersistentData().contains(HARVEST)?4:
++            count(worker,Items.WHEAT_SEEDS)<=8?5:worker.getPersistentData().contains(BANK_HINT)?6:7);
++      }
++      if(worker.getPersistentData().contains(HARVEST) || FoundingTimber.carrying(worker)
+           || HutRecipeProcurement.onDelivery(worker) || FoundingFood.nativeResting(worker)
+           || !AutopilotConfig.hutProcurement(colony) || !GovernorSettings.enabled(colony)
+-          || !GovernorSettings.permits(colony,StrategicPolicy.Category.SPENDING))return false;
++          || !GovernorSettings.permits(colony,StrategicPolicy.Category.SPENDING))return missedGap(8);
+       var saved=rack.getPersistentData().getLongArray(PLOTS);
+-      if(saved.length>96 || Arrays.stream(saved).noneMatch(k->k==crop.below().asLong()))return false;
++      if(saved.length>96 || Arrays.stream(saved).noneMatch(k->k==crop.below().asLong()))return missedGap(9);
+       var bag=c.getInventory();
+@@ -2210,4 +2233,5 @@
+       while(slot<bag.getSlots() && !ItemStack.isSameItemSameComponents(bag.getStackInSlot(slot),unit))slot++;
+-      if(slot>=bag.getSlots() || !verifiedVacancy(colony,level,hall,rack,worker,soil,slot)
+-          || !paidWorkReady(level,worker,soil,false))return false;
++      if(slot>=bag.getSlots())return missedGap(10);
++      if(!verifiedVacancy(colony,level,hall,rack,worker,soil,slot))return missedGap(11);
++      if(!paidWorkReady(level,worker,soil,false))return missedGap(12);
+       passGap[3]++;
