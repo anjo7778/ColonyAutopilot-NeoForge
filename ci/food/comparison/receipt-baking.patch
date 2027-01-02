@@ -1,0 +1,72 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -116,4 +116,4 @@
+ 
+-    private static boolean reserveContext(IColony colony, ServerLevel level, IBuilding hall) {
++    static boolean reserveContext(IColony colony, ServerLevel level, IBuilding hall) {
+         if (hall == null || !StrategicGovernor.foodResponse(colony) || !level.isLoaded(hall.getID())
+               || !AdaptiveDevelopment.enabled(colony) || !AutopilotConfig.realisticProgression(colony)
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+@@ -4398,8 +4398,55 @@
+          rack.setChanged();
+          stockChanged(hall.getColony());
++         if(move.arrived()==load.item().getCount() && move.released()==move.arrived()
++             && !FoundingTimber.carrying(actor) && !farmLoads.containsKey(actor))
++             mealAfterFarmReceipt(level,hall,rack,actor);
+          return true;
+       }
+       return false;
+    }
+ 
++   // The transfer is complete. A hungry Farmer is already at the Hall
++   // with the same job. Never create another trip or a second claim.
++   private static String mealAfterFarmReceipt(ServerLevel level,IBuilding hall,TileEntityRack rack,AbstractEntityCitizen actor){
++      var c=actor.getCitizenData();
++      var colony=hall.getColony();
++      if(c.getSaturation()>=6 || !(c.getWorkBuilding() instanceof BuildingFarmer farm)
++         || !FoundingFieldSite.nativeWheatHarvest(farm) || !FoundingFood.reserveContext(colony,level,hall)
++         || !PickupStock.current(colony,level,actor) || !inReach(level,actor,hall.getID())
++         || c.getInventory().getSlots()>128 || rack.getInventory().getSlots()>128
++         || !colony.getPermissions().hasPermission(HutPlacement.owner(colony,level),Action.RIGHTCLICK_BLOCK))return "policy";
++      for(int i=0;i<c.getInventory().getSlots();i++){
++         var held=c.getInventory().getStackInSlot(i);
++         if(held.is(Items.WHEAT) || FoodUtils.EDIBLE.test(held))return "bag";
++      }
++      if(EmergencySupplies.count(hall,s->s.is(Items.BREAD))>0){
++         FoundingFood.growerMeal(colony,level,hall,actor);
++         return "existing";
++      }
++      var wheat=new ItemStack(Items.WHEAT,3);
++      if(!PickupStock.authorize(colony,level,hall,rack,actor,wheat,3,-1))return "stock";
++      var bench=station(colony,level,hall,rack,null,ProtectedZones.footprintsFor(colony));
++      if(bench==null || !validStation(colony,level,bench,null) || !inReach(level,actor,bench.table())
++         || !level.mayInteract(HutPlacement.owner(colony,level),bench.table())
++         || ProviderMilitary.changeHold(c,MilitaryApi.CitizenOperation.ECONOMIC_WORK,null,bench.table())!=null)return "table";
++      var inv=rack.getInventory();
++      for(int i=0;i<inv.getSlots();i++){
++         var stack=inv.getStackInSlot(i);
++         if(ItemStack.isSameItemSameComponents(stack,wheat)
++            && !ItemStack.matches(stack,inv.extractItem(i,stack.getCount(),true)))return "locked";
++      }
++      var bread=new ItemStack(Items.BREAD);
++      var before=new Trial(inv,Map.of(key(wheat),3));
++      var plan=new Search(level).ensure(before,bread,new HashSet<>(),0);
++      if(plan==null || plan.steps.size()!=1 || plan.count(wheat)!=0 || plan.count(bread)!=1)return "recipe";
++      var step=plan.steps.getFirst();
++      if(!ItemStack.matches(step.result(),bread) || step.bill()==null
++         || step.bill().inputs().stream().filter(s->!s.isEmpty()).anyMatch(s->!ItemStack.isSameItemSameComponents(s,wheat))
++         || step.bill().inputs().stream().mapToInt(ItemStack::getCount).sum()!=3
++         || !PickupStock.authorize(colony,level,hall,rack,actor,wheat,3,-1) || rack.getInventory()!=inv
++         || !before.commit(inv,step))return "changed";
++      actor.swing(InteractionHand.MAIN_HAND);
++      rack.setChanged();
++      stockChanged(colony);
++      FoundingFood.growerMeal(colony,level,hall,actor);
++      return "baked";
++   }
++
+    static int exportableFoundingGrain(AbstractEntityCitizen worker, ItemStack sample) {
+       ICitizenData person = worker.getCitizenData();

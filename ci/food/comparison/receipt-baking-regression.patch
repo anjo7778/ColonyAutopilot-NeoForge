@@ -1,0 +1,29 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+@@ -4404,6 +4404,24 @@
+          if(move.arrived()==load.item().getCount() && move.released()==move.arrived()
+-             && !FoundingTimber.carrying(actor) && !farmLoads.containsKey(actor))
+-             mealAfterFarmReceipt(level,hall,rack,actor);
++             && !FoundingTimber.carrying(actor) && !farmLoads.containsKey(actor)){
++             var person=actor.getCitizenData();
++             double food=person.getSaturation();
++             int grainBefore=testGrain(rack.getInventory());
++             int loaves=EmergencySupplies.count(hall,s->s.is(Items.BREAD));
++             var savedBag=java.util.stream.IntStream.range(0,bag.getSlots()).mapToObj(j->bag.getStackInSlot(j).copy()).toList();
++             var decision=mealAfterFarmReceipt(level,hall,rack,actor);
++             int used=grainBefore-testGrain(rack.getInventory());
++             int made=decision.equals("baked")?1:0;
++             int spent=loaves+made-EmergencySupplies.count(hall,s->s.is(Items.BREAD));
++             if(used!=3*made || spent!=(person.getSaturation()>food?1:0) || farmLoads.containsKey(actor)
++                 || FoundingTimber.carrying(actor) || person.getJob()!=load.job().get() || person.getWorkBuilding()!=farm
++                 || savedBag.size()!=bag.getSlots() || java.util.stream.IntStream.range(0,bag.getSlots())
++                    .anyMatch(j->!ItemStack.matches(savedBag.get(j),bag.getStackInSlot(j))))
++                 throw new IllegalStateException("Unbalanced receipt bake or changed Farmer duties");
++             if(made==1)testBreadCommits.merge(rack,1,Integer::sum);
++             ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} receiptMeal decision={} grainBefore={} used={} made={} spent={} food={} fed={}",
++                 level.getGameTime(),decision,grainBefore,used,made,spent,food,person.getSaturation());
++         }
+          return true;
+       }
+       return false;
