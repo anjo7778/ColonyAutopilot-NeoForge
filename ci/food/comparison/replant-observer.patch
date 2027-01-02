@@ -1,0 +1,80 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingGrain.java
+@@ -422,6 +422,14 @@
+    private static boolean assigned(List<SiteSelector.Footprint> areas,BlockPos soil){
+       return areas.stream().anyMatch(f->f.intersects(soil.getX(),soil.getZ(),soil.getX(),soil.getZ()));
+    }
+ 
++   // Only for the single synthetic case in its own server process.
++   private static int cuts,sown,missing,unreachable,rejected,held,changed,otherSoil,refilled;
++   static String replantAudit(){
++      return "cuts="+cuts+" paid="+sown+" noSeed="+missing+" outOfReach="+unreachable
++          +" refused="+rejected+" walkOrReturn="+held+" changed="+changed
++          +" alternativeInReach="+otherSoil+" laterPlanted="+refilled;
++   }
++
+    static String work(IColony colony, ServerLevel level, IBuilding hall, AbstractEntityCitizen actor) {
+       if (level.getBlockEntity(hall.getID()) instanceof TileEntityRack rack) {
+          if (harvest(level, actor) != null && HutRecipeProcurement.inReach(level, actor, hall.getID())) {
+@@ -590,6 +600,7 @@
+                String planted = use(level, actor, owner, empty, seed, "planted wheat at the founding plot");
+                if (level.getBlockState(empty.above()).is(Blocks.WHEAT)) {
++                  refilled++;
+                   FoundingFood.continueHarvest(level, actor, hall, empty.above());
+                   return planted;
+                }
+@@ -600,15 +611,32 @@
+             if (ripe != null) {
+                String result = gather(level, hall, actor, owner, ripe);
++               int paidSeed=count(actor,Items.WHEAT_SEEDS);
++               String planting=null;
+                if (result != null
+                   && level.isEmptyBlock(ripe)
+                   && level.getBlockState(ripe.below()).is(Blocks.FARMLAND)
+                   && HutRecipeProcurement.inReach(level, actor, ripe.below())) {
+                   for (int slot = 0; slot < bag.getSlots(); slot++) {
+                      if (bag.getStackInSlot(slot).is(Items.WHEAT_SEEDS)) {
+-                        use(level, actor, owner, ripe.below(), slot, "replanted harvested wheat");
++                        planting=use(level, actor, owner, ripe.below(), slot, "replanted harvested wheat");
+                         break;
+                      }
+                   }
+                }
++               if("harvested the founding wheat plot".equals(result)){
++                  cuts++;
++                  if(level.getBlockState(ripe).is(Blocks.WHEAT)){
++                     if(paidSeed-count(actor,Items.WHEAT_SEEDS)!=1)
++                        throw new IllegalStateException("Replant did not debit exactly one physical seed");
++                     sown++;
++                  }else if(!level.isEmptyBlock(ripe) || !level.getBlockState(ripe.below()).is(Blocks.FARMLAND))changed++;
++                  else if(paidSeed==0)missing++;
++                  else if(!HutRecipeProcurement.inReach(level,actor,ripe.below())){
++                     unreachable++;
++                     if(empty!=null && HutRecipeProcurement.inReach(level,actor,empty))otherSoil++;
++                  }else if(planting==null)rejected++;
++                  else held++;
++               }
+ 
+                if (result != null && !level.getBlockState(ripe).equals(Blocks.WHEAT.defaultBlockState().setValue(CropBlock.AGE, 7))) {
+                   FoundingFood.continueHarvest(level, actor, hall, ripe);
+@@ -625,6 +653,8 @@
+                if (empty != null) {
+-                  return use(level, actor, owner, empty, seed, "planted wheat at the founding plot");
++                  var result=use(level, actor, owner, empty, seed, "planted wheat at the founding plot");
++                  if(level.getBlockState(empty.above()).is(Blocks.WHEAT))refilled++;
++                  return result;
+                }
+ 
+                int limit = plotLimit(colony,level,hall);
+diff --git a/ci/food/SyntheticFoodRecoveryGameTest.java b/ci/food/SyntheticFoodRecoveryGameTest.java
+--- a/ci/food/SyntheticFoodRecoveryGameTest.java
++++ b/ci/food/SyntheticFoodRecoveryGameTest.java
+@@ -700,6 +700,8 @@
+                 LogUtils.getLogger().info("FOOD_PLAN t={} grainTrace hallSeeds={} grower={} hoe={} heldWheat={} plots={} last={}",
+                     elapsed,count(rack.getInventory(),Items.WHEAT_SEEDS),count(fifth.getInventory(),Items.WHEAT_SEEDS),
+                     count(fifth.getInventory(),Items.WOODEN_HOE),available(Items.WHEAT),plots,last);
++                LogUtils.getLogger().info("FOOD_PLAN t={} replant {}",
++                    elapsed,method("FoundingGrain","replantAudit").invoke(null));
+                 var crew=builder.getAllAssignedCitizen().stream().limit(4).map(c->c.getJob()==null
+                     || c.getJob().getWorkerAI()==null?"unknown":String.valueOf(c.getJob().getWorkerAI().getState())).toList();

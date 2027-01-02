@@ -8,6 +8,9 @@ on:
       same_visit_remedies:
         type: boolean
         default: false
+      founding_cargo_audit:
+        type: boolean
+        default: false
       population:
         type: string
         required: true
@@ -23,6 +26,7 @@ jobs:
     timeout-minutes: 180
     env:
       COMPARISON: ${{ inputs.comparison }}
+      FOUNDING_CARGO_AUDIT: ${{ inputs.founding_cargo_audit }}
       SAME_VISIT_REMEDIES: ${{ inputs.same_visit_remedies }}
       AUTOPILOT_FOOD_CASE: ${{ inputs.population }}
       AUTOPILOT_FOOD_BIOME: ${{ inputs.climate }}
@@ -67,6 +71,9 @@ jobs:
           for patch in ci/layers/*.patch; do git apply --whitespace=nowarn --recount "$patch"; done
           if [ "$SAME_VISIT_REMEDIES" = true ]; then
             test "$COMPARISON/$AUTOPILOT_FOOD_CASE/$AUTOPILOT_FOOD_BIOME" = remedies/adults/plains
+          fi
+          if [ "$FOUNDING_CARGO_AUDIT" = true ]; then
+            test "$SAME_VISIT_REMEDIES" = true
           fi
           case "$COMPARISON" in
             base) ;;
@@ -143,6 +150,10 @@ jobs:
               fi
               if [ "$COMPARISON" = remedies ]; then
                 git apply --recount ci/food/comparison/finite-remedy-control.patch
+                if [ "$FOUNDING_CARGO_AUDIT" = true ]; then
+                  git apply --recount ci/food/comparison/replant-observer.patch
+                  git apply --recount ci/food/comparison/founding-cargo-observer.patch
+                fi
               fi ;;
             *) exit 1 ;;
           esac

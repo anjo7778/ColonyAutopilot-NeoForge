@@ -1,0 +1,33 @@
+diff --git a/ci/food/SyntheticFoodRecoveryGameTest.java b/ci/food/SyntheticFoodRecoveryGameTest.java
+--- a/ci/food/SyntheticFoodRecoveryGameTest.java
++++ b/ci/food/SyntheticFoodRecoveryGameTest.java
+@@ -700,6 +700,39 @@
+                 var crew=builder.getAllAssignedCitizen().stream().limit(4).map(c->c.getJob()==null
+                     || c.getJob().getWorkerAI()==null?"unknown":String.valueOf(c.getJob().getWorkerAI().getState())).toList();
++                var carrier=fifth.getEntity().orElseThrow();
++                var data=carrier.getPersistentData();
++                var n=data.getCompound("colonyautopilot:first_builder_parcel");
++                var unit=ItemStack.parseOptional(level.registryAccess(),n.getCompound("stack"));
++                int actual=0;
++                for(int i=0;i<fifth.getInventory().getSlots();i++){
++                    var held=fifth.getInventory().getStackInSlot(i);
++                    if(!unit.isEmpty() && ItemStack.isSameItemSameComponents(unit,held))actual+=held.getCount();
++                }
++                var reach=method("HutRecipeProcurement","inReach",ServerLevel.class,
++                    com.minecolonies.api.entity.citizen.AbstractEntityCitizen.class,BlockPos.class);
++                var open=builder instanceof com.minecolonies.core.colony.buildings.workerbuildings.BuildingBuilder site
++                    && site.hasWorkOrder() && n.contains("order") && site.getWorkOrder().getID()==n.getInt("order");
++                var source=rack.getInventory();
++                var target=((TileEntityRack)level.getBlockEntity(builder.getID())).getInventory();
++                LogUtils.getLogger().info("FOOD_PLAN t={} founderCargo parcel={} slab={} log={} requested={} physical={} builder={} order={} raw={} dry={} overflow={} grain={} hallReach={} hutReach={} hungry={} hallSlabs={} hallLogs={} hutSlabs={} hutLogs={} bagSlabs={} bagLogs={}",
++                    elapsed,data.contains("colonyautopilot:first_builder_parcel"),unit.is(Items.OAK_SLAB),unit.is(Items.OAK_LOG),
++                    unit.getCount(),actual,n.contains("destination") && n.getLong("destination")==builder.getID().asLong(),open,
++                    data.contains("colonyautopilot:founding_log"),data.contains("colonyautopilot:founding_dry_cargo_hall"),
++                    n.contains("overflowSeeds"),data.getCompound("colonyautopilot:founding_harvested_grain").getInt("count"),
++                    reach.invoke(null,level,carrier,hall.getID()),reach.invoke(null,level,carrier,builder.getID()),
++                    fifth.getSaturation()<6,count(source,Items.OAK_SLAB),count(source,Items.OAK_LOG),
++                    count(target,Items.OAK_SLAB),count(target,Items.OAK_LOG),
++                    count(fifth.getInventory(),Items.OAK_SLAB),count(fifth.getInventory(),Items.OAK_LOG));
+                 var needs=builder instanceof com.minecolonies.core.colony.buildings.workerbuildings.BuildingBuilder b
+                     && b.hasWorkOrder()?b.getNeededResources().values().stream()
+                     .filter(line->line.getAmount()>line.getAvailable()+line.getAmountInDelivery()).limit(8)
