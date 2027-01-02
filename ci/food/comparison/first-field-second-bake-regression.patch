@@ -1,0 +1,38 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -820,5 +820,17 @@
+         var work=c.getWorkBuilding();
+         growerMeal(colony,level,hall,actor);
++        if(work instanceof BuildingFarmer start && c.getSaturation()>initial && c.getSaturation()<6
++            && level.getServer().isSameThread() && level.isLoaded(start.getID()) && level.isLoaded(hall.getID())
++            && level.getBlockEntity(start.getID()) instanceof TileEntityRack first
++            && !first.getPersistentData().contains("colonyautopilot:paid_field")){
++            var ai=c.getJob() instanceof com.minecolonies.core.colony.jobs.JobFarmer farmer?farmer.getWorkerAI():null;
++            ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} firstOven food={} grain={} bread={} atHall={} phase={} working={} tools={} last={} waiting={} hour={}",
++                level.getGameTime(),c.getSaturation(),EmergencySupplies.count(hall,s->s.is(Items.WHEAT)),
++                EmergencySupplies.count(hall,s->s.is(Items.BREAD)),HutRecipeProcurement.inReach(level,actor,hall.getID()),
++                ai==null?"absent":ai.getState(),c.isWorking(),HutRecipeProcurement.farmToolsOnly(c),
++                lastCollector(level,hall,actor),offered(level,hall),level.getDayTime()%24000);
++        }
+         if(!(work instanceof BuildingFarmer farm) || c.getWorkBuilding()!=work || c.getJob()!=job
+@@ -845,7 +857,18 @@
+         double partial=c.getSaturation();
++        boolean opening=openingBake(colony,level,hall,actor);
++        int grainBefore=EmergencySupplies.count(hall,s->s.is(Items.WHEAT));
+         if(HutRecipeProcurement.bakeFieldServing(level,hall,desk,actor)){
+             if(EmergencySupplies.count(hall,s->s.is(Items.BREAD))!=1 || offered(level,hall)
+                 || old>0 && level.getGameTime()-old<24000L || !lastCollector(level,hall,actor)
+-                || !ripeFieldMeal(level,c) || !fieldMeal(colony,level,hall,actor) || c.getSaturation()!=partial)
++                || !(opening?openingBake(colony,level,hall,actor):ripeFieldMeal(level,c))
++                || !fieldMeal(colony,level,hall,actor) || c.getSaturation()!=partial)
+                 throw new IllegalStateException("Unverified field serving");
++            if(opening){
++                if(grainBefore-EmergencySupplies.count(hall,s->s.is(Items.WHEAT))!=3
++                    || !FoodCommissioning.configuredFields(level,farm).isEmpty()
++                    || !colony.getWorkManager().getWorkOrders().isEmpty() || waitForDiner(colony,level,hall,actor))
++                    throw new IllegalStateException("First field bake lost stock or competing order");
++                ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} openingBake wheat={} paid=3 made=1",level.getGameTime(),grainBefore);
++            }
+             growerMeal(colony,level,hall,actor);
+             int spent=1-EmergencySupplies.count(hall,s->s.is(Items.BREAD));
