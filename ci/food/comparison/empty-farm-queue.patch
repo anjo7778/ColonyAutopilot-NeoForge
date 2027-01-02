@@ -1,0 +1,48 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -605,3 +605,28 @@
++    // An eating task at its own empty Farm can miss the Hall queue
++    // between two native restaurant searches. Do not divert it en route.
++    private static boolean emptyFarmMeal(ServerLevel level,IBuilding hall,AbstractEntityCitizen actor,BuildingFarmer farm){
++        var c=actor.getCitizenData();
++        if(hall==null || !level.getServer().isSameThread() || !level.isLoaded(farm.getID())
++            || !level.isLoaded(hall.getID()) || c.isWorking() || c.isChild() || c.getSaturation()>=6
++            || c.getCitizenDiseaseHandler().isSick() || actor.isUsingItem() || !RecoveryWindow.awake(c,level)
++            || c.getColony()!=farm.getColony() || c.getColony()!=hall.getColony() || offered(level,hall)
++            || !PickupStock.current(c.getColony(),level,actor) || !HutRecipeProcurement.inReach(level,actor,farm.getID())
++            || !AutopilotConfig.masterOn() || !GovernorSettings.enabled(c.getColony())
++            || !AutopilotConfig.live(c.getColony(),AutopilotConfig.FOUNDING_PAID_FIELD)
++            || DashboardSiteSettings.protectedBuilding(c.getColony(),farm.getID()) || UpgradeDirector.tornDown(farm)
++            || !FoundingFieldSite.nativeWheatHarvest(farm) || FoundingTimber.carrying(actor)
++            || HutRecipeProcurement.onDelivery(actor) || fieldWalk(actor,level.getGameTime())
++            || hasHarvestErrand(actor,level.getGameTime()) || hasSupplyErrand(actor,level.getGameTime())
++            || actor.getPersistentData().contains("colonyautopilot:founding_harvested_grain"))return false;
++        var sites=c.getColony().getServerBuildingManager().getBuildings().values();
++        if(sites.size()>128 || sites.stream().anyMatch(b->b instanceof com.minecolonies.core.colony.buildings.workerbuildings.BuildingCook))return false;
++        var shelf=farm.getItemHandlerCap();
++        if(shelf==null || shelf.getSlots()<1 || shelf.getSlots()>256)return false;
++        for(int i=0;i<shelf.getSlots();i++){
++            var item=shelf.getStackInSlot(i);
++            if(!item.isEmpty() && FoodUtils.EDIBLE.test(item))return false;
++        }
++        return ripeFieldMealAtFarm(level,c,farm);
++    }
++
+     // Only an existing native search for food, after the first harvest,
+     // may use the shared Hall queue. No new work trip or pickup privilege.
+     private static boolean searchingFarmer(ServerLevel level,IBuilding hall,AbstractEntityCitizen actor){
+@@ -611,5 +638,5 @@
+             || farmer.getCitizenAI()==null || (!lookingForMeal(String.valueOf(farmer.getCitizenAI().getState()))
+                 && !(farmer.getCitizenAI().getState()==com.minecolonies.core.entity.ai.minimal.EntityAIEatTask.EatingState.GO_TO_HUT
+-                    && offeredFarmer(level,hall,actor)))
++                    && (offeredFarmer(level,hall,actor) || emptyFarmMeal(level,hall,actor,farm))))
+             || c.getSaturation()>=6 || c.getInventory().getSlots()>128 || !PickupStock.current(c.getColony(),level,actor)
+             || farm.getBuildingLevel()!=1 || !level.isLoaded(farm.getID()) || !farm.getAllAssignedCitizen().contains(c)
+@@ -758,4 +785,6 @@
+             }
++            if(paid!=null && delta==1 && food<6 && c.getSaturation()>=8)
++                rememberPaidSearch(level,actor,hall);
+             ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} farmSearch paid={} food={} fed={}",level.getGameTime(),delta,food,c.getSaturation());
+             return paid;
+         }

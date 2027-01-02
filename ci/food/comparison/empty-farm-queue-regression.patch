@@ -1,0 +1,36 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -244,4 +244,17 @@
++            if(person instanceof com.minecolonies.core.entity.citizen.EntityCitizen grower
++                && grower.getCitizenData().getJob() instanceof com.minecolonies.core.colony.jobs.JobFarmer
++                && grower.getCitizenData().getWorkBuilding() instanceof BuildingFarmer activeFarm
++                && FoundingFieldSite.nativeWheatHarvest(activeFarm)
++                && grower.getCitizenAI().getState()==com.minecolonies.core.entity.ai.minimal.EntityAIEatTask.EatingState.GO_TO_HUT){
++                var diner=person.getCitizenData();
++                if(!(diner.getWorkBuilding() instanceof BuildingFarmer plot) || !emptyFarmMeal(level,hall,person,plot)
++                    || !searchingFarmer(level,hall,person) || !reserveDiner(colony,level,hall,person)
++                    || !HutRecipeProcurement.inReach(level,person,plot.getID()) || lastCollector(level,hall,person)
++                    || offered(level,hall) || EmergencySupplies.count(plot,s->FoodUtils.EDIBLE.test(s))>0
++                    || !reserveMealDue(colony,level,hall) || diner.isChild() || diner.isWorking())
++                    throw new IllegalStateException("Unexpected empty Farm dining permission");
++                ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} hutQueue food={} travel={} held={}",now,diner.getSaturation(),
++                    person.blockPosition().distManhattan(hall.getID()),EmergencySupplies.count(hall,s->s.is(Items.BREAD)));
++            }
+             partialMeals.remove(person);
+             if(!StrategicGovernor.foodResponse(colony)){
+                 if(!(level.getBlockEntity(hall.getID()) instanceof TileEntityRack check)
+                     || lastHungryWorker(colony,level,hall,check)!=person || offered(level,hall) || cooling
+@@ -786,5 +799,11 @@
+-            if(paid!=null && delta==1 && food<6 && c.getSaturation()>=8)
++            if(paid!=null && delta==1 && food<6 && c.getSaturation()>=8){
+                 rememberPaidSearch(level,actor,hall);
++                var proof=paidSearches.get(actor);
++                if(proof!=null && (proof.job().get()!=job || proof.farm().get()!=farm || proof.hall().get()!=hall
++                    || proof.tick()!=level.getGameTime() || proof.fed()!=c.getSaturation() || !lastCollector(level,hall,actor)))
++                    throw new IllegalStateException("Unrelated queue meal credited to Farmer");
++                ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} queueReceipt held={} fed={}",level.getGameTime(),proof!=null,c.getSaturation());
++            }
+             ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} farmSearch paid={} food={} fed={}",level.getGameTime(),delta,food,c.getSaturation());
+             return paid;
+         }
