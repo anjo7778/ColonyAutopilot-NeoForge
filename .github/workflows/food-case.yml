@@ -14,6 +14,9 @@ on:
       dining_replant:
         type: boolean
         default: false
+      builder_return:
+        type: boolean
+        default: false
       population:
         type: string
         required: true
@@ -29,6 +32,7 @@ jobs:
     timeout-minutes: 180
     env:
       DINING_REPLANT: ${{ inputs.dining_replant }}
+      BUILDER_RETURN: ${{ inputs.builder_return }}
       COMPARISON: ${{ inputs.comparison }}
       FOUNDING_CARGO_AUDIT: ${{ inputs.founding_cargo_audit }}
       SAME_VISIT_REMEDIES: ${{ inputs.same_visit_remedies }}
@@ -81,6 +85,9 @@ jobs:
           fi
           if [ "$DINING_REPLANT" = true ]; then
             test "$FOUNDING_CARGO_AUDIT" = true
+          fi
+          if [ "$BUILDER_RETURN" = true ]; then
+            test "$DINING_REPLANT" = true
           fi
           case "$COMPARISON" in
             base) ;;
@@ -164,6 +171,11 @@ jobs:
                     git apply --recount ci/food/comparison/farm-builder-dining.patch
                     git apply --recount ci/food/comparison/local-replant.patch
                     git apply --recount ci/food/comparison/dining-replant-regression.patch
+                    if [ "$BUILDER_RETURN" = true ]; then
+                      git apply --recount ci/food/comparison/builder-hall-return.patch
+                      git apply --recount ci/food/comparison/builder-hall-return-regression.patch
+                      git apply --recount ci/food/comparison/parcel-transfer-evidence.patch
+                    fi
                   fi
                 fi
               fi ;;

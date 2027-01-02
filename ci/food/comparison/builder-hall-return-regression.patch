@@ -1,0 +1,45 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -400,6 +400,14 @@
+     static void growerMeal(IColony colony,ServerLevel level,IBuilding hall,AbstractEntityCitizen actor){
+         var c=actor.getCitizenData();
++        if(c!=null && c.getJob() instanceof JobBuilder && c.getSaturation()<6 && builderOpportunities++<48){
++            ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} builderReturn due={} role={} ration={} current={} atHall={} food={} offered={} last={}",
++                level.getGameTime(),reserveMealDue(colony,level,hall),waitingFarmBuilder(c),
++                rationEligible(colony,level,hall,actor),PickupStock.current(colony,level,actor),
++                HutRecipeProcurement.inReach(level,actor,hall.getID()),c.getSaturation(),
++                offered(level,hall),lastCollector(level,hall,actor));
++        }
+         if(c!=null && (c.getJob()==null || c.getWorkBuilding() instanceof BuildingFarmer)
+             && c.getSaturation()<8 && c.getInventory().getSlots()<=128){
+             int stock=EmergencySupplies.count(hall,s->s.is(Items.BREAD));
+@@ -441,6 +448,11 @@
+         int after=bread.getAsInt();
+         if(ate!=(c.getSaturation()>food) || before-after!=(ate?1:0))
+             throw new IllegalStateException("Unbalanced paid grower meal");
++        if(ate && c.getJob() instanceof JobBuilder job)
++            ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} builderReturnMeal paid=1 food={} fed={} state={}",
++                level.getGameTime(),food,c.getSaturation(),job.getWorkerAI().getState());
+         if(ate)ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} growerMeal stock={} after={} food={} fed={}",
+             level.getGameTime(),before,after,food,c.getSaturation());
+     }
++    private static int builderOpportunities;
+ 
+     private static String consumeAtHall(IColony colony,ServerLevel level,IBuilding hall,AbstractEntityCitizen actor){
+@@ -510,6 +514,6 @@
+             var person=actor.getCitizenData();
+-            boolean seeking=farmBuilder(person,true);
++            boolean seeking=farmBuilder(person,true) || !patient && waitingFarmBuilder(person);
+             var inv=person.getInventory();
+             var saved=seeking?IntStream.range(0,inv.getSlots()).mapToObj(s->inv.getStackInSlot(s).copy()).toList():java.util.List.<ItemStack>of();
+             var order=seeking?((BuildingBuilder)person.getWorkBuilding()).getWorkOrder():null;
+@@ -533,6 +537,6 @@
+                     throw new IllegalStateException("Builder meal disturbed its claim, bag, or paid loaf");
+-                ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} searchMeal paid=1 preserved=true food={} fed={}",
+-                    level.getGameTime(),before,person.getSaturation());
++                ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} builderPaidMeal paid=1 preserved=true food={} fed={} state={}",
++                    level.getGameTime(),before,person.getSaturation(),((JobBuilder)original).getWorkerAI().getState());
+             }
+             if(ate)receivedLoaf(rack,actor);
+             if(!ate && !loaf.isEmpty()){

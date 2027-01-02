@@ -1,0 +1,12 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -411,7 +411,9 @@
+         if(c==null || c.getSaturation()>=6
+-            || (c.getJob()!=null || c.getWorkBuilding()!=null) && (!waitingFarmer(c) || !rationEligible(colony,level,hall,actor))
++            || (c.getJob()!=null || c.getWorkBuilding()!=null)
++                && ((!waitingFarmer(c) && !(waitingFarmBuilder(c) && HutRecipeProcurement.withoutWarehouse(colony)))
++                    || !rationEligible(colony,level,hall,actor))
+             || hall.getBuildingLevel()<1 || !PickupStock.current(colony,level,actor)
+             || !HutRecipeProcurement.inReach(level,actor,hall.getID()) || !NativeFarmerDump.allowed(colony,level,actor.blockPosition())
+             || FoundingTimber.dryCargoReturnPending(actor) || c.getInventory().getSlots()>128

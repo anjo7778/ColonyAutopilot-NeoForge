@@ -1,0 +1,53 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+@@ -807,6 +807,15 @@
+    static boolean onDelivery(AbstractEntityCitizen actor) {
+       return actor.getPersistentData().contains("colonyautopilot:first_builder_parcel");
+    }
++
++   // Aggregate observations in a fresh single-case hosted server only.
++   private static int parcelProbes;
++   private static int physicalParcel(IItemHandler bag,ItemStack sample){
++      int total=0;
++      for(int i=0;i<bag.getSlots();i++){
++         var held=bag.getStackInSlot(i);
++         if(ItemStack.isSameItemSameComponents(sample,held))total+=held.getCount();
++      }
++      return total;
++   }
+ 
+    static boolean hasParcel(IColony colony) {
+       return colony.getCitizenManager()
+@@ -1750,8 +1760,16 @@
+                            if(move==null)return "waiting for a receiving slot for the paid parcel";
+                            var fallback=helper.blockPosition();
++                           int bagBefore=physicalParcel(carrier,unit),dstBefore=physicalParcel((IItemHandler)inventory,unit);
+                            var outcome=move.commit(level.getGameTime(),()->data.getCompound(PARCEL)==parcel
+                                && helper.getCitizenData().getInventory()==carrier && helper.isAlive() && !helper.isPassenger(),
+                                rest->Block.popResource(level,fallback,rest));
++                           int out=bagBefore-physicalParcel(carrier,unit);
++                           int in=physicalParcel((IItemHandler)inventory,unit)-dstBefore;
++                           if(out!=move.released() || in!=move.arrived() || in>out || out>item.getCount())
++                               throw new IllegalStateException("Unbalanced physical Builder receipt");
++                           if(parcelProbes++<64)ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} parcelReceipt current={} slab={} log={} sent={} received={} loose={} food={}",
++                               level.getGameTime(),current,unit.is(Items.OAK_SLAB),unit.is(Items.OAK_LOG),out,in,out-in,helper.getCitizenData().getSaturation());
+                            if(move.released()==0)return "waiting to complete the original parcel";
+                            item.shrink(move.released());
+                            if(item.isEmpty())data.remove(PARCEL);
+@@ -2821,8 +2839,15 @@
+                                              int orderId=hut.getWorkOrder().getID();
+                                              var offered=item.copy();
++                                             int sourceBefore=physicalParcel(invx,offered),heldBefore=physicalParcel(carrier,offered);
+                                              int accepted=PickupStock.fundBill(colony,level,hall,source,helper,hut,slot,offered,
+                                                  operating.getOrDefault(key(offered),0));
+                                              if(accepted==0)continue;
++                                             int debit=sourceBefore-physicalParcel(invx,offered),heldNow=physicalParcel(carrier,offered);
++                                             if(debit!=accepted || heldNow-heldBefore!=accepted)
++                                                 throw new IllegalStateException("Unbalanced physical Builder pickup");
++                                             if(parcelProbes++<64)ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} parcelPaid slab={} log={} taken={} bag={} food={} free={}",
++                                                 level.getGameTime(),offered.is(Items.OAK_SLAB),offered.is(Items.OAK_LOG),debit,heldNow,
++                                                 helper.getCitizenData().getSaturation(),helper.getCitizenData().getJob()==null);
+                                              CompoundTag paidParcel=new CompoundTag();
+                                              paidParcel.putLong("destination",hut.getID().asLong());
+                                              paidParcel.putInt("order",orderId);
