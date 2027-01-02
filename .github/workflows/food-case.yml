@@ -92,6 +92,9 @@ on:
       first_ripe_serving:
         type: boolean
         default: false
+      worn_hoe_return:
+        type: boolean
+        default: false
       daylight_farm_return:
         type: boolean
         default: false
@@ -122,6 +125,7 @@ jobs:
       PAID_KIT_DEPARTURE: ${{ inputs.paid_kit_departure }}
       FARMER_RESIDENCE_CARE: ${{ inputs.farmer_residence_care }}
       RESIDENCE_GATE_OBSERVER: ${{ inputs.residence_gate_observer }}
+      WORN_HOE_RETURN: ${{ inputs.worn_hoe_return }}
       DAYLIGHT_FARM_RETURN: ${{ inputs.daylight_farm_return }}
       EXPOSED_SEED: ${{ inputs.exposed_seed }}
       STATIONARY_CARE: ${{ inputs.stationary_care }}
@@ -215,6 +219,9 @@ jobs:
           fi
           if [ "$RESIDENCE_GATE_OBSERVER" = true ]; then
             test "$FARMER_RESIDENCE_CARE" = true
+          fi
+          if [ "$WORN_HOE_RETURN" = true ]; then
+            test "$DAYLIGHT_FARM_RETURN" = true
           fi
           if [ "$DAYLIGHT_FARM_RETURN" = true ]; then
             test "$EXPOSED_SEED" = true
@@ -459,6 +466,10 @@ jobs:
                                                                             if [ "$DAYLIGHT_FARM_RETURN" = true ]; then
                                                                               git apply --recount ci/food/comparison/daylight-farm-return.patch
                                                                               git apply --recount ci/food/comparison/daylight-farm-return-regression.patch
+                                                                              if [ "$WORN_HOE_RETURN" = true ]; then
+                                                                                git apply --recount ci/food/comparison/worn-hoe-return.patch
+                                                                                git apply --recount ci/food/comparison/worn-hoe-return-regression.patch
+                                                                              fi
                                                                             fi
                                                                           fi
                                                                         fi

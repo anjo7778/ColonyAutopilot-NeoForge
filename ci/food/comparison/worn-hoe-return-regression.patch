@@ -1,0 +1,29 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+@@ -4560,4 +4560,25 @@
+    private static void renewWornHoe(ServerLevel level,AbstractEntityCitizen actor,FarmLoad load,
+                                      IBuilding hall,BuildingFarmer farm,TileEntityRack rack){
+-      firstFieldHoe(hall.getColony(),level,hall,rack,actor,farm,()->fieldReceiptReady(level,actor,load,hall,farm,rack));
++      var c=actor.getCitizenData();
++      var bag=c.getInventory();
++      java.util.function.ToIntFunction<Item> total=item->Stream.of((net.neoforged.neoforge.items.IItemHandler)bag,rack.getInventory())
++          .mapToInt(inv->IntStream.range(0,inv.getSlots()).map(i->{
++             var slot=inv.getStackInSlot(i);
++             return slot.is(item)?slot.getCount():0;
++          }).sum()).sum();
++      int hoes=total.applyAsInt(Items.WOODEN_HOE),seeds=total.applyAsInt(Items.WHEAT_SEEDS);
++      int bread=total.applyAsInt(Items.BREAD),grain=total.applyAsInt(Items.WHEAT);
++      double food=c.getSaturation();
++      String outcome=firstFieldHoe(hall.getColony(),level,hall,rack,actor,farm,()->fieldReceiptReady(level,actor,load,hall,farm,rack));
++      int added=total.applyAsInt(Items.WOODEN_HOE)-hoes;
++      if(added!=("carried".equals(outcome) || outcome.startsWith("stored")?1:0) || added==1 && hoes!=1
++          || seeds!=total.applyAsInt(Items.WHEAT_SEEDS) || bread!=total.applyAsInt(Items.BREAD)
++          || grain!=total.applyAsInt(Items.WHEAT) || c.getSaturation()!=food || c.getJob()!=load.job().get()
++          || c.getWorkBuilding()!=farm || FoundingTimber.carrying(actor) || farmLoads.containsKey(actor))
++         throw new IllegalStateException("Tool replacement affected Farm receipt, meal, seeds or job");
++      ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} returnHoe decision={} prior={} added={} food={} seeds={}",
++          level.getGameTime(),outcome,hoes,added,food,seeds);
+    }
+ 
+    // The transfer is complete. A hungry Farmer is already at the Hall

@@ -1,0 +1,54 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/HutRecipeProcurement.java
+@@ -4510,6 +4510,8 @@
+                  level.getGameTime(),decision,grainBefore,used,made,spent,food,person.getSaturation());
++             if(farm instanceof BuildingFarmer field && fieldReceiptReady(level,actor,load,hall,field,rack))
++                renewWornHoe(level,actor,load,hall,field,rack);
+          }
+          return true;
+       }
+       return false;
+    }
+ 
++   // One opportunity after a fully settled native delivery. No new walk,
++   // request, repair or transfer from another worker. Reuse the first-field
++   // recipe and its single-worn-tool, input, commitment and access guards.
++   private static boolean fieldReceiptReady(ServerLevel level,AbstractEntityCitizen actor,FarmLoad load,
++                                             IBuilding hall,BuildingFarmer farm,TileEntityRack rack){
++      var colony=hall.getColony();
++      var c=actor.getCitizenData();
++      if(!PickupStock.current(colony,level,actor) || !RecoveryWindow.awake(c,level)
++          || c.getSaturation()<6 || c.getJob()!=load.job().get() || !(c.getJob() instanceof JobFarmer)
++          || c.getWorkBuilding()!=farm || load.farm().get()!=farm || load.hall().get()!=hall
++          || !farm.getAllAssignedCitizen().contains(c) || farm.getBuildingLevel()!=1
++          || farm.getColony()!=colony || colony.getServerBuildingManager().getBuilding(farm.getID())!=farm
++          || !level.isLoaded(farm.getID()) || !(level.getBlockEntity(farm.getID()) instanceof TileEntityRack store)
++          || !store.getPersistentData().getBoolean("colonyautopilot:paid_field_configured")
++          || store.getPersistentData().contains("colonyautopilot:field_relocation")
++          || !FoundingFieldSite.nativeWheatHarvest(farm) || !AutopilotConfig.live(colony,AutopilotConfig.FOUNDING_PAID_FIELD)
++          || !colony.getWorkManager().getWorkOrders().isEmpty() || !withoutWarehouse(colony)
++          || !GovernorSettings.enabled(colony) || !FoundingFood.reserveContext(colony,level,hall)
++          || !PickupStock.accessible(colony,level,farm,farm.getID()) || !PickupStock.accessible(colony,level,hall,hall.getID())
++          || hall!=colony.getServerBuildingManager().getTownHall() || level.getBlockEntity(hall.getID())!=rack
++          || !inReach(level,actor,hall.getID()) || !colony.getPermissions().hasPermission(HutPlacement.owner(colony,level),Action.RIGHTCLICK_BLOCK)
++          || farmLoads.containsKey(actor) || FoundingTimber.dryCargoReturnPending(actor) || c.getInventory().getSlots()>128
++          || actor.getPersistentData().contains("colonyautopilot:founding_harvested_grain")
++          || IntStream.range(0,c.getInventory().getSlots()).anyMatch(i->c.getInventory().getStackInSlot(i).is(Items.WHEAT))
++          || !farm.getOpenRequestsOfType(c.getId(),TypeToken.of(Tool.class)).isEmpty())return false;
++      var seat=farm.getModule(com.minecolonies.core.colony.buildings.modules.WorkerBuildingModule.class);
++      var plots=farm.getModule(com.minecolonies.core.colony.buildings.modules.BuildingExtensionsModule.class);
++      return seat!=null && seat.getAssignedCitizen().contains(c)
++          && seat.getHiringMode()!=com.minecolonies.api.colony.buildings.HiringMode.MANUAL
++          && seat.getHiringMode()!=com.minecolonies.api.colony.buildings.HiringMode.LOCKED
++          && plots!=null && !plots.assignManually() && plots.getOwnedExtensions().size()==1
++          && FoodCommissioning.configuredFields(level,farm).size()==1;
++   }
++
++   private static void renewWornHoe(ServerLevel level,AbstractEntityCitizen actor,FarmLoad load,
++                                     IBuilding hall,BuildingFarmer farm,TileEntityRack rack){
++      firstFieldHoe(hall.getColony(),level,hall,rack,actor,farm,()->fieldReceiptReady(level,actor,load,hall,farm,rack));
++   }
++
+    // The transfer is complete. A hungry Farmer is already at the Hall
+    // with the same job. Never create another trip or a second claim.
