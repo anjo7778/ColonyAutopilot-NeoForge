@@ -1,0 +1,32 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -499,5 +499,11 @@
+         int before=bread.getAsInt();
+         double food=c.getSaturation();
++        boolean farmerExtra=onSiteFarmer && !canCollectRation(c);
++        if(farmerExtra && (food>=6 || !waitingFarmer(c) || !rationEligible(colony,level,hall,actor,true)
++            || rationEligible(colony,level,hall,actor) || c.getCitizenDiseaseHandler().isSick()
++            || HutRecipeProcurement.onDelivery(actor) || !HutRecipeProcurement.inReach(level,actor,hall.getID())
++            || !RecoveryWindow.awake(c,level) || c.isChild() || c.isPaused()))
++            throw new IllegalStateException("Unsafe Farmer meal or new movement permission");
+         boolean extra=returned && !canCollectRation(c);
+         var work=c.getWorkBuilding();
+@@ -506,4 +512,4 @@
+         var bag=c.getInventory();
+-        var saved=returned?IntStream.range(0,bag.getSlots()).mapToObj(i->bag.getStackInSlot(i).copy()).toList():java.util.List.<ItemStack>of();
++        var saved=(returned || onSiteFarmer)?IntStream.range(0,bag.getSlots()).mapToObj(i->bag.getStackInSlot(i).copy()).toList():java.util.List.<ItemStack>of();
+         if(returned && (!farmBuilder(c,true,true) || !rationEligible(colony,level,hall,actor,true)
+             || c.getCitizenDiseaseHandler().isSick() || c.isChild() || c.isPaused() || c.isAsleep()
+@@ -517,5 +523,14 @@
+         if(ate!=(c.getSaturation()>food) || before-after!=(ate?1:0))
+             throw new IllegalStateException("Unbalanced paid grower meal");
++        if(onSiteFarmer){
++            if(priorJob!=c.getJob() || work!=c.getWorkBuilding() || bag.getSlots()!=saved.size()
++                || IntStream.range(0,bag.getSlots()).anyMatch(i->!ItemStack.matches(saved.get(i),bag.getStackInSlot(i))))
++                throw new IllegalStateException("Farmer meal changed employment or inventory");
++            ColonyAutopilot.LOGGER.info("FOOD_PLAN t={} farmerDining extra={} paid={} preserved=true before={} after={} food={} fed={} ready={}",
++                level.getGameTime(),farmerExtra,before-after,before,after,food,c.getSaturation(),c.getSaturation()>=8);
++        }
+         if(returned){
+             if(priorJob!=c.getJob() || work!=c.getWorkBuilding() || claim==null || claim!=((BuildingBuilder)work).getWorkOrder()

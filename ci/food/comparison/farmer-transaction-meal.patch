@@ -1,0 +1,26 @@
+diff --git a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+--- a/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
++++ b/phase6/src/main/java/com/backwards/colonyautopilot/FoundingFood.java
+@@ -382,6 +382,10 @@
+         for(int i=0;i<c.getInventory().getSlots();i++){
+             var held=c.getInventory().getStackInSlot(i);
+             if(seeking && !held.isEmpty() && !FoodUtils.EDIBLE.test(held))continue;
++            // Only at a completed deposit or bake. No move, export or use
++            // of other inventory. The ordinary ration walk stays restricted.
++            if(justReturned && farmer && !held.isEmpty() && !FoodUtils.EDIBLE.test(held))continue;
+             // Founding grain work can leave planting supplies in the bag.
+             // Never consume or move these. The delivery and live task gates still apply.
+@@ -479,7 +483,13 @@
+         boolean returned=c.getJob() instanceof JobBuilder && c.getEntity().orElse(null)==actor
+             && !waitingFarmBuilder(c) && farmBuilder(c,true,true);
++        boolean onSiteFarmer=c.getWorkBuilding() instanceof BuildingFarmer && c.getEntity().orElse(null)==actor
++            && waitingFarmer(c) && RecoveryWindow.awake(c,level) && !fieldWalk(actor,level.getGameTime())
++            && !FoundingTimber.carrying(actor) && !CitizenWoodConversion.carrying(actor)
++            && !CarpenterPrerequisite.carrying(actor) && !hasWoolErrand(actor,level.getGameTime())
++            && !hasProspectingErrand(actor,level.getGameTime()) && !hasHerdErrand(actor,level.getGameTime());
+         if((c.getJob()!=null || c.getWorkBuilding()!=null)
+                 && ((!returned && !waitingFarmer(c) && !(waitingFarmBuilder(c) && HutRecipeProcurement.withoutWarehouse(colony)))
+-                    || !rationEligible(colony,level,hall,actor,returned))
++                    || !rationEligible(colony,level,hall,actor,returned || onSiteFarmer))
+             || hall.getBuildingLevel()<1 || !PickupStock.current(colony,level,actor)
+             || !HutRecipeProcurement.inReach(level,actor,hall.getID()) || !NativeFarmerDump.allowed(colony,level,actor.blockPosition())

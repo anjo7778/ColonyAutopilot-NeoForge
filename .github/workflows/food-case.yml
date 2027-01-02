@@ -35,6 +35,9 @@ on:
       committed_dining:
         type: boolean
         default: false
+      farmer_transaction_meal:
+        type: boolean
+        default: false
       population:
         type: string
         required: true
@@ -56,6 +59,7 @@ jobs:
       PAID_KIT_DEPARTURE: ${{ inputs.paid_kit_departure }}
       FARMER_RESIDENCE_CARE: ${{ inputs.farmer_residence_care }}
       RESIDENCE_GATE_OBSERVER: ${{ inputs.residence_gate_observer }}
+      FARMER_TRANSACTION_MEAL: ${{ inputs.farmer_transaction_meal }}
       COMMITTED_DINING: ${{ inputs.committed_dining }}
       COMPARISON: ${{ inputs.comparison }}
       FOUNDING_CARGO_AUDIT: ${{ inputs.founding_cargo_audit }}
@@ -127,6 +131,9 @@ jobs:
           fi
           if [ "$RESIDENCE_GATE_OBSERVER" = true ]; then
             test "$FARMER_RESIDENCE_CARE" = true
+          fi
+          if [ "$FARMER_TRANSACTION_MEAL" = true ]; then
+            test "$COMMITTED_DINING" = true
           fi
           if [ "$COMMITTED_DINING" = true ]; then
             test "$RESIDENCE_GATE_OBSERVER" = true
@@ -236,6 +243,10 @@ jobs:
                                   git apply --recount ci/food/comparison/committed-builder-meal.patch
                                   git apply --recount ci/food/comparison/committed-builder-meal-regression.patch
                                   git apply --recount ci/food/comparison/daily-food-balance.patch
+                                  if [ "$FARMER_TRANSACTION_MEAL" = true ]; then
+                                    git apply --recount ci/food/comparison/farmer-transaction-meal.patch
+                                    git apply --recount ci/food/comparison/farmer-transaction-meal-regression.patch
+                                  fi
                                 fi
                               fi
                             fi
